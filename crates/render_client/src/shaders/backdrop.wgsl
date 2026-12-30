@@ -11,6 +11,10 @@ struct RenderStyleParams {
     paper_map_blend_override: f32,
     map_mode: f32,
     is_srgb_surface: f32,
+    night_factor: f32,
+    twilight_factor: f32,
+    _pad0: f32,
+    _pad1: f32,
 };
 
 @group(0) @binding(4)
@@ -55,13 +59,17 @@ fn fs_backdrop(in: VertexOut) -> @location(0) vec4<f32> {
     // Спокойный атмосферный градиент от тёмно-графитового по краям к холодному горизонту/центру.
     let d = in.uv - vec2<f32>(0.5, 0.58);
     let rad = clamp(length(d * vec2<f32>(1.25, 1.15)), 0.0, 1.0);
-    let center_col = vec3<f32>(0.042, 0.058, 0.082);
-    let edge_col = vec3<f32>(0.011, 0.015, 0.022);
+    let night = u_style.night_factor;
+    let twi = u_style.twilight_factor;
+    let day_center = vec3<f32>(0.042, 0.058, 0.082);
+    let night_center = vec3<f32>(0.009, 0.014, 0.032);
+    let center_col = mix(day_center, night_center, night);
+    let edge_col = mix(vec3<f32>(0.011, 0.015, 0.022), vec3<f32>(0.003, 0.005, 0.012), night);
     var col = mix(center_col, edge_col, pow(rad, 1.35));
 
-    // Едва заметное тёплое свечение со стороны горизонта.
-    let horizon = exp(-pow((in.uv.y - 0.62) * 3.4, 2.0)) * 0.018;
-    col += vec3<f32>(0.014, 0.018, 0.024) * horizon * 12.0;
+    let horizon = exp(-pow((in.uv.y - 0.62) * 3.4, 2.0));
+    let hor_tint = mix(vec3<f32>(0.014, 0.018, 0.024), vec3<f32>(0.095, 0.042, 0.024), twi);
+    col += hor_tint * horizon * mix(0.22, 0.85, twi);
 
     let mapped = aces_filmic(col);
     let final_col = select(linear_to_srgb(mapped), mapped, u_style.is_srgb_surface >= 0.5);

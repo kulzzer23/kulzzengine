@@ -278,9 +278,13 @@ impl App {
                     wgpu::IndexFormat::Uint32,
                 );
                 if self.session.show_forests {
-                    if gpu.map_gpu.conifers.instance_count > 0 {
-                        rpass.set_vertex_buffer(1, gpu.map_gpu.conifers.instance_buffer.slice(..));
-                        rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.conifers.instance_count);
+                    if gpu.map_gpu.spruces.instance_count > 0 {
+                        rpass.set_vertex_buffer(1, gpu.map_gpu.spruces.instance_buffer.slice(..));
+                        rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.spruces.instance_count);
+                    }
+                    if gpu.map_gpu.pines.instance_count > 0 {
+                        rpass.set_vertex_buffer(1, gpu.map_gpu.pines.instance_buffer.slice(..));
+                        rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.pines.instance_count);
                     }
                     if gpu.map_gpu.deciduous.instance_count > 0 {
                         rpass.set_vertex_buffer(1, gpu.map_gpu.deciduous.instance_buffer.slice(..));
@@ -294,17 +298,30 @@ impl App {
 
                 rpass.set_pipeline(&gpu.map_gpu.prop_pipeline);
                 if self.session.show_forests {
-                    if gpu.map_gpu.conifers.instance_count > 0 {
-                        rpass.set_vertex_buffer(0, gpu.map_gpu.conifers.vertex_buffer.slice(..));
-                        rpass.set_vertex_buffer(1, gpu.map_gpu.conifers.instance_buffer.slice(..));
+                    if gpu.map_gpu.spruces.instance_count > 0 {
+                        rpass.set_vertex_buffer(0, gpu.map_gpu.spruces.vertex_buffer.slice(..));
+                        rpass.set_vertex_buffer(1, gpu.map_gpu.spruces.instance_buffer.slice(..));
                         rpass.set_index_buffer(
-                            gpu.map_gpu.conifers.index_buffer.slice(..),
+                            gpu.map_gpu.spruces.index_buffer.slice(..),
                             wgpu::IndexFormat::Uint32,
                         );
                         rpass.draw_indexed(
-                            0..gpu.map_gpu.conifers.index_count,
+                            0..gpu.map_gpu.spruces.index_count,
                             0,
-                            0..gpu.map_gpu.conifers.instance_count,
+                            0..gpu.map_gpu.spruces.instance_count,
+                        );
+                    }
+                    if gpu.map_gpu.pines.instance_count > 0 {
+                        rpass.set_vertex_buffer(0, gpu.map_gpu.pines.vertex_buffer.slice(..));
+                        rpass.set_vertex_buffer(1, gpu.map_gpu.pines.instance_buffer.slice(..));
+                        rpass.set_index_buffer(
+                            gpu.map_gpu.pines.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        rpass.draw_indexed(
+                            0..gpu.map_gpu.pines.index_count,
+                            0,
+                            0..gpu.map_gpu.pines.instance_count,
                         );
                     }
                     if gpu.map_gpu.deciduous.instance_count > 0 {

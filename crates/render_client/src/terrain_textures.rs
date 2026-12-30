@@ -22,8 +22,8 @@ const FALLBACK_ALBEDO: [[u8; 4]; 5] = [
     [172, 158, 120, 120], // 4_shore
 ];
 
-/// Параметры освещения, материалов, дымки и перехода 3D ↔ бумажная карта.
-/// Выровнено по 16 байтам (48 байт = `3 * vec4`).
+/// Параметры освещения, материалов, дымки, дня/ночи и перехода 3D ↔ бумажная карта.
+/// Выровнено по 16 байтам (64 байта = `4 * vec4`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct RenderStyleParams {
@@ -43,11 +43,17 @@ pub struct RenderStyleParams {
     pub map_mode: f32,
     /// `1.0`, если swapchain-формат уже `sRGB` (не кодировать повторно), иначе `0.0`.
     pub is_srgb_surface: f32,
+    /// `0.0` = день, `1.0` = глубокая лунная ночь.
+    pub night_factor: f32,
+    /// `0.0` = нейтрально, `1.0` = золотой/багровый рассвет или закат.
+    pub twilight_factor: f32,
+    pub _pad0: f32,
+    pub _pad1: f32,
 }
 
 impl Default for RenderStyleParams {
     fn default() -> Self {
-        Self {
+        let mut s = Self {
             sun_azimuth: 54.0_f32.to_radians(),
             sun_elevation: 22.0_f32.to_radians(),
             sun_intensity: 1.65,
@@ -60,11 +66,54 @@ impl Default for RenderStyleParams {
             paper_map_blend_override: -1.0,
             map_mode: 1.0,
             is_srgb_surface: 0.0,
-        }
+            night_factor: 0.0,
+            twilight_factor: 0.0,
+            _pad0: 0.0,
+            _pad1: 0.0,
+        };
+        s.apply_time_of_day(10.5);
+        s
     }
 }
 
 impl RenderStyleParams {
+    /// Вычисляет направление солнца/луны, `night_factor` и `twilight_factor` из часов `0..24`.
+    pub fn apply_time_of_day(&mut self, hours: f32) {
+        let h = hours.rem_euclid(24.0);
+        // Солнечная дуга: рассвет 6:00, полдень 12:30, закат 19:00.
+        let sun_angle = ((h - 6.0) / 13.0) * std::f32::consts::PI;
+        let raw_sin = if (5.0..=20.0).contains(&h) {
+            sun_angle.sin()
+        } else {
+            -0.5
+        };
+
+        // Плавный коэффициент ночи: 0 (день) → 1 (глубокая ночь).
+        let night = 1.0 - smoothstep_f32(-0.18, 0.26, raw_sin);
+        // Коэффициент рассвета/заката: широкий золотой/багровый пик у горизонта (6:00 и 19:00).
+        let twilight = (1.0 - ((raw_sin - 0.08).abs() / 0.34)).clamp(0.0, 1.0);
+        self.night_factor = night;
+        self.twilight_factor = twilight * (1.0 - night * 0.45);
+
+        if night < 0.78 {
+            // Дневная дуга солнца (восток → юг → запад).
+            let az_deg = 25.0 + (h - 6.0).clamp(-1.0, 14.0) * 14.5;
+            let el_deg = (raw_sin.max(0.0) * 44.0).clamp(9.0, 48.0);
+            self.sun_azimuth = az_deg.to_radians();
+            self.sun_elevation = el_deg.to_radians();
+        } else {
+            // Лунная дуга ночью (спокойный прохладный боковой свет).
+            let moon_t = if h >= 20.0 {
+                (h - 20.0) / 10.0
+            } else {
+                (h + 4.0) / 10.0
+            };
+            let az_deg = 215.0 + moon_t.clamp(0.0, 1.0) * 110.0;
+            self.sun_azimuth = az_deg.to_radians();
+            self.sun_elevation = (22.0 + (moon_t * std::f32::consts::PI).sin() * 14.0).to_radians();
+        }
+    }
+
     pub fn with_surface_srgb(mut self, is_srgb: bool) -> Self {
         self.is_srgb_surface = if is_srgb { 1.0 } else { 0.0 };
         self
@@ -76,6 +125,8 @@ impl RenderStyleParams {
         show_forests: bool,
         show_rocks: bool,
         show_markers: bool,
+        day_night_enabled: bool,
+        time_of_day_hours: f32,
     ) -> editor_ui::LookDevParams {
         editor_ui::LookDevParams {
             sun_azimuth_deg: self.sun_azimuth.to_degrees(),
@@ -90,6 +141,8 @@ impl RenderStyleParams {
             show_forests,
             show_rocks,
             show_markers,
+            day_night_enabled,
+            time_of_day_hours,
         }
     }
 
@@ -105,6 +158,12 @@ impl RenderStyleParams {
         self.paper_map_blend_override = ld.paper_mode_override;
         self.map_mode = (ld.map_mode.min(2)) as f32;
     }
+}
+
+#[inline]
+fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0).max(1e-5)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// CPU-представление массива 5 текстур биомов (пригодно для юнит-тестов без GPU).
@@ -309,9 +368,20 @@ mod tests {
 
     #[test]
     fn render_style_params_aligned_to_16_bytes() {
-        assert_eq!(std::mem::size_of::<RenderStyleParams>(), 48);
+        assert_eq!(std::mem::size_of::<RenderStyleParams>(), 64);
         assert_eq!(std::mem::size_of::<RenderStyleParams>() % 16, 0);
         assert!(std::mem::align_of::<RenderStyleParams>() >= 4);
+    }
+
+    #[test]
+    fn time_of_day_drives_night_and_twilight_factors() {
+        let mut s = RenderStyleParams::default();
+        s.apply_time_of_day(12.5);
+        assert!(s.night_factor < 0.05, "noon must be bright day");
+        s.apply_time_of_day(19.0);
+        assert!(s.twilight_factor > 0.25, "sunset must trigger twilight");
+        s.apply_time_of_day(0.5);
+        assert!(s.night_factor > 0.90, "midnight must be night");
     }
 
     #[test]

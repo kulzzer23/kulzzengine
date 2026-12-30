@@ -19,6 +19,8 @@ pub struct LookDevParams {
     pub show_forests: bool,
     pub show_rocks: bool,
     pub show_markers: bool,
+    pub day_night_enabled: bool,
+    pub time_of_day_hours: f32,
 }
 
 impl Default for LookDevParams {
@@ -36,6 +38,8 @@ impl Default for LookDevParams {
             show_forests: true,
             show_rocks: true,
             show_markers: true,
+            day_night_enabled: true,
+            time_of_day_hours: 10.5,
         }
     }
 }
@@ -96,7 +100,10 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
             ui.separator();
 
             ui.horizontal(|ui| {
-                ui.label(format!("День: {}", snapshot.day));
+                let hrs = snapshot.look_dev.time_of_day_hours.rem_euclid(24.0);
+                let hh = hrs.floor() as u32;
+                let mm = ((hrs - hh as f32) * 60.0).floor() as u32;
+                ui.label(format!("День: {} • {:02}:{:02}", snapshot.day, hh, mm));
                 let pause_label = if snapshot.paused {
                     "Продолжить"
                 } else {
@@ -171,26 +178,41 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
                 let mut changed = false;
 
                 ui.horizontal(|ui| {
-                    ui.label("Время:");
+                    changed |= ui
+                        .checkbox(&mut ld.day_night_enabled, "Цикл дня и ночи")
+                        .changed();
+                });
+                let hrs = ld.time_of_day_hours.rem_euclid(24.0);
+                let hh = hrs.floor() as u32;
+                let mm = ((hrs - hh as f32) * 60.0).floor() as u32;
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut ld.time_of_day_hours, 0.0..=23.99)
+                            .text(format!("Время ({:02}:{:02})", hh, mm))
+                            .fixed_decimals(1),
+                    )
+                    .changed();
+
+                ui.horizontal(|ui| {
+                    ui.label("Пресет:");
                     if ui.button("Утро").clicked() {
-                        ld.sun_azimuth_deg = 28.0;
-                        ld.sun_elevation_deg = 17.0;
-                        ld.sun_intensity = 1.55;
-                        ld.fog_strength = 0.36;
+                        ld.time_of_day_hours = 7.0;
+                        ld.day_night_enabled = false;
                         changed = true;
                     }
                     if ui.button("День").clicked() {
-                        ld.sun_azimuth_deg = 54.0;
-                        ld.sun_elevation_deg = 24.0;
-                        ld.sun_intensity = 1.65;
-                        ld.fog_strength = 0.22;
+                        ld.time_of_day_hours = 11.5;
+                        ld.day_night_enabled = false;
                         changed = true;
                     }
                     if ui.button("Закат").clicked() {
-                        ld.sun_azimuth_deg = 232.0;
-                        ld.sun_elevation_deg = 13.0;
-                        ld.sun_intensity = 1.90;
-                        ld.fog_strength = 0.34;
+                        ld.time_of_day_hours = 19.0;
+                        ld.day_night_enabled = false;
+                        changed = true;
+                    }
+                    if ui.button("Ночь").clicked() {
+                        ld.time_of_day_hours = 0.5;
+                        ld.day_night_enabled = false;
                         changed = true;
                     }
                 });

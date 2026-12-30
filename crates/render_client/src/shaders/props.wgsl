@@ -24,6 +24,10 @@ struct RenderStyleParams {
     paper_map_blend_override: f32,
     map_mode: f32,
     is_srgb_surface: f32,
+    night_factor: f32,
+    twilight_factor: f32,
+    _pad0: f32,
+    _pad1: f32,
 };
 
 @group(0) @binding(0)
@@ -147,9 +151,14 @@ fn fs_prop(in: PropVertexOut) -> @location(0) vec4<f32> {
     let cloud = cloud_shadow(in.world_pos.xz, u_cam.elapsed_secs);
     let n = normalize(in.normal);
     let ndl = max(dot(n, sun_dir), 0.0);
-    let sun_col = vec3<f32>(1.08, 0.85, 0.58) * u_style.sun_intensity;
-    let sky_fill = vec3<f32>(0.16, 0.25, 0.40);
-    let ground_fill = vec3<f32>(0.08, 0.10, 0.07);
+    let night = u_style.night_factor;
+    let twi = u_style.twilight_factor;
+    let day_sun = vec3<f32>(1.08, 0.85, 0.58) * u_style.sun_intensity;
+    let twi_sun = vec3<f32>(1.28, 0.52, 0.24) * u_style.sun_intensity;
+    let moon_col = vec3<f32>(0.24, 0.34, 0.58) * max(u_style.sun_intensity * 0.58, 0.55);
+    let sun_col = mix(mix(day_sun, twi_sun, twi), moon_col, night);
+    let sky_fill = mix(vec3<f32>(0.16, 0.25, 0.40), vec3<f32>(0.032, 0.055, 0.115), night);
+    let ground_fill = mix(vec3<f32>(0.08, 0.10, 0.07), vec3<f32>(0.015, 0.022, 0.035), night);
     let hemi = mix(ground_fill, sky_fill, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * 0.92;
 
     // Лёгкое просвечивание солнца (subsurface glow) через верхушки крон.
@@ -166,7 +175,11 @@ fn fs_prop(in: PropVertexOut) -> @location(0) vec4<f32> {
     let dist_fog = 1.0 - exp(-frag_dist * fog_density);
     let height_fog = (1.0 - smoothstep(18.0, 72.0, in.world_pos.y)) * (0.45 * u_style.fog_strength);
     let fog_factor = clamp((dist_fog + height_fog * 0.65) * (1.0 - paper_t * 0.78), 0.0, 0.62);
-    let haze_col = vec3<f32>(0.16, 0.23, 0.34);
+    let haze_col = mix(
+        mix(vec3<f32>(0.16, 0.23, 0.34), vec3<f32>(0.24, 0.15, 0.13), twi * 0.65),
+        vec3<f32>(0.025, 0.042, 0.088),
+        night,
+    );
     lit = mix(lit, haze_col, fog_factor);
 
     var mapped = aces_filmic(lit * 1.12);
@@ -252,7 +265,9 @@ fn fs_marker(in: PropVertexOut) -> @location(0) vec4<f32> {
 
     let core_mix = 1.0 - smoothstep(0.54 - aa, 0.54 + aa, r);
     let rim_col = vec3<f32>(0.016, 0.016, 0.020);
-    let core_col = in.color * 0.72;
+    // Ночью маркеры городов мягко светятся тёплым янтарным фонарём!
+    let lantern_boost = mix(0.72, 1.85, clamp(u_style.night_factor * 0.85 + u_style.twilight_factor * 0.45, 0.0, 1.0));
+    let core_col = mix(in.color, vec3<f32>(1.0, 0.72, 0.28), u_style.night_factor * 0.65) * lantern_boost;
     let col = mix(rim_col, core_col, core_mix);
 
     let paper_t = compute_paper_blend();

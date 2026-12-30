@@ -24,6 +24,10 @@ struct RenderStyleParams {
     paper_map_blend_override: f32,
     map_mode: f32,
     is_srgb_surface: f32,
+    night_factor: f32,
+    twilight_factor: f32,
+    _pad0: f32,
+    _pad1: f32,
 };
 
 @group(0) @binding(0)

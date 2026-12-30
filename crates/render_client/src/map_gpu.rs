@@ -1,8 +1,11 @@
 use crate::borders::{BorderMeshOptions, BorderVertex, build_border_mesh_for_map};
-use crate::height::{BASE_FLOOR_Y, HEIGHT_SCALE, sample_visual_height_y, sample_world_normal, sea_level_y};
+use crate::height::{
+    BASE_FLOOR_Y, HEIGHT_SCALE, sample_visual_height_y, sample_world_normal, sea_level_y,
+    smooth_heights_for_render,
+};
 use crate::map_props::{
-    PropInstance, PropVertex, build_boulder_mesh, build_conifer_mesh, build_deciduous_mesh,
-    build_marker_mesh, build_shadow_quad_mesh, generate_map_props,
+    PropInstance, PropVertex, build_boulder_mesh, build_deciduous_mesh, build_marker_mesh,
+    build_pine_mesh, build_shadow_quad_mesh, build_spruce_mesh, generate_map_props,
 };
 use crate::terrain_textures::{RenderStyleParams, TerrainTexturesGpu};
 use bytemuck::{Pod, Zeroable};
@@ -74,7 +77,8 @@ pub struct MapGpu {
     pub border_dist_tex: wgpu::Texture,
     pub shadow_quad_vb: wgpu::Buffer,
     pub shadow_quad_ib: wgpu::Buffer,
-    pub conifers: InstancedPropMesh,
+    pub spruces: InstancedPropMesh,
+    pub pines: InstancedPropMesh,
     pub deciduous: InstancedPropMesh,
     pub boulders: InstancedPropMesh,
     pub markers: InstancedPropMesh,
@@ -88,6 +92,7 @@ pub struct MapGpu {
     pub sea_level: u16,
     pub sea_y: f32,
     pub cpu_province_ids: Vec<u16>,
+    pub smoothed_heights: Vec<u16>,
 }
 
 impl MapGpu {
@@ -107,7 +112,11 @@ impl MapGpu {
         let sea_y = sea_level_y(sea_level);
         let max_province_id = map.definitions.iter().map(|d| d.id).max().unwrap_or(0);
 
-        let (vertices, indices) = build_terrain_mesh(map);
+        // Сглаженная клиентская копия heightmap (убирает 1px обрыв берега без изменения PNG/SimHash).
+        let smoothed_heights =
+            smooth_heights_for_render(&map.heights, map_width, map_height, sea_level);
+
+        let (vertices, indices) = build_terrain_mesh(map, &smoothed_heights);
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("map_vertex_buffer"),
             contents: bytemuck::cast_slice(&vertices),
@@ -137,7 +146,7 @@ impl MapGpu {
             border_index_count,
             border_vertex_count,
             border_segment_count,
-        ) = create_border_buffers(device, map, world, sea_y);
+        ) = create_border_buffers(device, map, &smoothed_heights, world, sea_y);
 
         let border_dist_data = compute_owner_border_band_mask(map, &world.owners, 26);
         let border_dist_tex = create_r8unorm_texture(
@@ -162,9 +171,13 @@ impl MapGpu {
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let props_data = generate_map_props(map);
-        let (cv, ci) = build_conifer_mesh();
-        let conifers = create_instanced_prop_mesh(device, "conifers", &cv, &ci, &props_data.conifers);
+        let mut map_for_props = map.clone();
+        map_for_props.heights = smoothed_heights.clone();
+        let props_data = generate_map_props(&map_for_props);
+        let (sv_mesh, si_mesh) = build_spruce_mesh();
+        let spruces = create_instanced_prop_mesh(device, "spruces", &sv_mesh, &si_mesh, &props_data.spruces);
+        let (pv_mesh, pi_mesh) = build_pine_mesh();
+        let pines = create_instanced_prop_mesh(device, "pines", &pv_mesh, &pi_mesh, &props_data.pines);
         let (dv, di) = build_deciduous_mesh();
         let deciduous = create_instanced_prop_mesh(device, "deciduous", &dv, &di, &props_data.deciduous);
         let (bv, bi) = build_boulder_mesh();
@@ -188,7 +201,7 @@ impl MapGpu {
             "heightmap_texture",
             map_width,
             map_height,
-            &map.heights,
+            &smoothed_heights,
         );
         let height_tex_view = height_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -598,8 +611,8 @@ impl MapGpu {
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState {
-                    constant: -2,
-                    slope_scale: -1.0,
+                    constant: -8,
+                    slope_scale: -4.0,
                     clamp: 0.0,
                 },
             }),
@@ -708,7 +721,8 @@ impl MapGpu {
             border_dist_tex,
             shadow_quad_vb,
             shadow_quad_ib,
-            conifers,
+            spruces,
+            pines,
             deciduous,
             boulders,
             markers,
@@ -722,6 +736,7 @@ impl MapGpu {
             sea_level,
             sea_y,
             cpu_province_ids: map.province_ids.clone(),
+            smoothed_heights,
         }
     }
 
@@ -770,7 +785,7 @@ impl MapGpu {
         world: &WorldState,
     ) {
         let (vb, ib, icount, vcount, segs) =
-            create_border_buffers(device, map, world, self.sea_y);
+            create_border_buffers(device, map, &self.smoothed_heights, world, self.sea_y);
         self.border_vertex_buffer = vb;
         self.border_index_buffer = ib;
         self.border_index_count = icount;
@@ -952,11 +967,14 @@ fn create_instanced_prop_mesh(
 fn create_border_buffers(
     device: &wgpu::Device,
     map: &LoadedMap,
+    smoothed_heights: &[u16],
     world: &WorldState,
     sea_y: f32,
 ) -> (wgpu::Buffer, wgpu::Buffer, u32, u32, usize) {
     let opts = BorderMeshOptions::for_map(map.sea_level, sea_y);
-    let mesh = build_border_mesh_for_map(map, &world.owners, opts);
+    let mut map_s = map.clone();
+    map_s.heights = smoothed_heights.to_vec();
+    let mesh = build_border_mesh_for_map(&map_s, &world.owners, opts);
 
     let (verts, inds) = if mesh.indices.is_empty() {
         (
@@ -1157,8 +1175,9 @@ fn owner_palette_color(owner: u16) -> [f32; 4] {
     }
 }
 
-fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
-    let step: u32 = if map.width >= 256 { 2 } else { 1 };
+fn build_terrain_mesh(map: &LoadedMap, heights: &[u16]) -> (Vec<MapVertex>, Vec<u32>) {
+    // Полная плотность step = 1 на 1024×512 полностью убирает диагональные «зубцы» на берегах!
+    let step: u32 = if map.width > 1024 { 2 } else { 1 };
     let cols = map.width.div_ceil(step) + 1;
     let rows = map.height.div_ceil(step) + 1;
     let skirt_verts = (cols * 2 + rows * 2) * 2;
@@ -1168,8 +1187,8 @@ fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
         let zf = (rz * step).min(map.height) as f32;
         for rx in 0..cols {
             let xf = (rx * step).min(map.width) as f32;
-            let y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, xf, zf);
-            let normal = sample_world_normal(&map.heights, map.width, map.height, map.sea_level, xf, zf, step as f32);
+            let y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, xf, zf);
+            let normal = sample_world_normal(heights, map.width, map.height, map.sea_level, xf, zf, step as f32);
 
             vertices.push(MapVertex {
                 pos: [xf, y, zf],
@@ -1200,7 +1219,7 @@ fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
     let base = vertices.len() as u32;
     for rx in 0..cols {
         let xf = (rx * step).min(map.width) as f32;
-        let top_y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, xf, mh);
+        let top_y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, xf, mh);
         let u = xf / mw;
         vertices.push(MapVertex { pos: [xf, top_y, mh], normal: [0.0, 0.0, 1.0], uv: [u, 1.0] });
         vertices.push(MapVertex { pos: [xf, BASE_FLOOR_Y, mh], normal: [0.0, 0.0, 1.0], uv: [u, 1.0] });
@@ -1216,7 +1235,7 @@ fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
     let base = vertices.len() as u32;
     for rx in 0..cols {
         let xf = (rx * step).min(map.width) as f32;
-        let top_y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, xf, 0.0);
+        let top_y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, xf, 0.0);
         let u = xf / mw;
         vertices.push(MapVertex { pos: [xf, top_y, 0.0], normal: [0.0, 0.0, -1.0], uv: [u, 0.0] });
         vertices.push(MapVertex { pos: [xf, BASE_FLOOR_Y, 0.0], normal: [0.0, 0.0, -1.0], uv: [u, 0.0] });
@@ -1232,7 +1251,7 @@ fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
     let base = vertices.len() as u32;
     for rz in 0..rows {
         let zf = (rz * step).min(map.height) as f32;
-        let top_y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, mw, zf);
+        let top_y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, mw, zf);
         let v = zf / mh;
         vertices.push(MapVertex { pos: [mw, top_y, zf], normal: [1.0, 0.0, 0.0], uv: [1.0, v] });
         vertices.push(MapVertex { pos: [mw, BASE_FLOOR_Y, zf], normal: [1.0, 0.0, 0.0], uv: [1.0, v] });
@@ -1248,7 +1267,7 @@ fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
     let base = vertices.len() as u32;
     for rz in 0..rows {
         let zf = (rz * step).min(map.height) as f32;
-        let top_y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, 0.0, zf);
+        let top_y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, 0.0, zf);
         let v = zf / mh;
         vertices.push(MapVertex { pos: [0.0, top_y, zf], normal: [-1.0, 0.0, 0.0], uv: [0.0, v] });
         vertices.push(MapVertex { pos: [0.0, BASE_FLOOR_Y, zf], normal: [-1.0, 0.0, 0.0], uv: [0.0, v] });
@@ -1327,7 +1346,7 @@ mod tests {
             definitions: Vec::new(),
             adjacency_edges: Vec::new(),
         };
-        let (verts, inds) = build_terrain_mesh(&map);
+        let (verts, inds) = build_terrain_mesh(&map, &map.heights);
         let floor_verts = verts
             .iter()
             .filter(|v| (v.pos[1] - BASE_FLOOR_Y).abs() < 1e-4)

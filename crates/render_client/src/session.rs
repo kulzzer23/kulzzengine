@@ -41,6 +41,8 @@ pub struct EngineSession {
     pub show_forests: bool,
     pub show_rocks: bool,
     pub show_markers: bool,
+    pub day_night_enabled: bool,
+    pub time_of_day_hours: f32,
     last_tick: Instant,
     accumulator: Duration,
 }
@@ -109,6 +111,8 @@ impl EngineSession {
             show_forests: true,
             show_rocks: true,
             show_markers: true,
+            day_night_enabled: true,
+            time_of_day_hours: 10.5,
             last_tick: Instant::now(),
             accumulator: Duration::ZERO,
         })
@@ -136,6 +140,21 @@ impl EngineSession {
 
         if self.paused {
             return;
+        }
+
+        // Плавный визуальный цикл дня и ночи, масштабируемый от скорости симуляции
+        // (с мягким потолком на x5, чтобы не было стробоскопа).
+        if self.day_night_enabled {
+            let hrs_per_sec = match self.speed {
+                1 => 0.70,
+                2 => 1.35,
+                3 => 2.50,
+                4 => 4.20,
+                _ => 6.40,
+            };
+            self.time_of_day_hours = (self.time_of_day_hours + dt.as_secs_f32() * hrs_per_sec).rem_euclid(24.0);
+            self.style.apply_time_of_day(self.time_of_day_hours);
+            self.style_dirty = true;
         }
 
         self.accumulator += dt;
@@ -198,9 +217,13 @@ impl EngineSession {
             province_count: self.world.graph.province_count(),
             hovered: self.province_snapshot(self.hovered_province),
             selected: self.province_snapshot(self.selected_province),
-            look_dev: self
-                .style
-                .to_look_dev(self.show_forests, self.show_rocks, self.show_markers),
+            look_dev: self.style.to_look_dev(
+                self.show_forests,
+                self.show_rocks,
+                self.show_markers,
+                self.day_night_enabled,
+                self.time_of_day_hours,
+            ),
         }
     }
 
@@ -251,12 +274,21 @@ impl EngineSession {
             self.show_forests = true;
             self.show_rocks = true;
             self.show_markers = true;
+            self.day_night_enabled = true;
+            self.time_of_day_hours = 10.5;
+            self.style.apply_time_of_day(self.time_of_day_hours);
             self.style_dirty = true;
         } else if let Some(ld) = actions.update_look_dev {
+            let time_changed = (ld.time_of_day_hours - self.time_of_day_hours).abs() > 1e-3;
             self.style.apply_look_dev(ld);
             self.show_forests = ld.show_forests;
             self.show_rocks = ld.show_rocks;
             self.show_markers = ld.show_markers;
+            self.day_night_enabled = ld.day_night_enabled;
+            self.time_of_day_hours = ld.time_of_day_hours.rem_euclid(24.0);
+            if time_changed {
+                self.style.apply_time_of_day(self.time_of_day_hours);
+            }
             self.style_dirty = true;
         }
     }
@@ -397,8 +429,9 @@ mod tests {
             mesh.indices.len() / 3
         );
         println!(
-            "map_props stats: conifers={} deciduous={} boulders={} markers={}",
-            props.conifers.len(),
+            "map_props stats: spruces={} pines={} deciduous={} boulders={} markers={}",
+            props.spruces.len(),
+            props.pines.len(),
             props.deciduous.len(),
             props.boulders.len(),
             props.markers.len()

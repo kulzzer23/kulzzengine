@@ -99,3 +99,62 @@ pub fn sample_world_normal(
     let hd = sample_visual_height_y(heights, width, height, sea_level, x, z + step);
     glam::Vec3::new(hl - hr, step * 2.0, hu - hd).normalize()
 }
+
+/// Клиентское сглаживание `heightmap` (не трогает PNG на диске и `simulation_checksum`).
+/// Убирает 1-пиксельную вертикальную ступеньку у `sea_level`, превращая рваный обрыв берега
+/// в плавный естественный склон/отмель. На высоких пиках сглаживание минимально.
+pub fn smooth_heights_for_render(
+    raw: &[u16],
+    width: u32,
+    height: u32,
+    sea_level: u16,
+) -> Vec<u16> {
+    let w = width as usize;
+    let h = height as usize;
+    if w < 3 || h < 3 || raw.len() != w * h {
+        return raw.to_vec();
+    }
+
+    let sea_f = sea_level as f32;
+    let mut cur: Vec<f32> = raw.iter().map(|&v| v as f32).collect();
+    let mut next = vec![0.0_f32; w * h];
+
+    // 4 мягких прохода 3×3 Гаусса — сильнее всего работают в прибрежной полосе ±6500 от sea_level.
+    for _pass in 0..4 {
+        for y in 0..h {
+            let y0 = y.saturating_sub(1);
+            let y2 = (y + 1).min(h - 1);
+            for x in 0..w {
+                let x0 = x.saturating_sub(1);
+                let x2 = (x + 1).min(w - 1);
+                let c = cur[y * w + x];
+                let blur = (cur[y0 * w + x0]
+                    + cur[y0 * w + x] * 2.0
+                    + cur[y0 * w + x2]
+                    + cur[y * w + x0] * 2.0
+                    + c * 4.0
+                    + cur[y * w + x2] * 2.0
+                    + cur[y2 * w + x0]
+                    + cur[y2 * w + x] * 2.0
+                    + cur[y2 * w + x2])
+                    * (1.0 / 16.0);
+
+                let dist_to_sea = (c - sea_f).abs();
+                // 100% сглаживания у берега и плавное сохранение резкости на дальних хребтах.
+                let weight = if dist_to_sea < 3_500.0 {
+                    1.0
+                } else if dist_to_sea < 9_000.0 {
+                    1.0 - (dist_to_sea - 3_500.0) / 5_500.0 * 0.72
+                } else {
+                    0.22
+                };
+                next[y * w + x] = c + (blur - c) * weight;
+            }
+        }
+        cur.copy_from_slice(&next);
+    }
+
+    cur.into_iter()
+        .map(|v| v.clamp(0.0, 65_535.0).round() as u16)
+        .collect()
+}

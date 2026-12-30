@@ -394,12 +394,12 @@ fn push_cone(
     verts: &mut Vec<PropVertex>,
     inds: &mut Vec<u32>,
     sides: usize,
-    y_base: f32,
-    y_tip: f32,
+    y_range: [f32; 2],
     radius: f32,
     rot_offset: f32,
     ao: [f32; 2],
 ) {
+    let [y_base, y_tip] = y_range;
     let [ao_base, ao_tip] = ao;
     let slope_y = radius / (y_tip - y_base).max(0.01);
     for i in 0..sides {
@@ -422,9 +422,9 @@ fn push_cone(
 pub fn build_spruce_mesh() -> (Vec<PropVertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut i = Vec::new();
-    push_cone(&mut v, &mut i, 6, 0.18, 2.05, 0.88, 0.0, [0.38, 0.92]);
-    push_cone(&mut v, &mut i, 6, 1.15, 2.95, 0.68, 0.52, [0.55, 1.04]);
-    push_cone(&mut v, &mut i, 5, 2.05, 3.85, 0.44, 0.25, [0.76, 1.22]);
+    push_cone(&mut v, &mut i, 6, [0.18, 2.05], 0.88, 0.0, [0.38, 0.92]);
+    push_cone(&mut v, &mut i, 6, [1.15, 2.95], 0.68, 0.52, [0.55, 1.04]);
+    push_cone(&mut v, &mut i, 5, [2.05, 3.85], 0.44, 0.25, [0.76, 1.22]);
     (v, i)
 }
 
@@ -432,8 +432,8 @@ pub fn build_spruce_mesh() -> (Vec<PropVertex>, Vec<u32>) {
 pub fn build_pine_mesh() -> (Vec<PropVertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut i = Vec::new();
-    push_cone(&mut v, &mut i, 7, 0.42, 2.15, 1.22, 0.0, [0.42, 0.98]);
-    push_cone(&mut v, &mut i, 7, 1.28, 2.98, 0.88, 0.45, [0.68, 1.18]);
+    push_cone(&mut v, &mut i, 7, [0.42, 2.15], 1.22, 0.0, [0.42, 0.98]);
+    push_cone(&mut v, &mut i, 7, [1.28, 2.98], 0.88, 0.45, [0.68, 1.18]);
     (v, i)
 }
 
@@ -467,7 +467,7 @@ pub fn build_deciduous_mesh() -> (Vec<PropVertex>, Vec<u32>) {
         v.push(PropVertex { pos: p1, normal: n_hi, ao_factor: 0.88 });
         inds.extend_from_slice(&[t, t + 1, t + 2]);
     }
-    push_cone(&mut v, &mut inds, 5, 0.0, 1.05, 0.24, 0.0, [0.40, 0.62]);
+    push_cone(&mut v, &mut inds, 5, [0.0, 1.05], 0.24, 0.0, [0.40, 0.62]);
     (v, inds)
 }
 
