@@ -3064,11 +3064,13 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "core_sim",
+ "image",
  "net_lockstep",
  "postcard",
  "serde",
  "serde_json",
  "thiserror 2.0.27",
+ "toml",
  "tracing",
  "tracing-subscriber",
  "vfs_parser",
@@ -3767,6 +3769,7 @@ name = "vfs_parser"
 version = "0.1.0"
 dependencies = [
  "core_sim",
+ "image",
  "serde",
  "thiserror 2.0.27",
  "toml",

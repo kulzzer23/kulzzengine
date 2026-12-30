@@ -34,9 +34,11 @@ pub struct App {
 
 impl App {
     pub fn new(session: EngineSession) -> Self {
+        let map_w = session.map.width;
+        let map_h = session.map.height;
         Self {
             session,
-            camera: StrategyCamera::new(16.0 / 9.0),
+            camera: StrategyCamera::new(16.0 / 9.0, map_w, map_h),
             window: None,
             gpu: None,
             cursor_pos: Vec2::ZERO,
@@ -104,7 +106,13 @@ impl App {
         surface.configure(&device, &config);
 
         let depth_view = Self::create_depth_view(&device, config.width, config.height);
-        let map_gpu = MapGpu::new(&device, &queue, format, &self.session.world);
+        let map_gpu = MapGpu::new(
+            &device,
+            &queue,
+            format,
+            &self.session.map,
+            &self.session.world,
+        );
         self.camera.aspect = config.width as f32 / config.height.max(1) as f32;
 
         #[cfg(feature = "editor")]
@@ -154,8 +162,11 @@ impl App {
         };
 
         if self.session.province_dirty {
-            gpu.map_gpu
-                .update_province_buffer(&gpu.queue, &self.session.world);
+            gpu.map_gpu.update_province_buffer(
+                &gpu.queue,
+                &self.session.map,
+                &self.session.world,
+            );
             self.session.province_dirty = false;
         }
 
@@ -215,11 +226,19 @@ impl App {
                 timestamp_writes: None,
                 multiview_mask: None,
             });
-            rpass.set_pipeline(&gpu.map_gpu.pipeline);
+            rpass.set_pipeline(&gpu.map_gpu.terrain_pipeline);
             rpass.set_bind_group(0, &gpu.map_gpu.bind_group, &[]);
             rpass.set_vertex_buffer(0, gpu.map_gpu.vertex_buffer.slice(..));
             rpass.set_index_buffer(gpu.map_gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             rpass.draw_indexed(0..gpu.map_gpu.index_count, 0, 0..1);
+
+            rpass.set_pipeline(&gpu.map_gpu.water_pipeline);
+            rpass.set_vertex_buffer(0, gpu.map_gpu.water_vertex_buffer.slice(..));
+            rpass.set_index_buffer(
+                gpu.map_gpu.water_index_buffer.slice(..),
+                wgpu::IndexFormat::Uint32,
+            );
+            rpass.draw_indexed(0..6, 0, 0..1);
         }
 
         #[cfg(feature = "editor")]
@@ -349,7 +368,7 @@ impl ApplicationHandler for App {
                     let vp = Vec2::new(gpu.config.width as f32, gpu.config.height as f32);
                     self.session.hovered_province = self
                         .camera
-                        .screen_to_world_xz(pos, vp)
+                        .screen_to_world_xz_at_y(pos, vp, gpu.map_gpu.sea_y)
                         .and_then(|xz| gpu.map_gpu.world_to_province_id(xz.x, xz.y));
                 }
             }
@@ -363,7 +382,7 @@ impl ApplicationHandler for App {
                         let vp = Vec2::new(gpu.config.width as f32, gpu.config.height as f32);
                         self.session.selected_province = self
                             .camera
-                            .screen_to_world_xz(self.cursor_pos, vp)
+                            .screen_to_world_xz_at_y(self.cursor_pos, vp, gpu.map_gpu.sea_y)
                             .and_then(|xz| gpu.map_gpu.world_to_province_id(xz.x, xz.y));
                     }
                 }

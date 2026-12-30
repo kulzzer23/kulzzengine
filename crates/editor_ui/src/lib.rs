@@ -3,8 +3,12 @@
 /// Снимок данных выбранной или наведённой провинции для инспектора.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvinceSnapshot {
-    pub id: u32,
+    pub id: u16,
+    pub name: String,
+    pub terrain: String,
+    pub is_sea: bool,
     pub owner: u16,
+    pub owner_name: String,
     pub tax_raw: i64,
     pub country_treasury_raw: i64,
 }
@@ -13,6 +17,7 @@ pub struct ProvinceSnapshot {
 #[derive(Clone, Debug)]
 pub struct InspectorSnapshot {
     pub project_name: String,
+    pub map_size: (u32, u32),
     pub day: u64,
     pub paused: bool,
     pub speed: u8,
@@ -32,21 +37,28 @@ pub struct InspectorActions {
     pub cycle_selected_owner: bool,
 }
 
-/// Отрисовывает компактную боковую панель инспектора проекта и провинций.
+/// Отрисовывает компактное окно инспектора проекта и провинций.
 pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> InspectorActions {
     let mut actions = InspectorActions::default();
 
     egui::Window::new("Железные руины — Инспектор")
-        .default_width(300.0)
+        .default_width(320.0)
         .resizable(true)
         .show(ctx, |ui| {
-            ui.heading("Железные руины — Инспектор");
             ui.label(format!("Проект: {}", snapshot.project_name));
+            ui.label(format!(
+                "Карта: {}×{} ({} пров.)",
+                snapshot.map_size.0, snapshot.map_size.1, snapshot.province_count
+            ));
             ui.separator();
 
             ui.horizontal(|ui| {
                 ui.label(format!("День: {}", snapshot.day));
-                let pause_label = if snapshot.paused { "Продолжить" } else { "Пауза" };
+                let pause_label = if snapshot.paused {
+                    "Продолжить"
+                } else {
+                    "Пауза"
+                };
                 if ui.button(pause_label).clicked() {
                     actions.toggle_pause = true;
                 }
@@ -66,14 +78,17 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
             });
 
             ui.separator();
-            ui.label(format!("Провинций: {}", snapshot.province_count));
             ui.monospace(format!("SimHash: {:#018x}", snapshot.simulation_checksum));
             ui.monospace(format!("ArtHash: {:#018x}", snapshot.client_assets_checksum));
 
             ui.separator();
             ui.heading("Под курсором");
             if let Some(h) = &snapshot.hovered {
-                ui.label(format!("Провинция #{} (владелец: {})", h.id, h.owner));
+                if h.is_sea {
+                    ui.label(format!("{} (#{} • море)", h.name, h.id));
+                } else {
+                    ui.label(format!("{} (#{} • {})", h.name, h.id, h.owner_name));
+                }
             } else {
                 ui.label("—");
             }
@@ -81,16 +96,25 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
             ui.separator();
             ui.heading("Выбранная провинция");
             if let Some(sel) = &snapshot.selected {
-                ui.label(format!("ID: {}", sel.id));
-                ui.label(format!("Владелец: Страна #{}", sel.owner));
-                ui.label(format!("Налог: {}.{:04}", sel.tax_raw / 10_000, (sel.tax_raw % 10_000).abs()));
-                ui.label(format!(
-                    "Казна страны: {}.{:04}",
-                    sel.country_treasury_raw / 10_000,
-                    (sel.country_treasury_raw % 10_000).abs()
-                ));
-                if ui.button("Сменить владельца (тест перекраски)").clicked() {
-                    actions.cycle_selected_owner = true;
+                ui.label(format!("{} (ID: {})", sel.name, sel.id));
+                ui.label(format!("Ландшафт: {}", terrain_ru(&sel.terrain)));
+                if sel.is_sea {
+                    ui.label("Тип: морская провинция");
+                } else {
+                    ui.label(format!("Владелец: {} (#{})", sel.owner_name, sel.owner));
+                    ui.label(format!(
+                        "Налог: {}.{:04}",
+                        sel.tax_raw / 10_000,
+                        (sel.tax_raw % 10_000).abs()
+                    ));
+                    ui.label(format!(
+                        "Казна страны: {}.{:04}",
+                        sel.country_treasury_raw / 10_000,
+                        (sel.country_treasury_raw % 10_000).abs()
+                    ));
+                    if ui.button("Сменить владельца (тест перекраски)").clicked() {
+                        actions.cycle_selected_owner = true;
+                    }
                 }
             } else {
                 ui.label("Кликните ЛКМ по карте для выбора");
@@ -98,4 +122,15 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
         });
 
     actions
+}
+
+fn terrain_ru(t: &str) -> &str {
+    match t {
+        "sea" => "море",
+        "plains" => "равнины",
+        "hills" => "холмы",
+        "mountains" => "горы",
+        "swamp" => "болота",
+        other => other,
+    }
 }

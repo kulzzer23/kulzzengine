@@ -1,4 +1,4 @@
-use core_sim::WorldState;
+use core_sim::{CsrGraph, Fixed64, WorldState};
 
 #[test]
 fn det_1_vs_8_threads() {
@@ -49,4 +49,53 @@ fn save_reload_invariant() {
     }
 
     assert_eq!(continuous.hashes(), reloaded.hashes());
+}
+
+#[test]
+fn from_map_data_det_1_vs_4_threads() {
+    let pool_1 = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let pool_4 = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+
+    let edges = vec![
+        (0, 1, Fixed64::from_raw(15_000), 2),
+        (0, 2, Fixed64::from_raw(40_000), 4),
+        (1, 3, Fixed64::from_raw(40_000), 4),
+        (2, 3, Fixed64::from_raw(30_000), 9),
+        (3, 4, Fixed64::from_raw(10_000), 1),
+    ];
+    let graph = CsrGraph::from_edges(5, &edges);
+    let owners = vec![0, 0, 1, 2, 2];
+    let taxes = vec![
+        Fixed64::ZERO,
+        Fixed64::ZERO,
+        Fixed64::from_raw(12_000),
+        Fixed64::from_raw(6_000),
+        Fixed64::from_raw(14_000),
+    ];
+
+    let mut w1 = WorldState::from_map_data(5, 3, owners.clone(), taxes.clone(), graph.clone(), 777);
+    let mut w4 = WorldState::from_map_data(5, 3, owners, taxes, graph, 777);
+
+    pool_1.install(|| {
+        for _ in 0..200 {
+            w1.step_day();
+        }
+    });
+    pool_4.install(|| {
+        for _ in 0..200 {
+            w4.step_day();
+        }
+    });
+
+    assert_eq!(w1.hashes(), w4.hashes());
+    assert_eq!(w1.country_treasuries[0], Fixed64::ZERO);
+    // 200 days => 6 monthly tax ticks (days 30, 60, 90, 120, 150, 180)
+    assert_eq!(w1.country_treasuries[1], Fixed64::from_raw(12_000 * 6));
+    assert_eq!(w1.country_treasuries[2], Fixed64::from_raw(20_000 * 6));
 }

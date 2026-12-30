@@ -74,6 +74,51 @@ impl CsrGraph {
             edge_flags,
         }
     }
+
+    /// Builds an undirected CSR graph from dense 0-based edges `(a, b, cost, flags)`.
+    /// Self-loops and out-of-range node indices are ignored; duplicate edges are merged
+    /// deterministically, and each node's neighbor list is sorted by ascending `ProvinceId`.
+    pub fn from_edges(node_count: usize, edges: &[(ProvinceId, ProvinceId, Fixed64, u32)]) -> Self {
+        let mut adj: Vec<Vec<(ProvinceId, Fixed64, u32)>> = vec![Vec::new(); node_count];
+        for &(a, b, cost, flags) in edges {
+            let ai = a as usize;
+            let bi = b as usize;
+            if ai >= node_count || bi >= node_count || ai == bi {
+                continue;
+            }
+            adj[ai].push((b, cost, flags));
+            adj[bi].push((a, cost, flags));
+        }
+
+        let mut offsets = Vec::with_capacity(node_count + 1);
+        let mut total_edges = 0usize;
+        for list in &mut adj {
+            list.sort_unstable_by_key(|e| e.0);
+            list.dedup_by_key(|e| e.0);
+            total_edges = total_edges.saturating_add(list.len());
+        }
+
+        let mut neighbors = Vec::with_capacity(total_edges);
+        let mut edge_cost = Vec::with_capacity(total_edges);
+        let mut edge_flags = Vec::with_capacity(total_edges);
+
+        offsets.push(0);
+        for list in adj {
+            for (nbr, cost, flags) in list {
+                neighbors.push(nbr);
+                edge_cost.push(cost);
+                edge_flags.push(flags);
+            }
+            offsets.push(neighbors.len() as u32);
+        }
+
+        Self {
+            offsets,
+            neighbors,
+            edge_cost,
+            edge_flags,
+        }
+    }
 }
 
 #[cfg(test)]

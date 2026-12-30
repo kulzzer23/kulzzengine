@@ -28,3 +28,7 @@
 ### ADR-007: `i128`-леджер и отказ от `#[cfg(debug_assertions)]` в `WorldState`
 - **Решение:** Счётчики `EconLedger` ведутся в сырых единицах `i128`, а структура `WorldState` и `EconLedger` идентична в `debug` и `release` сборках.
 - **Почему:** Исключается переполнение при агрегации по тысячам провинций и гарантируется побитовая совместимость `postcard`-сейвов и `SubsystemHashes` между `debug` и `release`.
+
+### ADR-008: Растровый формат карты (`definitions.toml` + `provinces.png` + `heightmap.png`)
+- **Решение:** Карта хранится в `entry_map` как `definitions.toml` (метаданные и `[[provinces]]` с `id` `1..=65534`, `rgb`, `is_sea`, `owner_id`, `terrain`, `base_tax`), `provinces.png` (24-bit RGB без сглаживания) и `heightmap.png` (16-bit grayscale `L16`). Загрузка и строгая валидация выполняются в `vfs_parser::map_data` через `VfsRoot` и `image` (`png` only); `id = 0` зарезервирован под невалидный/пустой пиксель, а в `CsrGraph`/`WorldState` провинции индексируются плотно `0..N` (при отсортированных `definitions`).
+- **Почему:** Единый, прозрачный для моддеров формат без привязки `core_sim` к файловой системе и декодеру PNG; все файлы в `map/` автоматически участвуют в `simulation_checksum`.

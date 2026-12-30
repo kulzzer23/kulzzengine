@@ -1,46 +1,67 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 /// Стратегическая камера над плоскостью карты `XZ`.
+/// Ось `X` идёт запад→восток (`0..map_width`), ось `Z` идёт север→юг (`0..map_height`).
 pub struct StrategyCamera {
     pub target: Vec3,
     pub distance: f32,
     pub aspect: f32,
+    pub map_width: f32,
+    pub map_height: f32,
 }
 
 impl StrategyCamera {
-    pub fn new(aspect: f32) -> Self {
+    pub fn new(aspect: f32, map_width: u32, map_height: u32) -> Self {
+        let mw = (map_width.max(1)) as f32;
+        let mh = (map_height.max(1)) as f32;
         Self {
-            target: Vec3::new(50.0, 0.0, 50.0),
-            distance: 75.0,
+            target: Vec3::new(mw * 0.5, 0.0, mh * 0.5),
+            distance: mw.max(mh) * 0.72,
             aspect: aspect.max(0.1),
+            map_width: mw,
+            map_height: mh,
         }
     }
 
     pub fn eye(&self) -> Vec3 {
-        let pitch_factor = (self.distance / 140.0).clamp(0.35, 1.0);
-        let height = self.distance * (0.55 + 0.35 * pitch_factor);
-        let back = self.distance * 0.65;
+        let max_dim = self.map_width.max(self.map_height).max(1.0);
+        let pitch_factor = (self.distance / (max_dim * 1.1)).clamp(0.35, 1.0);
+        let height = self.distance * (0.58 + 0.36 * pitch_factor);
+        let back = self.distance * 0.62;
         self.target + Vec3::new(0.0, height, back)
     }
 
     pub fn view_proj(&self) -> Mat4 {
+        let z_far = (self.map_width.max(self.map_height) * 4.0).max(500.0);
         let view = look_at_rh(self.eye(), self.target, Vec3::Y);
-        let proj = perspective_rh(45.0_f32.to_radians(), self.aspect, 0.5, 500.0);
+        let proj = perspective_rh(45.0_f32.to_radians(), self.aspect, 0.5, z_far);
         proj * view
     }
 
     pub fn pan(&mut self, dx: f32, dz: f32) {
-        let scale = (self.distance * 0.015).max(0.1);
-        self.target.x = (self.target.x + dx * scale).clamp(0.0, 100.0);
-        self.target.z = (self.target.z + dz * scale).clamp(0.0, 100.0);
+        let scale = (self.distance * 0.015).max(0.15);
+        self.target.x = (self.target.x + dx * scale).clamp(0.0, self.map_width);
+        self.target.z = (self.target.z + dz * scale).clamp(0.0, self.map_height);
     }
 
     pub fn zoom(&mut self, delta: f32) {
-        self.distance = (self.distance - delta * 5.0).clamp(12.0, 180.0);
+        let max_dist = (self.map_width.max(self.map_height) * 1.6).max(180.0);
+        let step = (self.distance * 0.12).max(4.0);
+        self.distance = (self.distance - delta * step).clamp(24.0, max_dist);
     }
 
-    /// Пересечение луча экрана с плоскостью `y = 0` для O(1) picking провинции.
+    /// Пересечение луча экрана с плоскостью `plane_y` (по умолчанию уровень моря / `y = 0`)
+    /// для `O(1)` picking провинции.
     pub fn screen_to_world_xz(&self, screen_pos: Vec2, viewport_size: Vec2) -> Option<Vec2> {
+        self.screen_to_world_xz_at_y(screen_pos, viewport_size, 0.0)
+    }
+
+    pub fn screen_to_world_xz_at_y(
+        &self,
+        screen_pos: Vec2,
+        viewport_size: Vec2,
+        plane_y: f32,
+    ) -> Option<Vec2> {
         if viewport_size.x <= 1.0 || viewport_size.y <= 1.0 {
             return None;
         }
@@ -59,7 +80,7 @@ impl StrategyCamera {
         if dir.y.abs() < 1e-5 {
             return None;
         }
-        let t = -near.y / dir.y;
+        let t = (plane_y - near.y) / dir.y;
         if t < 0.0 {
             return None;
         }

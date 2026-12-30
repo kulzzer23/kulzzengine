@@ -54,6 +54,40 @@ impl WorldState {
         }
     }
 
+    /// Constructs a `WorldState` from external map data (`CsrGraph`, owners, base taxes)
+    /// without coupling `core_sim` to files or image decoding.
+    pub fn from_map_data(
+        province_count: usize,
+        country_count: usize,
+        mut owners: Vec<u16>,
+        mut tax_income: Vec<Fixed64>,
+        graph: CsrGraph,
+        seed: u64,
+    ) -> Self {
+        let safe_countries = country_count.max(1);
+        owners.resize(province_count, 0);
+        for owner in &mut owners {
+            if (*owner as usize) >= safe_countries {
+                *owner = 0;
+            }
+        }
+        tax_income.resize(province_count, Fixed64::ZERO);
+        let treasury = vec![Fixed64::ZERO; province_count];
+        let country_treasuries = vec![Fixed64::ZERO; safe_countries];
+        let ledger = EconLedger::from_treasuries(&country_treasuries);
+
+        Self {
+            day: 0,
+            rng: SimRng::from_seed(seed),
+            graph,
+            owners,
+            tax_income,
+            treasury,
+            country_treasuries,
+            ledger,
+        }
+    }
+
     /// Advances the simulation by one day using Read -> Parallel Compute -> Deterministic Reduce.
     pub fn step_day(&mut self) {
         let n = self.graph.province_count();
