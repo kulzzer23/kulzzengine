@@ -3,18 +3,40 @@ use core_sim::{Command, CommandOutcome, CsrGraph, Fixed64, WorldState};
 #[cfg(feature = "editor")]
 use core_sim::{MechanicId, MechanicKindRule};
 use std::path::Path;
+#[cfg(feature = "editor")]
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use vfs_parser::{
     CompiledCatalog, DiagnosticReport, LoadedMap, VfsChecksums, VfsRoot, build_sim_rules,
     compile_catalog_from_vfs, configure_world_from_catalog, load_map_from_vfs,
 };
 #[cfg(feature = "editor")]
-use vfs_parser::MechanicArchetype;
-
-#[cfg(feature = "editor")]
-use editor_ui::{
-    GaugeSnapshot, GoodStockSnapshot, InspectorActions, InspectorSnapshot, MechanicActionSnapshot,
-    ModifierSummarySnapshot, PopRowSnapshot, ProvinceSnapshot,
+use {
+    crate::editor_state::{DirtyEntry, DirtyQueue},
+    crate::hot_reload::HotReloadWatcher,
+    crate::map_painter::{
+        DirtyRect, HeightBrushMode, MAX_UNDO_STROKES, MapBrushSettings, MapUndoStack, PaintTool,
+        StrokeAccumulator, apply_height_brush, apply_owner_brush, apply_province_pixels_brush,
+        apply_stroke_delta, apply_terrain_brush,
+    },
+    editor_ui::{
+        CountryChoice, DirtySummaryRow, EditorActions, EntityPatchRequest, GaugeSnapshot,
+        GoodStockSnapshot, InspectorActions, InspectorSnapshot, MapHeightModeKind,
+        MapPaintToolKind, MapPainterParams, MapPainterSnapshot, MechanicActionSnapshot,
+        ModifierSummarySnapshot, PopRowSnapshot, ProvinceGridRow, ProvinceSnapshot,
+    },
+    std::collections::BTreeMap,
+    vfs_parser::{
+        EntityKind, MechanicArchetype, ProvinceDef, atomic_write_bytes, atomic_write_text,
+        biome_code_to_terrain_name, bytes_hash, clear_all_autosaves,
+        compile_catalog_from_vfs_with_overlay, content_hash, create_entity_document,
+        default_fields_for_entity, dominant_terrain_for_province, encode_biomes_png,
+        encode_heightmap_png, encode_provinces_png, entity_default_rel_path, format_dsl_document,
+        list_autosaves, next_free_province_id, next_free_unique_rgb, parse_dsl_document,
+        parse_map_biomes_filename, parse_map_filenames, patch_definitions_toml, patch_dsl_entity,
+        province_pixel_counts, rebuild_adjacency_edges, serialize_definitions_toml_with_biomes,
+        validate_map_before_save, write_autosave,
+    },
 };
 
 /// Возвращает нейтральное имя тестовой державы.
@@ -55,6 +77,60 @@ pub struct EngineSession {
     pub day_night_enabled: bool,
     pub time_of_day_hours: f32,
     pub last_action_status: Option<String>,
+    #[cfg(feature = "editor")]
+    pub project_dir: PathBuf,
+    #[cfg(feature = "editor")]
+    pub active_mods: Vec<String>,
+    #[cfg(feature = "editor")]
+    pub dirty_queue: DirtyQueue,
+    #[cfg(feature = "editor")]
+    pub hot_reload: Option<HotReloadWatcher>,
+    #[cfg(feature = "editor")]
+    pub pending_autosaves: Vec<String>,
+    #[cfg(feature = "editor")]
+    pub status_banner: Option<String>,
+    #[cfg(feature = "editor")]
+    pub brush: MapBrushSettings,
+    #[cfg(feature = "editor")]
+    pub undo_stack: MapUndoStack,
+    #[cfg(feature = "editor")]
+    pub active_stroke: Option<StrokeAccumulator>,
+    #[cfg(feature = "editor")]
+    pub flatten_target_height: u16,
+    #[cfg(feature = "editor")]
+    pub map_dirty: bool,
+    #[cfg(feature = "editor")]
+    pub map_conflict_on_disk: bool,
+    #[cfg(feature = "editor")]
+    pub height_dirty_rect: Option<DirtyRect>,
+    #[cfg(feature = "editor")]
+    pub province_pixels_dirty_rect: Option<DirtyRect>,
+    #[cfg(feature = "editor")]
+    pub biomes_dirty_rect: Option<DirtyRect>,
+    #[cfg(feature = "editor")]
+    pub props_dirty: bool,
+    #[cfg(feature = "editor")]
+    pub definitions_dirty: bool,
+    #[cfg(feature = "editor")]
+    pub brush_world_pos: Option<(f32, f32)>,
+    #[cfg(feature = "editor")]
+    saved_map_filenames: (String, String, String),
+    #[cfg(feature = "editor")]
+    cached_province_pixel_counts: Vec<u32>,
+    #[cfg(feature = "editor")]
+    cached_province_choices: Vec<(u16, String, bool)>,
+    #[cfg(feature = "editor")]
+    cached_province_grid_rows: Vec<ProvinceGridRow>,
+    #[cfg(feature = "editor")]
+    cached_country_choices: Vec<CountryChoice>,
+    #[cfg(feature = "editor")]
+    cached_ui_key: (u64, u64, u64, usize),
+    #[cfg(feature = "editor")]
+    province_centers: Vec<(f32, f32)>,
+    #[cfg(feature = "editor")]
+    pending_def_owner_updates: BTreeMap<u16, u16>,
+    #[cfg(feature = "editor")]
+    pending_def_tax_updates: BTreeMap<u16, i64>,
     last_tick: Instant,
     accumulator: Duration,
 }
@@ -101,6 +177,11 @@ impl EngineSession {
                 max_owner = def.owner_id;
             }
         }
+        for c in &catalog.countries {
+            if c.map_owner_id > max_owner {
+                max_owner = c.map_owner_id;
+            }
+        }
         let country_count = (max_owner as usize) + 1;
         let mut world = WorldState::from_map_data(
             province_count,
@@ -119,6 +200,47 @@ impl EngineSession {
             );
         }
         let project_name = vfs.manifest.project.name.clone();
+
+        #[cfg(feature = "editor")]
+        let (
+            hot_reload,
+            pending_autosaves,
+            province_centers,
+            saved_map_filenames,
+            cached_province_pixel_counts,
+            cached_province_choices,
+        ) = {
+            let watcher = match HotReloadWatcher::start(
+                project_dir,
+                &vfs.manifest.paths.base_game,
+                &entry_map,
+                &vfs.manifest.paths.mods_dir,
+                &[],
+            ) {
+                Ok(w) => Some(w),
+                Err(err) => {
+                    tracing::warn!("Hot-Reload watcher unavailable: {err}");
+                    None
+                }
+            };
+            let autosaves = list_autosaves(project_dir)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|e| e.rel_path)
+                .collect();
+            let centers = compute_province_centers(&map);
+            let fnames = read_map_filenames(&vfs, &entry_map);
+            let px_counts = province_pixel_counts(&map);
+            let choices = map
+                .definitions
+                .iter()
+                .map(|d| (d.id, d.name.clone(), d.is_sea))
+                .collect();
+            (watcher, autosaves, centers, fnames, px_counts, choices)
+        };
+
+        #[cfg(feature = "editor")]
+        let default_active_prov = map.definitions.first().map(|d| d.id).unwrap_or(1);
 
         Ok(Self {
             project_name,
@@ -142,6 +264,63 @@ impl EngineSession {
             day_night_enabled: true,
             time_of_day_hours: 10.5,
             last_action_status: None,
+            #[cfg(feature = "editor")]
+            project_dir: project_dir.to_path_buf(),
+            #[cfg(feature = "editor")]
+            active_mods: Vec::new(),
+            #[cfg(feature = "editor")]
+            dirty_queue: DirtyQueue::new(),
+            #[cfg(feature = "editor")]
+            hot_reload,
+            #[cfg(feature = "editor")]
+            pending_autosaves,
+            #[cfg(feature = "editor")]
+            status_banner: None,
+            #[cfg(feature = "editor")]
+            brush: MapBrushSettings {
+                active_province_id: default_active_prov,
+                ..Default::default()
+            },
+            #[cfg(feature = "editor")]
+            undo_stack: MapUndoStack::new(MAX_UNDO_STROKES),
+            #[cfg(feature = "editor")]
+            active_stroke: None,
+            #[cfg(feature = "editor")]
+            flatten_target_height: 20_000,
+            #[cfg(feature = "editor")]
+            map_dirty: false,
+            #[cfg(feature = "editor")]
+            map_conflict_on_disk: false,
+            #[cfg(feature = "editor")]
+            height_dirty_rect: None,
+            #[cfg(feature = "editor")]
+            province_pixels_dirty_rect: None,
+            #[cfg(feature = "editor")]
+            biomes_dirty_rect: None,
+            #[cfg(feature = "editor")]
+            props_dirty: false,
+            #[cfg(feature = "editor")]
+            definitions_dirty: false,
+            #[cfg(feature = "editor")]
+            brush_world_pos: None,
+            #[cfg(feature = "editor")]
+            saved_map_filenames,
+            #[cfg(feature = "editor")]
+            cached_province_pixel_counts,
+            #[cfg(feature = "editor")]
+            cached_province_choices,
+            #[cfg(feature = "editor")]
+            cached_province_grid_rows: Vec::new(),
+            #[cfg(feature = "editor")]
+            cached_country_choices: Vec::new(),
+            #[cfg(feature = "editor")]
+            cached_ui_key: (u64::MAX, u64::MAX, u64::MAX, 0),
+            #[cfg(feature = "editor")]
+            province_centers,
+            #[cfg(feature = "editor")]
+            pending_def_owner_updates: BTreeMap::new(),
+            #[cfg(feature = "editor")]
+            pending_def_tax_updates: BTreeMap::new(),
             last_tick: Instant::now(),
             accumulator: Duration::ZERO,
         })
@@ -514,6 +693,1406 @@ impl EngineSession {
             self.style_dirty = true;
         }
     }
+
+    #[cfg(feature = "editor")]
+    pub fn refresh_ui_caches_if_needed(&mut self) {
+        let key = (
+            self.catalog.revision.0,
+            self.world.day,
+            self.world.command_seq,
+            self.map.definitions.len(),
+        );
+        if self.cached_ui_key == key {
+            return;
+        }
+        self.cached_ui_key = key;
+        self.cached_country_choices = self
+            .catalog
+            .countries
+            .iter()
+            .map(|c| CountryChoice {
+                owner_id: c.map_owner_id,
+                id: c.id.clone(),
+                name_ru: c.name_ru.clone(),
+                color: c.color,
+            })
+            .collect();
+        let mut rows = Vec::with_capacity(self.map.definitions.len());
+        for (idx, def) in self.map.definitions.iter().enumerate() {
+            let owner = self.world.owners.get(idx).copied().unwrap_or(def.owner_id);
+            let owner_name = self
+                .catalog
+                .country_by_owner_id(owner)
+                .map(|c| c.name_ru.clone())
+                .unwrap_or_else(|| country_name(owner).to_string());
+            let base_tax_raw = self
+                .world
+                .tax_income
+                .get(idx)
+                .map(|t| t.raw())
+                .unwrap_or(def.base_tax);
+            let population = self.world.pops.total_population_for_province(idx);
+            let (center_x, center_z) = self
+                .province_centers
+                .get(idx)
+                .copied()
+                .unwrap_or((self.map.width as f32 * 0.5, self.map.height as f32 * 0.5));
+            rows.push(ProvinceGridRow {
+                id: def.id,
+                name: def.name.clone(),
+                terrain: def.terrain.clone(),
+                is_sea: def.is_sea,
+                owner,
+                owner_name,
+                base_tax_raw,
+                population,
+                center_x,
+                center_z,
+            });
+        }
+        self.cached_province_grid_rows = rows;
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn cached_province_grid_rows(&self) -> &[ProvinceGridRow] {
+        &self.cached_province_grid_rows
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn cached_country_choices(&self) -> &[CountryChoice] {
+        &self.cached_country_choices
+    }
+
+    #[cfg(feature = "editor")]
+    fn refresh_map_pixel_and_choice_caches(&mut self) {
+        self.cached_province_pixel_counts = province_pixel_counts(&self.map);
+        self.cached_province_choices = self
+            .map
+            .definitions
+            .iter()
+            .map(|d| (d.id, d.name.clone(), d.is_sea))
+            .collect();
+        self.cached_ui_key = (u64::MAX, u64::MAX, u64::MAX, 0);
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn province_grid_rows(&self) -> Vec<ProvinceGridRow> {
+        let mut rows = Vec::with_capacity(self.map.definitions.len());
+        for (idx, def) in self.map.definitions.iter().enumerate() {
+            let owner = self.world.owners.get(idx).copied().unwrap_or(def.owner_id);
+            let owner_name = self
+                .catalog
+                .country_by_owner_id(owner)
+                .map(|c| c.name_ru.clone())
+                .unwrap_or_else(|| country_name(owner).to_string());
+            let base_tax_raw = self
+                .world
+                .tax_income
+                .get(idx)
+                .map(|t| t.raw())
+                .unwrap_or(def.base_tax);
+            let population = self.world.pops.total_population_for_province(idx);
+            let (center_x, center_z) = self
+                .province_centers
+                .get(idx)
+                .copied()
+                .unwrap_or((self.map.width as f32 * 0.5, self.map.height as f32 * 0.5));
+            rows.push(ProvinceGridRow {
+                id: def.id,
+                name: def.name.clone(),
+                terrain: def.terrain.clone(),
+                is_sea: def.is_sea,
+                owner,
+                owner_name,
+                base_tax_raw,
+                population,
+                center_x,
+                center_z,
+            });
+        }
+        rows
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn country_choices(&self) -> Vec<CountryChoice> {
+        self.catalog
+            .countries
+            .iter()
+            .map(|c| CountryChoice {
+                owner_id: c.map_owner_id,
+                id: c.id.clone(),
+                name_ru: c.name_ru.clone(),
+                color: c.color,
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn dirty_summary_rows(&self) -> Vec<DirtySummaryRow> {
+        self.dirty_queue
+            .entries()
+            .values()
+            .map(|e| DirtySummaryRow {
+                rel_path: e.rel_path.clone(),
+                entity_kind: e.entity_kind,
+                entity_id: e.entity_id.clone(),
+                is_new: e.is_new,
+                is_delete: e.is_delete,
+                conflict_on_disk: e.conflict_on_disk,
+            })
+            .collect()
+    }
+
+    /// Неблокирующе проверяет события `notify` (с debounce ~200 мс) и таймер `.autosave/` (~30 с).
+    #[cfg(feature = "editor")]
+    pub fn poll_editor_background(&mut self) {
+        let changed = self
+            .hot_reload
+            .as_mut()
+            .map(HotReloadWatcher::poll_debounced)
+            .unwrap_or_default();
+
+        if !changed.is_empty() {
+            let map_prefix = format!("{}/", self.vfs.manifest.simulation.entry_map.trim_end_matches('/'));
+            let mut need_reload = false;
+            for rel in changed {
+                if rel.starts_with(&map_prefix) && self.map_dirty {
+                    self.map_conflict_on_disk = true;
+                    self.status_banner = Some(format!(
+                        "Конфликт: файл карты '{}' изменён снаружи при несохранённых мазках",
+                        rel
+                    ));
+                } else if self.dirty_queue.mark_conflict(&rel) {
+                    self.status_banner = Some(format!(
+                        "Конфликт: файл '{}' изменён снаружи при несохранённом черновике",
+                        rel
+                    ));
+                } else {
+                    need_reload = true;
+                }
+            }
+            if need_reload {
+                self.reload_catalog_from_disk();
+            }
+        }
+
+        if self.dirty_queue.should_autosave() {
+            let mut ok = true;
+            for entry in self.dirty_queue.entries().values() {
+                if entry.is_delete {
+                    continue;
+                }
+                if let Err(err) =
+                    write_autosave(&self.project_dir, &entry.rel_path, &entry.pending_content)
+                {
+                    tracing::warn!("Autosave failed for {}: {err}", entry.rel_path);
+                    ok = false;
+                }
+            }
+            self.dirty_queue.mark_autosaved();
+            if ok {
+                self.status_banner = Some("Черновики сохранены в .autosave/".to_string());
+            }
+        }
+    }
+
+    /// Применяет все действия рабочей среды `editor_ui` и возвращает координаты фокуса камеры (если запрошены).
+    #[cfg(feature = "editor")]
+    pub fn apply_editor_actions(&mut self, actions: EditorActions) -> Option<(f32, f32)> {
+        self.apply_actions(actions.inspector);
+
+        if let Some(patch) = actions.stage_entity_patch {
+            self.stage_entity_patch(patch);
+        }
+        if let Some((kind, id)) = actions.stage_entity_create {
+            self.stage_entity_create(kind, &id);
+        }
+        if let Some((kind, id, rel_path)) = actions.stage_entity_delete {
+            self.stage_entity_delete(kind, &id, &rel_path);
+        }
+        if let Some((kind, id, rel_path)) = actions.reset_mod_override {
+            self.reset_mod_override(kind, &id, &rel_path);
+        }
+        if let Some((raster_id, new_owner, stage_to_disk)) = actions.set_province_owner {
+            self.set_province_owner(raster_id, new_owner, stage_to_disk);
+        }
+        if let Some((raster_id, new_tax_raw, stage_to_disk)) = actions.set_province_tax {
+            self.set_province_tax(raster_id, new_tax_raw, stage_to_disk);
+        }
+        if let Some(rel) = actions.resolve_conflict_accept_disk {
+            self.dirty_queue.remove(&rel);
+            self.reload_catalog_from_disk();
+            self.status_banner = Some(format!("Принята версия с диска для '{}'", rel));
+        }
+        if let Some(rel) = actions.resolve_conflict_keep_mine {
+            self.dirty_queue.clear_conflict(&rel);
+            self.status_banner = Some(format!("Оставлен ваш черновик для '{}'", rel));
+        }
+        if actions.resolve_map_conflict_accept_disk {
+            self.discard_map_changes();
+            self.map_conflict_on_disk = false;
+            self.status_banner = Some("Принята версия карты с диска".to_string());
+        }
+        if actions.resolve_map_conflict_keep_mine {
+            self.map_conflict_on_disk = false;
+            self.status_banner = Some("Оставлены ваши несохранённые мазки карты".to_string());
+        }
+        if let Some(params) = actions.update_map_painter {
+            self.apply_map_painter_params(params);
+        }
+        if actions.undo_map_stroke {
+            self.undo_map_stroke();
+        }
+        if actions.redo_map_stroke {
+            self.redo_map_stroke();
+        }
+        if let Some(is_sea) = actions.create_province {
+            self.create_new_province(is_sea);
+        }
+        if actions.restore_autosaves {
+            self.restore_autosaves();
+        }
+        if actions.clear_autosaves {
+            self.clear_autosaves();
+        }
+        if actions.discard_all {
+            let revert_owners: Vec<u16> = self.pending_def_owner_updates.keys().copied().collect();
+            let revert_taxes: Vec<u16> = self.pending_def_tax_updates.keys().copied().collect();
+            for raster_id in revert_owners {
+                if let Some(idx) = self.map.index_of_id(raster_id)
+                    && let Some(def) = self.map.definitions.get(idx)
+                {
+                    let _ = self.world.apply_command(&Command::SetProvinceOwner {
+                        province_id: idx as u32,
+                        new_owner: def.owner_id,
+                    });
+                    self.province_dirty = true;
+                    self.borders_dirty = true;
+                }
+            }
+            for raster_id in revert_taxes {
+                if let Some(idx) = self.map.index_of_id(raster_id)
+                    && let Some(def) = self.map.definitions.get(idx)
+                {
+                    let _ = self.world.apply_command(&Command::SetProvinceTaxBase {
+                        province_id: idx as u32,
+                        new_tax_base: Fixed64::from_raw(def.base_tax),
+                    });
+                    self.province_dirty = true;
+                }
+            }
+            if self.map_dirty {
+                self.discard_map_changes();
+            }
+            self.dirty_queue.clear();
+            self.pending_def_owner_updates.clear();
+            self.pending_def_tax_updates.clear();
+            self.status_banner = Some("Все несохранённые правки отменены".to_string());
+        }
+        if actions.save_all {
+            self.save_all();
+        }
+        if actions.reload_catalog {
+            self.reload_catalog_from_disk();
+        }
+
+        if let Some((raster_id, cx, cz)) = actions.focus_province {
+            self.selected_province = Some(raster_id);
+            return Some((cx, cz));
+        }
+        None
+    }
+
+    #[cfg(feature = "editor")]
+    fn set_province_owner(&mut self, raster_id: u16, new_owner: u16, stage_to_disk: bool) {
+        let Some(idx) = self.map.index_of_id(raster_id) else {
+            return;
+        };
+        if self.map.definitions.get(idx).is_some_and(|d| d.is_sea) {
+            return;
+        }
+        let cmd = Command::SetProvinceOwner {
+            province_id: idx as u32,
+            new_owner,
+        };
+        match self.world.apply_command(&cmd) {
+            Ok(CommandOutcome::Applied) => {
+                self.province_dirty = true;
+                self.borders_dirty = true;
+                if stage_to_disk {
+                    self.pending_def_owner_updates.insert(raster_id, new_owner);
+                    self.stage_definitions_toml();
+                }
+            }
+            Ok(CommandOutcome::NoOp) => {}
+            Err(err) => {
+                self.status_banner = Some(format!("Ошибка смены владельца: {err}"));
+            }
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    fn set_province_tax(&mut self, raster_id: u16, new_tax_raw: i64, stage_to_disk: bool) {
+        let Some(idx) = self.map.index_of_id(raster_id) else {
+            return;
+        };
+        if self.map.definitions.get(idx).is_some_and(|d| d.is_sea) {
+            return;
+        }
+        let cmd = Command::SetProvinceTaxBase {
+            province_id: idx as u32,
+            new_tax_base: Fixed64::from_raw(new_tax_raw),
+        };
+        match self.world.apply_command(&cmd) {
+            Ok(CommandOutcome::Applied) => {
+                self.province_dirty = true;
+                if stage_to_disk {
+                    self.pending_def_tax_updates.insert(raster_id, new_tax_raw);
+                    self.stage_definitions_toml();
+                }
+            }
+            Ok(CommandOutcome::NoOp) => {}
+            Err(err) => {
+                self.status_banner = Some(format!("Ошибка изменения налога: {err}"));
+            }
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    fn stage_definitions_toml(&mut self) {
+        let rel_path = format!("{}/definitions.toml", self.vfs.manifest.simulation.entry_map);
+        let base_text = match self.vfs.read_string(&rel_path) {
+            Ok(t) => t,
+            Err(err) => {
+                self.status_banner = Some(format!("Не удалось прочитать {rel_path}: {err}"));
+                return;
+            }
+        };
+        match patch_definitions_toml(
+            &base_text,
+            &self.pending_def_owner_updates,
+            &self.pending_def_tax_updates,
+        ) {
+            Ok(patched) => {
+                let target_layer = self
+                    .vfs
+                    .layer_of(&rel_path)
+                    .unwrap_or("base")
+                    .to_string();
+                self.dirty_queue.stage(DirtyEntry {
+                    rel_path,
+                    target_layer,
+                    disk_base_hash: Some(content_hash(&base_text)),
+                    pending_content: patched,
+                    entity_kind: None,
+                    entity_id: None,
+                    is_new: false,
+                    is_delete: false,
+                    conflict_on_disk: false,
+                });
+                self.status_banner = Some("Изменения провинции добавлены в черновик definitions.toml".to_string());
+            }
+            Err(err) => {
+                self.status_banner = Some(err);
+            }
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn stage_entity_patch(&mut self, req: EntityPatchRequest) {
+        let (source_text, base_hash, target_layer) =
+            if let Some(existing) = self.dirty_queue.get(&req.rel_path) {
+                (
+                    existing.pending_content.clone(),
+                    existing.disk_base_hash,
+                    existing.target_layer.clone(),
+                )
+            } else {
+                match self.vfs.read_string(&req.rel_path) {
+                    Ok(t) => {
+                        let h = content_hash(&t);
+                        let layer = self
+                            .vfs
+                            .layer_of(&req.rel_path)
+                            .unwrap_or("base")
+                            .to_string();
+                        (t, Some(h), layer)
+                    }
+                    Err(err) => {
+                        self.status_banner =
+                            Some(format!("Не удалось прочитать '{}': {err}", req.rel_path));
+                        return;
+                    }
+                }
+            };
+
+        let mut diag = DiagnosticReport::new();
+        let doc = parse_dsl_document(&source_text, Some(Path::new(&req.rel_path)), &mut diag);
+        if diag.has_errors() {
+            self.diagnostics = diag;
+            self.status_banner = Some(format!(
+                "Ошибка разбора '{}' — черновик не изменён",
+                req.rel_path
+            ));
+            return;
+        }
+
+        let patched_doc = match patch_dsl_entity(&doc, req.kind, &req.id, &req.updates, &req.remove_keys) {
+            Ok(d) => d,
+            Err(err) => {
+                self.status_banner = Some(err);
+                return;
+            }
+        };
+        let formatted = format_dsl_document(&patched_doc);
+        let is_new = req.is_new
+            || self
+                .dirty_queue
+                .get(&req.rel_path)
+                .is_some_and(|e| e.is_new);
+
+        self.dirty_queue.stage(DirtyEntry {
+            rel_path: req.rel_path.clone(),
+            target_layer,
+            disk_base_hash: base_hash,
+            pending_content: formatted,
+            entity_kind: Some(req.kind),
+            entity_id: Some(req.id.clone()),
+            is_new,
+            is_delete: false,
+            conflict_on_disk: false,
+        });
+        self.status_banner = Some(format!(
+            "В черновике: {} ({}) — нажмите Ctrl+S для сохранения",
+            req.id, req.rel_path
+        ));
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn stage_entity_create(&mut self, kind: EntityKind, id: &str) {
+        let rel_path = match entity_default_rel_path(kind, id) {
+            Ok(p) => p,
+            Err(err) => {
+                self.status_banner = Some(err);
+                return;
+            }
+        };
+        if self.vfs.resolve(&rel_path).is_some() || self.dirty_queue.contains(&rel_path) {
+            self.status_banner = Some(format!("Файл '{}' уже существует", rel_path));
+            return;
+        }
+        let next_owner = self
+            .catalog
+            .next_free_map_owner_id(Some(&self.map));
+        let fields = default_fields_for_entity(kind, id, next_owner);
+        let doc = create_entity_document(kind, id, &fields);
+        let formatted = format_dsl_document(&doc);
+
+        self.dirty_queue.stage(DirtyEntry {
+            rel_path: rel_path.clone(),
+            target_layer: "base".to_string(),
+            disk_base_hash: None,
+            pending_content: formatted,
+            entity_kind: Some(kind),
+            entity_id: Some(id.to_string()),
+            is_new: true,
+            is_delete: false,
+            conflict_on_disk: false,
+        });
+        self.status_banner = Some(format!(
+            "Создан черновик '{}' ({}) — нажмите Ctrl+S для записи на диск",
+            id, rel_path
+        ));
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn stage_entity_delete(&mut self, kind: EntityKind, id: &str, rel_path: &str) {
+        if kind.is_singleton() {
+            self.status_banner = Some("Нельзя удалить синглтон defines".to_string());
+            return;
+        }
+        let target_layer = self
+            .vfs
+            .layer_of(rel_path)
+            .unwrap_or("base")
+            .to_string();
+        self.dirty_queue.stage(DirtyEntry {
+            rel_path: rel_path.to_string(),
+            target_layer,
+            disk_base_hash: None,
+            pending_content: String::new(),
+            entity_kind: Some(kind),
+            entity_id: Some(id.to_string()),
+            is_new: false,
+            is_delete: true,
+            conflict_on_disk: false,
+        });
+        self.status_banner = Some(format!(
+            "Помечено на удаление: {} ({}) — нажмите Ctrl+S для подтверждения",
+            id, rel_path
+        ));
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn reset_mod_override(&mut self, kind: EntityKind, id: &str, rel_path: &str) {
+        let Some(layer) = self.vfs.layer_of(rel_path) else {
+            return;
+        };
+        if layer == "base" || layer == "builtin" {
+            self.status_banner = Some("Эта сущность уже из базового слоя".to_string());
+            return;
+        }
+        let layer_name = layer.to_string();
+        self.dirty_queue.stage(DirtyEntry {
+            rel_path: rel_path.to_string(),
+            target_layer: layer_name,
+            disk_base_hash: None,
+            pending_content: String::new(),
+            entity_kind: Some(kind),
+            entity_id: Some(id.to_string()),
+            is_new: false,
+            is_delete: true,
+            conflict_on_disk: false,
+        });
+        self.status_banner = Some(format!(
+            "Переопределение '{}' будет сброшено при сохранении (Ctrl+S)",
+            id
+        ));
+    }
+
+    #[cfg(feature = "editor")]
+    fn resolve_target_physical_path(&self, entry: &DirtyEntry) -> PathBuf {
+        if entry.target_layer == "base" || entry.target_layer == "builtin" {
+            self.project_dir
+                .join(&self.vfs.manifest.paths.base_game)
+                .join(&entry.rel_path)
+        } else {
+            self.project_dir
+                .join(&self.vfs.manifest.paths.mods_dir)
+                .join(&entry.target_layer)
+                .join(&entry.rel_path)
+        }
+    }
+
+    /// Атомарно валидирует и сохраняет всю `DirtyQueue` и мазки карты на диск, чистит `.autosave/`
+    /// и перезагружает каталог/хэши.
+    #[cfg(feature = "editor")]
+    pub fn save_all(&mut self) -> bool {
+        if self.dirty_queue.is_empty() && !self.map_dirty {
+            return true;
+        }
+
+        // 0. Если есть несохранённые мазки карты — сохраняем карту атомарно до/вместе с DSL.
+        let mut saved_map = false;
+        if self.map_dirty {
+            if !self.save_map_changes() {
+                return false;
+            }
+            saved_map = true;
+        }
+
+        if self.dirty_queue.is_empty() {
+            let mut diag = DiagnosticReport::new();
+            if let Some(new_vfs) =
+                VfsRoot::from_project_dir(&self.project_dir, &self.active_mods, &mut diag)
+            {
+                let new_checksums = new_vfs.checksums(&mut diag);
+                let new_catalog =
+                    compile_catalog_from_vfs(&new_vfs, Some(&self.map), &mut diag);
+                if !diag.has_errors() {
+                    self.vfs = new_vfs;
+                    self.checksums = new_checksums;
+                    self.catalog = new_catalog;
+                    self.diagnostics = diag;
+                    self.province_dirty = true;
+                }
+            }
+            if saved_map {
+                self.status_banner = Some(format!(
+                    "Карта сохранена • SimHash {:#018x} • CatRev {:#018x}",
+                    self.checksums.simulation, self.catalog.revision.0
+                ));
+            }
+            return true;
+        }
+
+        // 1. Валидируем все правки DSL в памяти до записи на диск.
+        let overlay = self.dirty_queue.to_vfs_overlay();
+        let mut check_diag = DiagnosticReport::new();
+        let _ = compile_catalog_from_vfs_with_overlay(
+            &self.vfs,
+            Some(&self.map),
+            &overlay,
+            &mut check_diag,
+        );
+        if check_diag.has_errors() {
+            self.diagnostics = check_diag;
+            self.status_banner =
+                Some("Сохранение отменено: исправьте ошибки в консоли диагностики".to_string());
+            return false;
+        }
+
+        // 2. Атомарно записываем/удаляем каждый файл и регистрируем хэш в self-trigger ignore-списке `notify`.
+        let entries: Vec<DirtyEntry> = self.dirty_queue.entries().values().cloned().collect();
+        for entry in &entries {
+            let target = self.resolve_target_physical_path(entry);
+            if entry.is_delete {
+                if target.is_file()
+                    && let Err(err) = std::fs::remove_file(&target)
+                {
+                    self.status_banner =
+                        Some(format!("Ошибка удаления '{}': {err}", entry.rel_path));
+                    return false;
+                }
+                if let Some(w) = self.hot_reload.as_mut() {
+                    w.record_self_write(&entry.rel_path, 0);
+                }
+            } else {
+                if let Err(err) = atomic_write_text(&target, &entry.pending_content) {
+                    self.status_banner =
+                        Some(format!("Ошибка записи '{}': {err}", entry.rel_path));
+                    return false;
+                }
+                if let Some(w) = self.hot_reload.as_mut() {
+                    w.record_self_write(&entry.rel_path, content_hash(&entry.pending_content));
+                }
+            }
+        }
+
+        // 3. Очищаем очередь, `.autosave/` и выполняем безопасный Hot-Reload.
+        self.dirty_queue.clear();
+        self.pending_def_owner_updates.clear();
+        self.pending_def_tax_updates.clear();
+        let _ = clear_all_autosaves(&self.project_dir);
+        self.pending_autosaves.clear();
+        let saved_count = entries.len();
+        let ok = self.reload_catalog_from_disk();
+        if ok {
+            let suffix = if saved_map { " + карта" } else { "" };
+            self.status_banner = Some(format!(
+                "Сохранено файлов: {saved_count}{suffix} • CatalogRev {:#018x}",
+                self.catalog.revision.0
+            ));
+        }
+        ok
+    }
+
+    /// Безопасно перезагружает каталог с диска: при любой ошибке оставляет прежние рабочие
+    /// `WorldState` и `CompiledCatalog` без изменений.
+    #[cfg(feature = "editor")]
+    pub fn reload_catalog_from_disk(&mut self) -> bool {
+        let mut new_diag = DiagnosticReport::new();
+        let Some(new_vfs) =
+            VfsRoot::from_project_dir(&self.project_dir, &self.active_mods, &mut new_diag)
+        else {
+            self.diagnostics = new_diag;
+            self.status_banner =
+                Some("Hot-Reload отклонён: не удалось открыть project.toml".to_string());
+            return false;
+        };
+        let entry_map = new_vfs.manifest.simulation.entry_map.clone();
+        let Some(new_map) = load_map_from_vfs(&new_vfs, &entry_map, &mut new_diag) else {
+            self.diagnostics = new_diag;
+            self.status_banner =
+                Some("Hot-Reload отклонён: ошибка карты (работает последняя валидная версия)".to_string());
+            return false;
+        };
+        let new_checksums = new_vfs.checksums(&mut new_diag);
+        let new_catalog = compile_catalog_from_vfs(&new_vfs, Some(&new_map), &mut new_diag);
+        if new_diag.has_errors() {
+            self.diagnostics = new_diag;
+            self.status_banner =
+                Some("Hot-Reload отклонён: есть ошибки (работает последняя валидная версия)".to_string());
+            return false;
+        }
+
+        let rules = build_sim_rules(&new_catalog, &mut new_diag);
+        if new_diag.has_errors() {
+            self.diagnostics = new_diag;
+            self.status_banner = Some("Hot-Reload отклонён: ошибка компиляции SimRules".to_string());
+            return false;
+        }
+
+        // Безопасно пересобираем WorldState (сохраняя выбранную провинцию, паузу и скорость).
+        let edges: Vec<(u32, u32, Fixed64, u32)> = new_map
+            .adjacency_edges
+            .iter()
+            .map(|e| (e.a, e.b, Fixed64::from_raw(e.cost_raw), e.flags))
+            .collect();
+        let province_count = new_map.definitions.len();
+        let graph = CsrGraph::from_edges(province_count, &edges);
+        let mut owners = Vec::with_capacity(province_count);
+        let mut taxes = Vec::with_capacity(province_count);
+        let mut max_owner: u16 = 5;
+        for def in &new_map.definitions {
+            owners.push(def.owner_id);
+            taxes.push(Fixed64::from_raw(def.base_tax));
+            if def.owner_id > max_owner {
+                max_owner = def.owner_id;
+            }
+        }
+        for c in &new_catalog.countries {
+            if c.map_owner_id > max_owner {
+                max_owner = c.map_owner_id;
+            }
+        }
+        let country_count = (max_owner as usize) + 1;
+        let mut new_world = WorldState::from_map_data(
+            province_count,
+            country_count,
+            owners,
+            taxes,
+            graph,
+            42,
+        );
+        if let Err(err) = configure_world_from_catalog(&mut new_world, &new_map, &new_catalog, rules)
+        {
+            new_diag.push_error(
+                "SIM_INIT_FAILED",
+                format!("configure_world_from_catalog failed: {}", err),
+                None,
+            );
+            self.diagnostics = new_diag;
+            self.status_banner = Some("Hot-Reload отклонён: ошибка инициализации мира".to_string());
+            return false;
+        }
+
+        let prev_sel = self
+            .selected_province
+            .filter(|&id| new_map.index_of_id(id).is_some());
+        self.province_centers = compute_province_centers(&new_map);
+        self.saved_map_filenames = read_map_filenames(&new_vfs, &entry_map);
+        let full_rect = DirtyRect {
+            x0: 0,
+            y0: 0,
+            x1: new_map.width,
+            y1: new_map.height,
+        };
+        if self.map.heights != new_map.heights {
+            self.height_dirty_rect = Some(full_rect);
+            self.props_dirty = true;
+        }
+        if self.map.province_ids != new_map.province_ids {
+            self.province_pixels_dirty_rect = Some(full_rect);
+            self.props_dirty = true;
+        }
+        if self.map.biomes != new_map.biomes {
+            self.biomes_dirty_rect = Some(full_rect);
+            self.props_dirty = true;
+        }
+        if self.map.definitions.len() != new_map.definitions.len() {
+            self.definitions_dirty = true;
+        }
+        self.vfs = new_vfs;
+        self.map = new_map;
+        self.checksums = new_checksums;
+        self.catalog = new_catalog;
+        self.world = new_world;
+        self.diagnostics = new_diag;
+        self.selected_province = prev_sel;
+        self.province_dirty = true;
+        self.borders_dirty = true;
+        self.map_dirty = false;
+        self.map_conflict_on_disk = false;
+        self.refresh_map_pixel_and_choice_caches();
+        self.status_banner = Some(format!(
+            "Каталог перезагружен (CatalogRev {:#018x})",
+            self.catalog.revision.0
+        ));
+        true
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn map_painter_snapshot(&self) -> MapPainterSnapshot {
+        let active_idx = self.map.index_of_id(self.brush.active_province_id);
+        let active_province_pixels = active_idx
+            .and_then(|i| self.cached_province_pixel_counts.get(i).copied())
+            .unwrap_or(0);
+        MapPainterSnapshot {
+            params: MapPainterParams {
+                tool: match self.brush.tool {
+                    PaintTool::Select => MapPaintToolKind::Select,
+                    PaintTool::Owner => MapPaintToolKind::Owner,
+                    PaintTool::Terrain => MapPaintToolKind::Terrain,
+                    PaintTool::Height => MapPaintToolKind::Height,
+                    PaintTool::ProvincePixels => MapPaintToolKind::ProvincePixels,
+                },
+                radius_px: self.brush.radius_px,
+                strength: self.brush.strength,
+                active_owner_id: self.brush.active_owner_id,
+                active_terrain: self.brush.active_terrain.clone(),
+                active_province_id: self.brush.active_province_id,
+                height_mode: match self.brush.height_mode {
+                    HeightBrushMode::Raise => MapHeightModeKind::Raise,
+                    HeightBrushMode::Lower => MapHeightModeKind::Lower,
+                    HeightBrushMode::Smooth => MapHeightModeKind::Smooth,
+                    HeightBrushMode::Flatten => MapHeightModeKind::Flatten,
+                },
+                lock_sea_land: self.brush.lock_sea_land,
+                auto_update_province_terrain: self.brush.auto_update_province_terrain,
+            },
+            active_province_pixels,
+            undo_len: self.undo_stack.undo_len(),
+            redo_len: self.undo_stack.redo_len(),
+            map_dirty: self.map_dirty,
+            map_conflict_on_disk: self.map_conflict_on_disk,
+            province_choices: self.cached_province_choices.clone(),
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn apply_map_painter_params(&mut self, p: MapPainterParams) {
+        self.brush.tool = match p.tool {
+            MapPaintToolKind::Select => PaintTool::Select,
+            MapPaintToolKind::Owner => PaintTool::Owner,
+            MapPaintToolKind::Terrain => PaintTool::Terrain,
+            MapPaintToolKind::Height => PaintTool::Height,
+            MapPaintToolKind::ProvincePixels => PaintTool::ProvincePixels,
+        };
+        self.brush.radius_px = p.radius_px.clamp(1.0, 64.0);
+        self.brush.strength = p.strength.clamp(0.01, 1.0);
+        self.brush.active_owner_id = p.active_owner_id;
+        self.brush.active_terrain = p.active_terrain;
+        self.brush.active_province_id = p.active_province_id;
+        self.brush.height_mode = match p.height_mode {
+            MapHeightModeKind::Raise => HeightBrushMode::Raise,
+            MapHeightModeKind::Lower => HeightBrushMode::Lower,
+            MapHeightModeKind::Smooth => HeightBrushMode::Smooth,
+            MapHeightModeKind::Flatten => HeightBrushMode::Flatten,
+        };
+        self.brush.lock_sea_land = p.lock_sea_land;
+        self.brush.auto_update_province_terrain = p.auto_update_province_terrain;
+        if !self.brush.tool.is_brush() {
+            self.brush_world_pos = None;
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn begin_brush_stroke(&mut self, wx: f32, wz: f32) {
+        if !self.brush.tool.is_brush() {
+            return;
+        }
+        let px = wx.floor().clamp(0.0, self.map.width.saturating_sub(1) as f32) as usize;
+        let pz = wz.floor().clamp(0.0, self.map.height.saturating_sub(1) as f32) as usize;
+        let idx = pz * (self.map.width as usize) + px;
+        self.flatten_target_height = self.map.heights.get(idx).copied().unwrap_or(20_000);
+        self.active_stroke = Some(StrokeAccumulator::new());
+        self.continue_brush_stroke(wx, wz);
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn continue_brush_stroke(&mut self, wx: f32, wz: f32) {
+        let Some(mut acc) = self.active_stroke.take() else {
+            return;
+        };
+        match self.brush.tool {
+            PaintTool::Select => {}
+            PaintTool::Owner => {
+                if apply_owner_brush(&mut self.map, &mut self.world, wx, wz, &self.brush, &mut acc)
+                {
+                    self.province_dirty = true;
+                    self.map_dirty = true;
+                }
+            }
+            PaintTool::Terrain => {
+                if let Some(rect) = apply_terrain_brush(&mut self.map, wx, wz, &self.brush, &mut acc)
+                {
+                    DirtyRect::merge_into(&mut self.biomes_dirty_rect, rect);
+                    self.map_dirty = true;
+                }
+            }
+            PaintTool::Height => {
+                if let Some(rect) = apply_height_brush(
+                    &mut self.map,
+                    wx,
+                    wz,
+                    &self.brush,
+                    self.flatten_target_height,
+                    &mut acc,
+                ) {
+                    DirtyRect::merge_into(&mut self.height_dirty_rect, rect);
+                    self.map_dirty = true;
+                }
+            }
+            PaintTool::ProvincePixels => {
+                if let Some(rect) =
+                    apply_province_pixels_brush(&mut self.map, wx, wz, &self.brush, &mut acc)
+                {
+                    DirtyRect::merge_into(&mut self.province_pixels_dirty_rect, rect);
+                    self.map_dirty = true;
+                }
+            }
+        }
+        self.active_stroke = Some(acc);
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn end_brush_stroke(&mut self) {
+        let Some(mut acc) = self.active_stroke.take() else {
+            return;
+        };
+        let touched_owner = acc.touched_owner;
+        let touched_biome = acc.touched_biome;
+        let touched_height = acc.touched_height;
+        let touched_pixels = acc.touched_pixels;
+
+        if touched_biome && self.brush.auto_update_province_terrain {
+            let pids: Vec<u16> = acc.touched_biome_provinces.iter().copied().collect();
+            for pid in pids {
+                if let Some(dom) = dominant_terrain_for_province(&self.map, pid)
+                    && let Some(idx) = self.map.index_of_id(pid)
+                    && let Some(def) = self.map.definitions.get_mut(idx)
+                    && !def.is_sea
+                    && def.terrain != dom
+                {
+                    let old_t = def.terrain.clone();
+                    let owner = def.owner_id;
+                    def.terrain = dom.to_string();
+                    acc.record_meta(pid, owner, owner, &old_t, dom);
+                }
+            }
+        }
+        let touched_terrain = acc.touched_terrain;
+
+        let delta = acc.finish();
+        if delta.is_empty() {
+            return;
+        }
+        self.undo_stack.push(delta);
+        self.map_dirty = true;
+
+        if touched_owner {
+            self.borders_dirty = true;
+            self.province_dirty = true;
+        }
+        if touched_biome || touched_terrain {
+            self.props_dirty = true;
+            if touched_terrain {
+                self.province_dirty = true;
+            }
+        }
+        if touched_height {
+            self.borders_dirty = true;
+            self.props_dirty = true;
+        }
+        if touched_pixels {
+            self.map.adjacency_edges = rebuild_adjacency_edges(
+                self.map.width,
+                self.map.height,
+                &self.map.province_ids,
+                &self.map.definitions,
+            );
+            self.rebuild_world_from_current_map(None);
+            self.refresh_map_pixel_and_choice_caches();
+            self.borders_dirty = true;
+            self.props_dirty = true;
+            self.province_dirty = true;
+        }
+        if touched_owner || touched_terrain {
+            self.cached_ui_key = (u64::MAX, u64::MAX, u64::MAX, 0);
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn apply_eyedropper(&mut self, wx: f32, wz: f32) {
+        let px = wx.floor().clamp(0.0, self.map.width.saturating_sub(1) as f32) as usize;
+        let pz = wz.floor().clamp(0.0, self.map.height.saturating_sub(1) as f32) as usize;
+        let idx = pz * (self.map.width as usize) + px;
+        if let Some(&h) = self.map.heights.get(idx) {
+            self.flatten_target_height = h;
+        }
+        let pixel_biome = self.map.biomes.get(idx).copied().map(biome_code_to_terrain_name);
+        let pid = self.map.province_ids.get(idx).copied().unwrap_or(0);
+        if let Some(def) = self.map.definition_of_id(pid) {
+            self.brush.active_province_id = def.id;
+            self.brush.active_owner_id = def.owner_id;
+            self.brush.active_terrain = pixel_biome
+                .unwrap_or(def.terrain.as_str())
+                .to_string();
+            self.selected_province = Some(def.id);
+            self.status_banner = Some(format!(
+                "Пипетка: #{} ({}, владелец #{}, биом {})",
+                def.id, def.name, def.owner_id, self.brush.active_terrain
+            ));
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn undo_map_stroke(&mut self) {
+        self.end_brush_stroke();
+        let Some(delta) = self.undo_stack.pop_undo() else {
+            return;
+        };
+        let res = apply_stroke_delta(&mut self.map, &delta, false);
+        self.apply_delta_side_effects(res, "Отменён мазок карты");
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn redo_map_stroke(&mut self) {
+        self.end_brush_stroke();
+        let Some(delta) = self.undo_stack.pop_redo() else {
+            return;
+        };
+        let res = apply_stroke_delta(&mut self.map, &delta, true);
+        self.apply_delta_side_effects(res, "Повторён мазок карты");
+    }
+
+    #[cfg(feature = "editor")]
+    fn apply_delta_side_effects(
+        &mut self,
+        res: crate::map_painter::ApplyDeltaResult,
+        label: &str,
+    ) {
+        self.map_dirty = true;
+        if let Some(hr) = res.height_dirty {
+            DirtyRect::merge_into(&mut self.height_dirty_rect, hr);
+            self.borders_dirty = true;
+            self.props_dirty = true;
+        }
+        if let Some(pr) = res.pixels_dirty {
+            DirtyRect::merge_into(&mut self.province_pixels_dirty_rect, pr);
+            self.borders_dirty = true;
+            self.props_dirty = true;
+        }
+        if let Some(br) = res.biomes_dirty {
+            DirtyRect::merge_into(&mut self.biomes_dirty_rect, br);
+            self.props_dirty = true;
+        }
+        if res.owner_changed || res.terrain_changed {
+            self.province_dirty = true;
+            if res.owner_changed {
+                self.borders_dirty = true;
+            }
+            if res.terrain_changed {
+                self.props_dirty = true;
+            }
+        }
+        if res.defs_changed || res.pixels_dirty.is_some() {
+            self.map.adjacency_edges = rebuild_adjacency_edges(
+                self.map.width,
+                self.map.height,
+                &self.map.province_ids,
+                &self.map.definitions,
+            );
+            self.definitions_dirty = true;
+            self.rebuild_world_from_current_map(Some(label));
+            self.refresh_map_pixel_and_choice_caches();
+        } else {
+            for (idx, def) in self.map.definitions.iter().enumerate() {
+                if let Some(slot) = self.world.owners.get_mut(idx) {
+                    *slot = def.owner_id;
+                }
+            }
+            self.cached_ui_key = (u64::MAX, u64::MAX, u64::MAX, 0);
+            self.status_banner = Some(label.to_string());
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn create_new_province(&mut self, is_sea: bool) {
+        let id = next_free_province_id(&self.map);
+        let rgb = next_free_unique_rgb(&self.map);
+        let (owner_id, terrain, base_tax, name) = if is_sea {
+            (0, "sea".to_string(), 0, format!("Море #{}", id))
+        } else {
+            let terrain = if self.brush.active_terrain == "sea" {
+                "plains".to_string()
+            } else {
+                self.brush.active_terrain.clone()
+            };
+            (
+                self.brush.active_owner_id,
+                terrain,
+                10_000,
+                format!("Провинция #{}", id),
+            )
+        };
+        let def = ProvinceDef {
+            id,
+            rgb,
+            is_sea,
+            owner_id,
+            name,
+            terrain,
+            base_tax,
+        };
+        self.map.definitions.push(def.clone());
+        self.map.definitions.sort_by_key(|d| d.id);
+
+        let mut acc = StrokeAccumulator::new();
+        acc.record_created_province(def);
+        self.undo_stack.push(acc.finish());
+
+        self.map.adjacency_edges = rebuild_adjacency_edges(
+            self.map.width,
+            self.map.height,
+            &self.map.province_ids,
+            &self.map.definitions,
+        );
+        self.rebuild_world_from_current_map(Some(&format!(
+            "Создана провинция #{} — симуляция перезапущена, закрасьте область кистью «Границы»",
+            id
+        )));
+        self.brush.active_province_id = id;
+        self.brush.tool = PaintTool::ProvincePixels;
+        self.selected_province = Some(id);
+        self.refresh_map_pixel_and_choice_caches();
+        self.map_dirty = true;
+        self.definitions_dirty = true;
+        self.province_dirty = true;
+    }
+
+    #[cfg(feature = "editor")]
+    fn rebuild_world_from_current_map(&mut self, msg: Option<&str>) {
+        let edges: Vec<(u32, u32, Fixed64, u32)> = self
+            .map
+            .adjacency_edges
+            .iter()
+            .map(|e| (e.a, e.b, Fixed64::from_raw(e.cost_raw), e.flags))
+            .collect();
+        let province_count = self.map.definitions.len();
+        let graph = CsrGraph::from_edges(province_count, &edges);
+        let mut owners = Vec::with_capacity(province_count);
+        let mut taxes = Vec::with_capacity(province_count);
+        let mut max_owner: u16 = 5;
+        for def in &self.map.definitions {
+            owners.push(def.owner_id);
+            taxes.push(Fixed64::from_raw(def.base_tax));
+            if def.owner_id > max_owner {
+                max_owner = def.owner_id;
+            }
+        }
+        for c in &self.catalog.countries {
+            if c.map_owner_id > max_owner {
+                max_owner = c.map_owner_id;
+            }
+        }
+        let country_count = (max_owner as usize) + 1;
+        let mut new_world = WorldState::from_map_data(
+            province_count,
+            country_count,
+            owners,
+            taxes,
+            graph,
+            42,
+        );
+        let mut diag = DiagnosticReport::new();
+        let rules = build_sim_rules(&self.catalog, &mut diag);
+        if let Err(err) =
+            configure_world_from_catalog(&mut new_world, &self.map, &self.catalog, rules)
+        {
+            diag.push_error(
+                "SIM_INIT_FAILED",
+                format!("configure_world_from_catalog failed: {}", err),
+                None,
+            );
+        }
+        self.world = new_world;
+        self.province_centers = compute_province_centers(&self.map);
+        if let Some(m) = msg {
+            self.status_banner = Some(m.to_string());
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn save_map_changes(&mut self) -> bool {
+        let mut diag = DiagnosticReport::new();
+        validate_map_before_save(&self.map, &mut diag);
+        if diag.has_errors() {
+            self.diagnostics = diag;
+            self.status_banner =
+                Some("Сохранение карты отменено: ошибки валидации в консоли".to_string());
+            return false;
+        }
+        let prov_bytes = match encode_provinces_png(&self.map) {
+            Ok(b) => b,
+            Err(err) => {
+                self.status_banner = Some(err);
+                return false;
+            }
+        };
+        let hm_bytes = match encode_heightmap_png(&self.map) {
+            Ok(b) => b,
+            Err(err) => {
+                self.status_banner = Some(err);
+                return false;
+            }
+        };
+        let biomes_bytes = match encode_biomes_png(&self.map) {
+            Ok(b) => b,
+            Err(err) => {
+                self.status_banner = Some(err);
+                return false;
+            }
+        };
+        let (prov_name, hm_name, biomes_name) = self.saved_map_filenames.clone();
+        let defs_toml =
+            match serialize_definitions_toml_with_biomes(&self.map, &prov_name, &hm_name, &biomes_name)
+            {
+                Ok(s) => s,
+                Err(err) => {
+                    self.status_banner = Some(err);
+                    return false;
+                }
+            };
+
+        let entry_map = self
+            .vfs
+            .manifest
+            .simulation
+            .entry_map
+            .trim_end_matches('/')
+            .to_string();
+        let base_dir = self
+            .project_dir
+            .join(&self.vfs.manifest.paths.base_game)
+            .join(&entry_map);
+
+        let prov_path = base_dir.join(&prov_name);
+        let hm_path = base_dir.join(&hm_name);
+        let biomes_path = base_dir.join(&biomes_name);
+        let defs_path = base_dir.join("definitions.toml");
+
+        if let Err(err) = atomic_write_bytes(&prov_path, &prov_bytes) {
+            self.status_banner = Some(format!("Ошибка записи {}: {err}", prov_name));
+            return false;
+        }
+        if let Err(err) = atomic_write_bytes(&hm_path, &hm_bytes) {
+            self.status_banner = Some(format!("Ошибка записи {}: {err}", hm_name));
+            return false;
+        }
+        if let Err(err) = atomic_write_bytes(&biomes_path, &biomes_bytes) {
+            self.status_banner = Some(format!("Ошибка записи {}: {err}", biomes_name));
+            return false;
+        }
+        if let Err(err) = atomic_write_text(&defs_path, &defs_toml) {
+            self.status_banner = Some(format!("Ошибка записи definitions.toml: {err}"));
+            return false;
+        }
+
+        if let Some(w) = self.hot_reload.as_mut() {
+            w.record_self_write(&format!("{entry_map}/{prov_name}"), bytes_hash(&prov_bytes));
+            w.record_self_write(&format!("{entry_map}/{hm_name}"), bytes_hash(&hm_bytes));
+            w.record_self_write(
+                &format!("{entry_map}/{biomes_name}"),
+                bytes_hash(&biomes_bytes),
+            );
+            w.record_self_write(
+                &format!("{entry_map}/definitions.toml"),
+                bytes_hash(defs_toml.as_bytes()),
+            );
+        }
+
+        self.diagnostics = diag;
+        self.map_dirty = false;
+        self.map_conflict_on_disk = false;
+        true
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn discard_map_changes(&mut self) {
+        self.active_stroke = None;
+        self.undo_stack.clear();
+        self.map_dirty = false;
+        self.map_conflict_on_disk = false;
+        self.reload_catalog_from_disk();
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn restore_autosaves(&mut self) {
+        match list_autosaves(&self.project_dir) {
+            Ok(entries) => {
+                let count = entries.len();
+                for entry in entries {
+                    let is_new = self.vfs.resolve(&entry.rel_path).is_none();
+                    let target_layer = self
+                        .vfs
+                        .layer_of(&entry.rel_path)
+                        .unwrap_or("base")
+                        .to_string();
+                    self.dirty_queue.stage(DirtyEntry {
+                        rel_path: entry.rel_path,
+                        target_layer,
+                        disk_base_hash: None,
+                        pending_content: entry.content,
+                        entity_kind: None,
+                        entity_id: None,
+                        is_new,
+                        is_delete: false,
+                        conflict_on_disk: false,
+                    });
+                }
+                self.pending_autosaves.clear();
+                self.status_banner = Some(format!("Восстановлено автосохранений: {count}"));
+            }
+            Err(err) => {
+                self.status_banner = Some(format!("Ошибка чтения .autosave/: {err}"));
+            }
+        }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn clear_autosaves(&mut self) {
+        let _ = clear_all_autosaves(&self.project_dir);
+        self.pending_autosaves.clear();
+        self.status_banner = Some("Автосохранения удалены".to_string());
+    }
+}
+
+#[cfg(feature = "editor")]
+fn read_map_filenames(vfs: &VfsRoot, entry_map: &str) -> (String, String, String) {
+    let rel = format!("{}/definitions.toml", entry_map.trim_end_matches('/'));
+    if let Ok(text) = vfs.read_string(&rel)
+        && let Some((prov, hm)) = parse_map_filenames(&text)
+    {
+        let biomes = parse_map_biomes_filename(&text).unwrap_or_else(|| "biomes.png".to_string());
+        return (prov, hm, biomes);
+    }
+    (
+        "provinces.png".to_string(),
+        "heightmap.png".to_string(),
+        "biomes.png".to_string(),
+    )
+}
+
+#[cfg(feature = "editor")]
+fn compute_province_centers(map: &LoadedMap) -> Vec<(f32, f32)> {
+    let n = map.definitions.len();
+    let mut sum_x = vec![0.0f64; n];
+    let mut sum_z = vec![0.0f64; n];
+    let mut cnt = vec![0u64; n];
+    let w = map.width as usize;
+    for y in 0..map.height as usize {
+        let row_off = y * w;
+        for x in 0..w {
+            let pid = map.province_ids[row_off + x];
+            if pid == 0 {
+                continue;
+            }
+            if let Some(idx) = map.index_of_id(pid) {
+                sum_x[idx] += x as f64;
+                sum_z[idx] += y as f64;
+                cnt[idx] += 1;
+            }
+        }
+    }
+    let mut centers = Vec::with_capacity(n);
+    for i in 0..n {
+        if cnt[i] > 0 {
+            centers.push((
+                (sum_x[i] / cnt[i] as f64) as f32,
+                (sum_z[i] / cnt[i] as f64) as f32,
+            ));
+        } else {
+            centers.push((map.width as f32 * 0.5, map.height as f32 * 0.5));
+        }
+    }
+    centers
+}
+
+#[cfg(not(feature = "editor"))]
+impl EngineSession {
+    // placeholder kept empty so impl blocks match cleanly
 }
 
 #[cfg(test)]

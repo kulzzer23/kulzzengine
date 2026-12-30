@@ -10,7 +10,9 @@ use crate::height::{sample_visual_height_y, sample_world_normal};
 use bytemuck::{Pod, Zeroable};
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
-use vfs_parser::LoadedMap;
+use vfs_parser::{
+    BIOME_HILLS, BIOME_MOUNTAINS, BIOME_PLAINS, BIOME_SWAMP, LoadedMap, terrain_name_to_biome_code,
+};
 
 /// Базовая вершина пропов (`pos` + `normal` + `ao_factor`, также кодирует высоту кроны).
 #[repr(C)]
@@ -233,11 +235,17 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
             let grove = grove_density(xf, zf);
             let roll = hash_u32(cx, cz, 0x33);
 
-            let (density_thresh, terrain_kind) = match def.terrain.as_str() {
-                "plains" => (0.43, 0u8),
-                "hills" => (0.41, 1u8),
-                "swamp" => (0.55, 2u8),
-                "mountains" => (0.72, 1u8),
+            let p_idx = (pz * w + px) as usize;
+            let biome_code = map
+                .biomes
+                .get(p_idx)
+                .copied()
+                .unwrap_or_else(|| terrain_name_to_biome_code(&def.terrain));
+            let (density_thresh, terrain_kind) = match biome_code {
+                BIOME_PLAINS => (0.43, 0u8),
+                BIOME_HILLS => (0.41, 1u8),
+                BIOME_SWAMP => (0.55, 2u8),
+                BIOME_MOUNTAINS => (0.72, 1u8),
                 _ => continue,
             };
             if grove < density_thresh {
@@ -350,13 +358,20 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
             }
             let n = sample_world_normal(&map.heights, w, h, map.sea_level, xf, zf, 1.5);
             let slope = 1.0 - n.y;
+            let p_idx = (pz * w + px) as usize;
+            let biome_code = map
+                .biomes
+                .get(p_idx)
+                .copied()
+                .unwrap_or_else(|| terrain_name_to_biome_code(&def.terrain));
+            let is_mountain = biome_code == BIOME_MOUNTAINS;
             let foothill = elev_norm > 0.34 && slope > 0.14;
-            if !(def.terrain == "mountains" || slope > 0.20 || foothill) {
+            if !(is_mountain || slope > 0.20 || foothill) {
                 continue;
             }
             let prob = if slope > 0.30 {
                 0.62
-            } else if def.terrain == "mountains" {
+            } else if is_mountain {
                 0.48
             } else {
                 0.28
@@ -560,6 +575,7 @@ mod tests {
             sea_level: 20_000,
             province_ids: ids,
             heights: vec![30_000u16; (w * h) as usize],
+            biomes: vec![1u8; (w * h) as usize],
             definitions: vec![
                 ProvinceDef {
                     id: 1,
@@ -600,6 +616,7 @@ mod tests {
             sea_level: 20_000,
             province_ids: vec![1u16; (w * h) as usize],
             heights: vec![30_000u16; (w * h) as usize],
+            biomes: vec![1u8; (w * h) as usize],
             definitions: vec![ProvinceDef {
                 id: 1,
                 rgb: [100, 150, 80],

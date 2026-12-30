@@ -257,6 +257,32 @@ impl CompiledCatalog {
             + self.mechanics.len()
     }
 
+    /// Возвращает минимальный неиспользованный `map_owner_id >= 1`
+    /// с учётом всех стран каталога и (опционально) провинций карты.
+    pub fn next_free_map_owner_id(&self, loaded_map: Option<&LoadedMap>) -> u16 {
+        let mut used: BTreeSet<u16> = BTreeSet::new();
+        for c in &self.countries {
+            if c.map_owner_id >= 1 {
+                used.insert(c.map_owner_id);
+            }
+        }
+        if let Some(map) = loaded_map {
+            for p in &map.definitions {
+                if p.owner_id >= 1 {
+                    used.insert(p.owner_id);
+                }
+            }
+        }
+        let mut candidate: u16 = 1;
+        while used.contains(&candidate) {
+            if candidate == u16::MAX {
+                break;
+            }
+            candidate += 1;
+        }
+        candidate
+    }
+
     /// Строит плотные стартовые массивы держав (`0..=max_owner`) для `render_client`/`sim_observer`.
     pub fn to_country_init_arrays(&self, loaded_map: &LoadedMap) -> CatalogCountryInit {
         let mut max_owner: u16 = 0;
@@ -310,32 +336,86 @@ pub fn compile_catalog_from_vfs(
     map_opt: Option<&LoadedMap>,
     report: &mut DiagnosticReport,
 ) -> CompiledCatalog {
+    compile_catalog_from_vfs_with_overlay(vfs, map_opt, &BTreeMap::new(), report)
+}
+
+/// Вариант [`compile_catalog_from_vfs`] с наложенным in-memory оверлеем
+/// (`rel_path -> Some(text)` для правки/создания файла, `None` для удаления).
+pub fn compile_catalog_from_vfs_with_overlay(
+    vfs: &VfsRoot,
+    map_opt: Option<&LoadedMap>,
+    overlay: &BTreeMap<String, Option<String>>,
+    report: &mut DiagnosticReport,
+) -> CompiledCatalog {
     let schema = SchemaRegistry::builtin();
-    let entries = vfs.list_dir("common");
+    let base_entries = vfs.list_dir("common");
+    let mut resolved_files: BTreeMap<String, (String, PathBuf, String, Option<String>)> =
+        BTreeMap::new();
 
-    let mut resolved: BTreeMap<(EntityKind, String), ResolvedEntry> = BTreeMap::new();
-
-    for entry in entries {
+    for entry in base_entries {
         if !entry.rel_path.ends_with(".dsl") {
             continue;
         }
-        let text = match vfs.read_string(&entry.rel_path) {
-            Ok(s) => s,
-            Err(err) => {
-                report.push_error(
-                    "VFS_READ_FAILED",
-                    format!("Не удалось прочитать '{}': {}", entry.rel_path, err),
-                    Some(entry.physical_path.clone()),
-                );
-                continue;
+        resolved_files.insert(
+            entry.rel_path.clone(),
+            (
+                entry.rel_path.clone(),
+                entry.physical_path.clone(),
+                entry.layer.clone(),
+                None,
+            ),
+        );
+    }
+
+    for (raw_rel, change) in overlay {
+        let Some(norm_rel) = crate::vfs::normalize_rel_path(raw_rel) else {
+            continue;
+        };
+        if !norm_rel.starts_with("common/") || !norm_rel.ends_with(".dsl") {
+            continue;
+        }
+        match change {
+            None => {
+                resolved_files.remove(&norm_rel);
             }
+            Some(content) => {
+                let (phys, layer) = match resolved_files.get(&norm_rel) {
+                    Some((_, p, l, _)) => (p.clone(), l.clone()),
+                    None => (
+                        vfs.project_root
+                            .join(&vfs.manifest.paths.base_game)
+                            .join(&norm_rel),
+                        "base".to_string(),
+                    ),
+                };
+                resolved_files.insert(norm_rel.clone(), (norm_rel, phys, layer, Some(content.clone())));
+            }
+        }
+    }
+
+    let mut resolved: BTreeMap<(EntityKind, String), ResolvedEntry> = BTreeMap::new();
+
+    for (rel_path, physical_path, layer, override_text) in resolved_files.into_values() {
+        let text = match override_text {
+            Some(t) => t,
+            None => match vfs.read_string(&rel_path) {
+                Ok(s) => s,
+                Err(err) => {
+                    report.push_error(
+                        "VFS_READ_FAILED",
+                        format!("Не удалось прочитать '{}': {}", rel_path, err),
+                        Some(physical_path.clone()),
+                    );
+                    continue;
+                }
+            },
         };
 
-        let doc = parse_dsl_document(&text, Some(&entry.physical_path), report);
-        let layer_rank = vfs.layer_rank(&entry.layer).unwrap_or(0);
+        let doc = parse_dsl_document(&text, Some(&physical_path), report);
+        let layer_rank = vfs.layer_rank(&layer).unwrap_or(0);
 
         for decl in doc.decls {
-            let Some(kind) = schema.validate_decl(&decl, Some(&entry.physical_path), report) else {
+            let Some(kind) = schema.validate_decl(&decl, Some(&physical_path), report) else {
                 continue;
             };
             let id = if kind.is_singleton() {
@@ -358,10 +438,10 @@ pub fn compile_catalog_from_vfs(
                             id,
                             prev.layer,
                             prev.rel_path,
-                            entry.layer,
-                            entry.rel_path
+                            layer,
+                            rel_path
                         ),
-                        Some(entry.physical_path.clone()),
+                        Some(physical_path.clone()),
                         Some(decl.span.line),
                         Some(decl.span.column),
                         None,
@@ -370,10 +450,10 @@ pub fn compile_catalog_from_vfs(
                         key,
                         ResolvedEntry {
                             decl,
-                            layer: entry.layer.clone(),
+                            layer: layer.clone(),
                             layer_rank,
-                            rel_path: entry.rel_path.clone(),
-                            physical_path: entry.physical_path.clone(),
+                            rel_path: rel_path.clone(),
+                            physical_path: physical_path.clone(),
                         },
                     );
                 } else if layer_rank == prev.layer_rank {
@@ -383,11 +463,11 @@ pub fn compile_catalog_from_vfs(
                             "Дублирующийся ID '{}' для {} внутри слоя '{}' ({} и {})",
                             id,
                             kind.as_str(),
-                            entry.layer,
+                            layer,
                             prev.rel_path,
-                            entry.rel_path
+                            rel_path
                         ),
-                        Some(entry.physical_path.clone()),
+                        Some(physical_path.clone()),
                         Some(decl.span.line),
                         Some(decl.span.column),
                         Some("Переименуйте сущность или удалите дубликат.".to_string()),
@@ -398,10 +478,10 @@ pub fn compile_catalog_from_vfs(
                     key,
                     ResolvedEntry {
                         decl,
-                        layer: entry.layer.clone(),
+                        layer: layer.clone(),
                         layer_rank,
-                        rel_path: entry.rel_path.clone(),
-                        physical_path: entry.physical_path.clone(),
+                        rel_path: rel_path.clone(),
+                        physical_path: physical_path.clone(),
                     },
                 );
             }
@@ -1089,13 +1169,13 @@ fn validate_map_owner_links(
 
     let mut map_owners: BTreeSet<u16> = BTreeSet::new();
     for p in &loaded_map.definitions {
-        if p.owner_id != 0 {
+        if !p.is_sea && p.owner_id != 0 {
             map_owners.insert(p.owner_id);
         }
     }
 
-    for owner_id in map_owners {
-        if !catalog.country_by_map_owner.contains_key(&owner_id) {
+    for owner_id in &map_owners {
+        if !catalog.country_by_map_owner.contains_key(owner_id) {
             report.push_error_at(
                 "MAP_COUNTRY_LINK_MISMATCH",
                 format!(
@@ -1106,6 +1186,24 @@ fn validate_map_owner_links(
                 None,
                 None,
                 Some("Добавьте country \"...\" с этим map_owner_id в common/countries/."
+                    .to_string()),
+            );
+        }
+    }
+
+    // Страны без единой провинции допустимы (выделяемые, будущие теги или созданные до покраса).
+    for country in &catalog.countries {
+        if !map_owners.contains(&country.map_owner_id) {
+            report.push_info_at(
+                "MAP_COUNTRY_ZERO_PROVINCES",
+                format!(
+                    "Держава '{}' (map_owner_id = {}) пока не владеет ни одной провинцией",
+                    country.id, country.map_owner_id
+                ),
+                Some(PathBuf::from(&country.source_path)),
+                Some(country.span.line),
+                Some(country.span.column),
+                Some("Выдайте провинции через кисть Map Painter или оставьте как выделяемую державу."
                     .to_string()),
             );
         }

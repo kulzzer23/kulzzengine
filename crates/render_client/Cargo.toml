@@ -14,6 +14,7 @@ editor = [
     "dep:egui-winit",
     "dep:egui_extras",
     "dep:egui_dock",
+    "dep:notify",
 ]
 
 [dependencies]
@@ -25,7 +26,6 @@ winit.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
 image.workspace = true
-notify.workspace = true
 taffy.workspace = true
 cosmic-text.workspace = true
 thiserror.workspace = true
@@ -38,6 +38,7 @@ egui-wgpu = { workspace = true, optional = true }
 egui-winit = { workspace = true, optional = true }
 egui_extras = { workspace = true, optional = true }
 egui_dock = { workspace = true, optional = true }
+notify = { workspace = true, optional = true }
 
 [lints]
 workspace = true

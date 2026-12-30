@@ -3,8 +3,14 @@
 pub mod app;
 pub mod borders;
 pub mod camera;
+#[cfg(feature = "editor")]
+pub mod editor_state;
 pub mod height;
+#[cfg(feature = "editor")]
+pub mod hot_reload;
 pub mod map_gpu;
+#[cfg(feature = "editor")]
+pub mod map_painter;
 pub mod map_props;
 pub mod session;
 pub mod terrain_textures;

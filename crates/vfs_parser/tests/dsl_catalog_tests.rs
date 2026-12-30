@@ -84,6 +84,7 @@ fn dummy_map(owners: &[u16]) -> LoadedMap {
         sea_level: 100,
         province_ids: vec![1],
         heights: vec![200],
+        biomes: vec![u8::from(owners.first().copied().unwrap_or(0) != 0)],
         definitions,
         adjacency_edges: Vec::new(),
     }

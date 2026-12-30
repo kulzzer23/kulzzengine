@@ -814,6 +814,7 @@ pub fn generate_starter_map(out_dir: &Path) -> Result<String, String> {
             sea_level: SEA_LEVEL,
             provinces_png: "provinces.png".to_string(),
             heightmap_png: "heightmap.png".to_string(),
+            biomes_png: "biomes.png".to_string(),
         },
         provinces: definitions,
     };

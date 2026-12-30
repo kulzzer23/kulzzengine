@@ -36,6 +36,46 @@ pub struct MapDefinitionsFile {
     pub provinces: Vec<ProvinceDef>,
 }
 
+/// Код биома: море / вода.
+pub const BIOME_SEA: u8 = 0;
+/// Код биома: равнины.
+pub const BIOME_PLAINS: u8 = 1;
+/// Код биома: холмы.
+pub const BIOME_HILLS: u8 = 2;
+/// Код биома: горы.
+pub const BIOME_MOUNTAINS: u8 = 3;
+/// Код биома: болота.
+pub const BIOME_SWAMP: u8 = 4;
+
+/// Преобразует строковое имя `terrain` в код биома `0..=4`.
+pub fn terrain_name_to_biome_code(t: &str) -> u8 {
+    match t {
+        "sea" => BIOME_SEA,
+        "plains" => BIOME_PLAINS,
+        "hills" => BIOME_HILLS,
+        "mountains" => BIOME_MOUNTAINS,
+        "swamp" => BIOME_SWAMP,
+        _ => BIOME_PLAINS,
+    }
+}
+
+/// Преобразует код биома `0..=4` в строковое имя `terrain`.
+pub fn biome_code_to_terrain_name(code: u8) -> &'static str {
+    match code {
+        BIOME_SEA => "sea",
+        BIOME_PLAINS => "plains",
+        BIOME_HILLS => "hills",
+        BIOME_MOUNTAINS => "mountains",
+        BIOME_SWAMP => "swamp",
+        _ => "plains",
+    }
+}
+
+/// Проверяет валидность кода биома для `biomes.png`.
+pub const fn is_valid_biome_code(code: u8) -> bool {
+    code <= BIOME_SWAMP
+}
+
 /// `[map]` metadata section in `definitions.toml`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MapHeader {
@@ -46,6 +86,8 @@ pub struct MapHeader {
     pub provinces_png: String,
     #[serde(default = "default_heightmap_png")]
     pub heightmap_png: String,
+    #[serde(default = "default_biomes_png")]
+    pub biomes_png: String,
 }
 
 fn default_provinces_png() -> String {
@@ -54,6 +96,10 @@ fn default_provinces_png() -> String {
 
 fn default_heightmap_png() -> String {
     "heightmap.png".to_string()
+}
+
+fn default_biomes_png() -> String {
+    "biomes.png".to_string()
 }
 
 /// Single `[[provinces]]` entry in `definitions.toml`.
@@ -104,6 +150,8 @@ pub struct LoadedMap {
     pub province_ids: Vec<u16>,
     /// Row-major `width * height` 16-bit elevation samples (`0..=65535`).
     pub heights: Vec<u16>,
+    /// Row-major `width * height` 8-bit biome codes (`0=sea, 1=plains, 2=hills, 3=mountains, 4=swamp`).
+    pub biomes: Vec<u8>,
     /// Province definitions sorted strictly by ascending `id`.
     pub definitions: Vec<ProvinceDef>,
     /// Sorted, deduplicated undirected adjacency edges using dense 0-based indices (`a < b`).
@@ -510,11 +558,168 @@ pub fn load_map_from_vfs(
         return None;
     }
 
-    // Extract deduplicated sorted 4-neighbor undirected edges using dense 0-based indices.
-    let mut edge_pairs: BTreeSet<(u32, u32)> = BTreeSet::new();
-    let w = header.width as usize;
-    let h = header.height as usize;
+    // Load optional biomes.png (L8 grayscale) via VFS; fallback deterministically from ProvinceDef.terrain.
+    let biomes_rel = join_map_rel(&norm_dir, &header.biomes_png);
+    let biomes = if let Some(ref rel) = biomes_rel
+        && let Some(entry) = vfs.resolve(rel)
+    {
+        let hint = Some(entry.physical_path.clone());
+        let b_bytes = match vfs.read_bytes(rel) {
+            Ok(b) => b,
+            Err(err) => {
+                report.push_error(
+                    "MAP_BIOMES_READ",
+                    format!("Failed to read '{}': {}", rel, err),
+                    hint,
+                );
+                return None;
+            }
+        };
+        let b_img = match image::load_from_memory_with_format(&b_bytes, ImageFormat::Png) {
+            Ok(img) => img,
+            Err(err) => {
+                report.push_error(
+                    "MAP_BIOMES_DECODE",
+                    format!("Failed to decode PNG '{}': {}", rel, err),
+                    hint,
+                );
+                return None;
+            }
+        };
+        if b_img.width() != header.width || b_img.height() != header.height {
+            report.push_error(
+                "MAP_BIOMES_SIZE_MISMATCH",
+                format!(
+                    "'{}' dimensions {}x{} do not match definitions.toml {}x{}",
+                    rel,
+                    b_img.width(),
+                    b_img.height(),
+                    header.width,
+                    header.height
+                ),
+                hint,
+            );
+            return None;
+        }
+        let raw_biomes = match b_img {
+            DynamicImage::ImageLuma8(l8) => l8.into_raw(),
+            _ => {
+                report.push_error(
+                    "MAP_BIOMES_FORMAT",
+                    format!("'{}' must be 8-bit grayscale (L8)", rel),
+                    hint,
+                );
+                return None;
+            }
+        };
+        if let Some(&bad_code) = raw_biomes.iter().find(|&&c| !is_valid_biome_code(c)) {
+            report.push_error(
+                "MAP_BIOMES_INVALID_CODE",
+                format!(
+                    "'{}' contains invalid biome code {} (valid range: 0..={})",
+                    rel, bad_code, BIOME_SWAMP
+                ),
+                hint,
+            );
+            return None;
+        }
+        raw_biomes
+    } else {
+        build_biomes_from_definitions(&province_ids, &definitions)
+    };
 
+    // Extract deduplicated sorted 4-neighbor undirected edges using dense 0-based indices.
+    let adjacency_edges =
+        rebuild_adjacency_edges(header.width, header.height, &province_ids, &definitions);
+
+    Some(LoadedMap {
+        width: header.width,
+        height: header.height,
+        sea_level: header.sea_level,
+        province_ids,
+        heights,
+        biomes,
+        definitions,
+        adjacency_edges,
+    })
+}
+
+/// Детерминированно строит попиксельный массив биомов `L8` из `ProvinceDef.terrain`
+/// (для морских и пустых пикселей всегда ставится `BIOME_SEA = 0`).
+pub fn build_biomes_from_definitions(province_ids: &[u16], definitions: &[ProvinceDef]) -> Vec<u8> {
+    let max_id = definitions.iter().map(|d| d.id).max().unwrap_or(0) as usize;
+    let mut code_by_id = vec![BIOME_SEA; max_id + 1];
+    for def in definitions {
+        code_by_id[def.id as usize] = if def.is_sea {
+            BIOME_SEA
+        } else {
+            terrain_name_to_biome_code(&def.terrain)
+        };
+    }
+    province_ids
+        .iter()
+        .map(|&pid| code_by_id.get(pid as usize).copied().unwrap_or(BIOME_SEA))
+        .collect()
+}
+
+/// Вычисляет доминирующий сухопутный биом (`"plains"`, `"hills"`, `"mountains"`, `"swamp"`)
+/// для конкретной провинции по её пикселям в `map.biomes`.
+/// Игнорирует `BIOME_SEA` для сухопутных провинций; при равенстве побеждает наименьший код `1..=4`.
+pub fn dominant_terrain_for_province(map: &LoadedMap, province_id: u16) -> Option<&'static str> {
+    let def = map.definition_of_id(province_id)?;
+    if def.is_sea {
+        return Some("sea");
+    }
+    if map.biomes.len() != map.province_ids.len() {
+        return None;
+    }
+    let mut counts = [0u32; 5];
+    for (&pid, &b) in map.province_ids.iter().zip(map.biomes.iter()) {
+        if pid == province_id && (1..=4).contains(&b) {
+            counts[b as usize] = counts[b as usize].saturating_add(1);
+        }
+    }
+    let mut best_code: u8 = 0;
+    let mut best_count: u32 = 0;
+    for code in 1u8..=4u8 {
+        let c = counts[code as usize];
+        if c > best_count {
+            best_count = c;
+            best_code = code;
+        }
+    }
+    if best_count == 0 {
+        None
+    } else {
+        Some(biome_code_to_terrain_name(best_code))
+    }
+}
+
+/// Пересчитывает отсортированный список неориентированных рёбер соседства (4-соседа, `a < b`,
+/// без петель и дублей) по плотным 0-индексам массива `definitions`.
+///
+/// Предполагается, что `definitions` отсортирован по возрастанию `id`.
+pub fn rebuild_adjacency_edges(
+    width: u32,
+    height: u32,
+    province_ids: &[u16],
+    definitions: &[ProvinceDef],
+) -> Vec<MapEdge> {
+    let w = width as usize;
+    let h = height as usize;
+    let Some(expected) = w.checked_mul(h) else {
+        return Vec::new();
+    };
+    if province_ids.len() < expected || definitions.is_empty() {
+        return Vec::new();
+    }
+
+    let mut id_to_idx: BTreeMap<u16, usize> = BTreeMap::new();
+    for (idx, def) in definitions.iter().enumerate() {
+        id_to_idx.insert(def.id, idx);
+    }
+
+    let mut edge_pairs: BTreeSet<(u32, u32)> = BTreeSet::new();
     for y in 0..h {
         let row_off = y * w;
         for x in 0..w {
@@ -558,16 +763,318 @@ pub fn load_map_from_vfs(
             flags,
         });
     }
+    adjacency_edges
+}
 
-    Some(LoadedMap {
-        width: header.width,
-        height: header.height,
-        sea_level: header.sea_level,
-        province_ids,
-        heights,
-        definitions,
-        adjacency_edges,
-    })
+/// Возвращает минимальный свободный ID провинции в диапазоне `1..=65534`.
+pub fn next_free_province_id(map: &LoadedMap) -> u16 {
+    let mut used: BTreeSet<u16> = BTreeSet::new();
+    for def in &map.definitions {
+        used.insert(def.id);
+    }
+    for candidate in 1u16..=65534u16 {
+        if !used.contains(&candidate) {
+            return candidate;
+        }
+    }
+    65534
+}
+
+/// Детерминированно подбирает уникальный контрастный 24-битный цвет RGB для новой провинции,
+/// исключая `[0, 0, 0]` и все цвета уже существующих провинций.
+pub fn next_free_unique_rgb(map: &LoadedMap) -> [u8; 3] {
+    let mut used: BTreeSet<[u8; 3]> = BTreeSet::new();
+    used.insert([0, 0, 0]);
+    for def in &map.definitions {
+        used.insert(def.rgb);
+    }
+
+    // Шаг по взаимно простым приращениям (золотой сдвиг в RGB-кубе) гарантирует
+    // визуально различимые цвета без пересечений и без `f32`/`f64`.
+    let mut seed: u32 = (map.definitions.len() as u32).saturating_add(1);
+    for _ in 0..200_000u32 {
+        let r = (((seed.wrapping_mul(97)).wrapping_add(53)) % 216).saturating_add(24) as u8;
+        let g = (((seed.wrapping_mul(151)).wrapping_add(101)) % 216).saturating_add(24) as u8;
+        let b = (((seed.wrapping_mul(211)).wrapping_add(173)) % 216).saturating_add(24) as u8;
+        let rgb = [r, g, b];
+        if !used.contains(&rgb) {
+            return rgb;
+        }
+        seed = seed.wrapping_add(1);
+    }
+
+    // Гарантированный последовательный fallback.
+    for r in 1u8..=255 {
+        for g in 0u8..=255 {
+            for b in 0u8..=255 {
+                let rgb = [r, g, b];
+                if !used.contains(&rgb) {
+                    return rgb;
+                }
+            }
+        }
+    }
+    [255, 255, 255]
+}
+
+/// Подсчитывает количество пикселей каждой провинции (индексация `0..map.definitions.len()`).
+pub fn province_pixel_counts(map: &LoadedMap) -> Vec<u32> {
+    let mut counts = vec![0u32; map.definitions.len()];
+    let max_id = map.definitions.iter().map(|d| d.id).max().unwrap_or(0) as usize;
+    let mut id_to_idx = vec![usize::MAX; max_id + 1];
+    for (idx, def) in map.definitions.iter().enumerate() {
+        id_to_idx[def.id as usize] = idx;
+    }
+    for &pid in &map.province_ids {
+        if pid == 0 {
+            continue;
+        }
+        if let Some(&idx) = id_to_idx.get(pid as usize)
+            && idx != usize::MAX
+            && let Some(slot) = counts.get_mut(idx)
+        {
+            *slot = slot.saturating_add(1);
+        }
+    }
+    counts
+}
+
+/// Валидирует `LoadedMap` перед сохранением на диск (проверяет уникальность ID/RGB,
+/// целостность ссылок и предупреждает о провинциях с 0 пикселей).
+pub fn validate_map_before_save(map: &LoadedMap, report: &mut DiagnosticReport) {
+    let Some(expected) = (map.width as usize).checked_mul(map.height as usize) else {
+        report.push_error(
+            "MAP_DIMENSIONS_OVERFLOW",
+            "Размеры карты переполняют usize",
+            None,
+        );
+        return;
+    };
+    if map.province_ids.len() != expected {
+        report.push_error(
+            "MAP_PROVINCES_BUFFER_SIZE",
+            format!(
+                "Размер province_ids ({}) не соответствует {}x{}",
+                map.province_ids.len(),
+                map.width,
+                map.height
+            ),
+            None,
+        );
+    }
+    if map.heights.len() != expected {
+        report.push_error(
+            "MAP_HEIGHTMAP_BUFFER_SIZE",
+            format!(
+                "Размер heights ({}) не соответствует {}x{}",
+                map.heights.len(),
+                map.width,
+                map.height
+            ),
+            None,
+        );
+    }
+
+    let mut seen_ids: BTreeSet<u16> = BTreeSet::new();
+    let mut seen_rgbs: BTreeMap<[u8; 3], u16> = BTreeMap::new();
+    for def in &map.definitions {
+        if def.id == 0 || def.id == u16::MAX {
+            report.push_error(
+                "MAP_PROVINCE_ID_RESERVED",
+                format!("Провинция '{}' использует зарезервированный id {}", def.name, def.id),
+                None,
+            );
+        }
+        if !seen_ids.insert(def.id) {
+            report.push_error(
+                "MAP_DUPLICATE_ID",
+                format!("Дублируется id провинции {}", def.id),
+                None,
+            );
+        }
+        if let Some(prev) = seen_rgbs.insert(def.rgb, def.id) {
+            report.push_error(
+                "MAP_DUPLICATE_RGB",
+                format!("Коллизия RGB {:?} между провинциями #{} и #{}", def.rgb, prev, def.id),
+                None,
+            );
+        }
+    }
+
+    let mut unknown_ids: BTreeSet<u16> = BTreeSet::new();
+    for &pid in &map.province_ids {
+        if pid != 0 && !seen_ids.contains(&pid) {
+            unknown_ids.insert(pid);
+        }
+    }
+    for pid in unknown_ids {
+        report.push_error(
+            "MAP_UNKNOWN_PROVINCE_ID",
+            format!("В растре встречен id провинции #{}, отсутствующий в definitions", pid),
+            None,
+        );
+    }
+
+    let counts = province_pixel_counts(map);
+    for (idx, def) in map.definitions.iter().enumerate() {
+        let count = counts.get(idx).copied().unwrap_or(0);
+        if count == 0 {
+            report.push_warning(
+                "MAP_PROVINCE_ZERO_PIXELS",
+                format!("Провинция #{} ('{}') имеет 0 пикселей на карте", def.id, def.name),
+                None,
+            );
+        }
+    }
+}
+
+/// Кодирует `map.province_ids` в **строго 24-битный RGB8 PNG** без сглаживания и альфы.
+/// Ошибка, если встречен ненулевой `province_id`, отсутствующий в `map.definitions`.
+pub fn encode_provinces_png(map: &LoadedMap) -> Result<Vec<u8>, String> {
+    let expected = (map.width as usize)
+        .checked_mul(map.height as usize)
+        .ok_or_else(|| "Переполнение размеров карты".to_string())?;
+    if map.province_ids.len() != expected {
+        return Err(format!(
+            "Размер province_ids ({}) не равен {}x{}",
+            map.province_ids.len(),
+            map.width,
+            map.height
+        ));
+    }
+
+    let mut id_to_rgb: BTreeMap<u16, [u8; 3]> = BTreeMap::new();
+    for def in &map.definitions {
+        if let Some(prev) = id_to_rgb.insert(def.id, def.rgb) {
+            return Err(format!(
+                "Дублируется определение провинции #{} (прежний rgb {:?})",
+                def.id, prev
+            ));
+        }
+    }
+
+    let byte_len = expected
+        .checked_mul(3)
+        .ok_or_else(|| "Переполнение буфера RGB8".to_string())?;
+    let mut raw = vec![0u8; byte_len];
+    for (i, &pid) in map.province_ids.iter().enumerate() {
+        let rgb = if pid == 0 {
+            [0u8, 0, 0]
+        } else {
+            *id_to_rgb.get(&pid).ok_or_else(|| {
+                format!(
+                    "В растре встречен неизвестный province_id = {}, отсутствующий в definitions",
+                    pid
+                )
+            })?
+        };
+        let off = i * 3;
+        raw[off] = rgb[0];
+        raw[off + 1] = rgb[1];
+        raw[off + 2] = rgb[2];
+    }
+
+    let img = image::RgbImage::from_raw(map.width, map.height, raw)
+        .ok_or_else(|| "Не удалось собрать RgbImage".to_string())?;
+    encode_png_bytes(&DynamicImage::ImageRgb8(img))
+        .map_err(|e| format!("Ошибка кодирования provinces.png: {}", e))
+}
+
+/// Кодирует `map.heights` в **строго 16-битный grayscale PNG (`L16`)**.
+pub fn encode_heightmap_png(map: &LoadedMap) -> Result<Vec<u8>, String> {
+    let expected = (map.width as usize)
+        .checked_mul(map.height as usize)
+        .ok_or_else(|| "Переполнение размеров карты".to_string())?;
+    if map.heights.len() != expected {
+        return Err(format!(
+            "Размер heights ({}) не равен {}x{}",
+            map.heights.len(),
+            map.width,
+            map.height
+        ));
+    }
+    let img = image::ImageBuffer::<image::Luma<u16>, Vec<u16>>::from_raw(
+        map.width,
+        map.height,
+        map.heights.clone(),
+    )
+    .ok_or_else(|| "Не удалось собрать Luma16 ImageBuffer".to_string())?;
+    encode_png_bytes(&DynamicImage::ImageLuma16(img))
+        .map_err(|e| format!("Ошибка кодирования heightmap.png: {}", e))
+}
+
+/// Кодирует `map.biomes` в **строго 8-битный grayscale PNG (`L8`)** без сглаживания и альфы.
+pub fn encode_biomes_png(map: &LoadedMap) -> Result<Vec<u8>, String> {
+    let expected = (map.width as usize)
+        .checked_mul(map.height as usize)
+        .ok_or_else(|| "Переполнение размеров карты".to_string())?;
+    if map.biomes.len() != expected {
+        return Err(format!(
+            "Размер biomes ({}) не равен {}x{}",
+            map.biomes.len(),
+            map.width,
+            map.height
+        ));
+    }
+    if let Some(&bad) = map.biomes.iter().find(|&&c| !is_valid_biome_code(c)) {
+        return Err(format!(
+            "Недопустимый код биома {} (допустимо 0..={})",
+            bad, BIOME_SWAMP
+        ));
+    }
+    let img = image::ImageBuffer::<image::Luma<u8>, Vec<u8>>::from_raw(
+        map.width,
+        map.height,
+        map.biomes.clone(),
+    )
+    .ok_or_else(|| "Не удалось собрать Luma8 ImageBuffer".to_string())?;
+    encode_png_bytes(&DynamicImage::ImageLuma8(img))
+        .map_err(|e| format!("Ошибка кодирования biomes.png: {}", e))
+}
+
+/// Извлекает имена файлов `provinces_png` и `heightmap_png` из текста `definitions.toml`.
+pub fn parse_map_filenames(toml_text: &str) -> Option<(String, String)> {
+    let parsed: MapDefinitionsFile = toml::from_str(toml_text).ok()?;
+    Some((parsed.map.provinces_png, parsed.map.heightmap_png))
+}
+
+/// Извлекает имя файла `biomes_png` из текста `definitions.toml`.
+pub fn parse_map_biomes_filename(toml_text: &str) -> Option<String> {
+    let parsed: MapDefinitionsFile = toml::from_str(toml_text).ok()?;
+    Some(parsed.map.biomes_png)
+}
+
+/// Детерминированно сериализует `definitions.toml` (все `[[provinces]]` отсортированы по `id`).
+pub fn serialize_definitions_toml(
+    map: &LoadedMap,
+    provinces_png: &str,
+    heightmap_png: &str,
+) -> Result<String, String> {
+    serialize_definitions_toml_with_biomes(map, provinces_png, heightmap_png, "biomes.png")
+}
+
+/// Вариант [`serialize_definitions_toml`] с явным именем `biomes_png`.
+pub fn serialize_definitions_toml_with_biomes(
+    map: &LoadedMap,
+    provinces_png: &str,
+    heightmap_png: &str,
+    biomes_png: &str,
+) -> Result<String, String> {
+    let mut provinces = map.definitions.clone();
+    provinces.sort_by_key(|d| d.id);
+    let file = MapDefinitionsFile {
+        map: MapHeader {
+            width: map.width,
+            height: map.height,
+            sea_level: map.sea_level,
+            provinces_png: provinces_png.to_string(),
+            heightmap_png: heightmap_png.to_string(),
+            biomes_png: biomes_png.to_string(),
+        },
+        provinces,
+    };
+    toml::to_string_pretty(&file)
+        .map_err(|e| format!("Ошибка сериализации definitions.toml: {}", e))
 }
 
 /// Validates and decodes an in-memory PNG slice (useful for callers checking raw assets).

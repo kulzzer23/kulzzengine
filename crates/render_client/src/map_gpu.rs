@@ -11,7 +11,9 @@ use crate::terrain_textures::{RenderStyleParams, TerrainTexturesGpu};
 use bytemuck::{Pod, Zeroable};
 use core_sim::WorldState;
 use std::collections::VecDeque;
-use vfs_parser::{LoadedMap, VfsRoot};
+use vfs_parser::{CompiledCatalog, LoadedMap, VfsRoot};
+#[cfg(feature = "editor")]
+use crate::map_painter::DirtyRect;
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -55,6 +57,27 @@ pub struct InstancedPropMesh {
     pub instance_count: u32,
 }
 
+#[cfg(feature = "editor")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct BrushVertex {
+    pos: [f32; 3],
+    color: [f32; 4],
+}
+
+#[cfg(feature = "editor")]
+const BRUSH_RING_SEGMENTS: usize = 64;
+#[cfg(feature = "editor")]
+const BRUSH_RING_VERTICES: usize = BRUSH_RING_SEGMENTS * 6;
+
+#[cfg(feature = "editor")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BrushRingKey {
+    center_bits: Option<(u32, u32)>,
+    radius_bits: u32,
+    color_bits: [u32; 4],
+}
+
 pub struct MapGpu {
     pub backdrop_pipeline: wgpu::RenderPipeline,
     pub terrain_pipeline: wgpu::RenderPipeline,
@@ -63,6 +86,16 @@ pub struct MapGpu {
     pub shadow_pipeline: wgpu::RenderPipeline,
     pub prop_pipeline: wgpu::RenderPipeline,
     pub marker_pipeline: wgpu::RenderPipeline,
+    #[cfg(feature = "editor")]
+    pub brush_pipeline: wgpu::RenderPipeline,
+    #[cfg(feature = "editor")]
+    pub brush_vertex_buffer: wgpu::Buffer,
+    #[cfg(feature = "editor")]
+    pub brush_vertex_count: u32,
+    #[cfg(feature = "editor")]
+    last_brush_ring_state: Option<BrushRingKey>,
+    #[cfg(feature = "editor")]
+    pub bind_group_layout: wgpu::BindGroupLayout,
     pub bind_group: wgpu::BindGroup,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
@@ -75,6 +108,22 @@ pub struct MapGpu {
     pub border_vertex_count: u32,
     pub border_segment_count: usize,
     pub border_dist_tex: wgpu::Texture,
+    #[cfg(feature = "editor")]
+    border_dist_view: wgpu::TextureView,
+    #[cfg(feature = "editor")]
+    province_tex: wgpu::Texture,
+    #[cfg(feature = "editor")]
+    province_tex_view: wgpu::TextureView,
+    #[cfg(feature = "editor")]
+    height_tex: wgpu::Texture,
+    #[cfg(feature = "editor")]
+    height_tex_view: wgpu::TextureView,
+    #[cfg(feature = "editor")]
+    biomes_tex: wgpu::Texture,
+    #[cfg(feature = "editor")]
+    biomes_tex_view: wgpu::TextureView,
+    #[cfg(feature = "editor")]
+    terrain_textures: TerrainTexturesGpu,
     pub shadow_quad_vb: wgpu::Buffer,
     pub shadow_quad_ib: wgpu::Buffer,
     pub spruces: InstancedPropMesh,
@@ -93,6 +142,14 @@ pub struct MapGpu {
     pub sea_y: f32,
     pub cpu_province_ids: Vec<u16>,
     pub smoothed_heights: Vec<u16>,
+    #[cfg(feature = "editor")]
+    terrain_vertices: Vec<MapVertex>,
+    #[cfg(feature = "editor")]
+    terrain_step: u32,
+    #[cfg(feature = "editor")]
+    terrain_cols: u32,
+    #[cfg(feature = "editor")]
+    terrain_rows: u32,
 }
 
 impl MapGpu {
@@ -104,6 +161,7 @@ impl MapGpu {
         vfs: &VfsRoot,
         map: &LoadedMap,
         world: &WorldState,
+        catalog: &CompiledCatalog,
         style: RenderStyleParams,
     ) -> Self {
         let map_width = map.width;
@@ -116,11 +174,18 @@ impl MapGpu {
         let smoothed_heights =
             smooth_heights_for_render(&map.heights, map_width, map_height, sea_level);
 
+        #[cfg(feature = "editor")]
+        let terrain_step: u32 = if map_width > 1024 { 2 } else { 1 };
+        #[cfg(feature = "editor")]
+        let terrain_cols = map_width.div_ceil(terrain_step) + 1;
+        #[cfg(feature = "editor")]
+        let terrain_rows = map_height.div_ceil(terrain_step) + 1;
+
         let (vertices, indices) = build_terrain_mesh(map, &smoothed_heights);
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("map_vertex_buffer"),
             contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("map_index_buffer"),
@@ -205,7 +270,17 @@ impl MapGpu {
         );
         let height_tex_view = height_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let initial_data = build_province_gpu_data(map, world, max_province_id);
+        let biomes_tex = create_r8uint_texture(
+            device,
+            queue,
+            "biomes_texture",
+            map_width,
+            map_height,
+            &map.biomes,
+        );
+        let biomes_tex_view = biomes_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let initial_data = build_province_gpu_data(map, world, catalog, max_province_id);
         let province_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("province_data_buffer"),
             contents: bytemuck::cast_slice(&initial_data),
@@ -326,6 +401,16 @@ impl MapGpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -368,6 +453,10 @@ impl MapGpu {
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: wgpu::BindingResource::TextureView(&border_dist_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&biomes_tex_view),
                 },
             ],
         });
@@ -699,6 +788,73 @@ impl MapGpu {
             cache: None,
         });
 
+        #[cfg(feature = "editor")]
+        let (brush_pipeline, brush_vertex_buffer) = {
+            let brush_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("brush_shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/brush.wgsl").into()),
+            });
+            let brush_layout = wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<BrushVertex>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+            };
+            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("map_brush_pipeline"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &brush_shader,
+                    entry_point: Some("vs_brush"),
+                    buffers: &[Some(brush_layout)],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &brush_shader,
+                    entry_point: Some("fs_brush"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: surface_format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: -10,
+                        slope_scale: -4.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+            let init_verts = vec![
+                BrushVertex {
+                    pos: [0.0, BASE_FLOOR_Y, 0.0],
+                    color: [0.0, 0.0, 0.0, 0.0],
+                };
+                BRUSH_RING_VERTICES
+            ];
+            let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("brush_ring_vb"),
+                contents: bytemuck::cast_slice(&init_verts),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
+            (pipeline, vb)
+        };
+
+        let textures_used_fallback = terrain_textures.used_fallback;
+
         Self {
             backdrop_pipeline,
             terrain_pipeline,
@@ -707,6 +863,16 @@ impl MapGpu {
             shadow_pipeline,
             prop_pipeline,
             marker_pipeline,
+            #[cfg(feature = "editor")]
+            brush_pipeline,
+            #[cfg(feature = "editor")]
+            brush_vertex_buffer,
+            #[cfg(feature = "editor")]
+            brush_vertex_count: 0,
+            #[cfg(feature = "editor")]
+            last_brush_ring_state: None,
+            #[cfg(feature = "editor")]
+            bind_group_layout,
             bind_group,
             vertex_buffer,
             index_buffer,
@@ -719,6 +885,22 @@ impl MapGpu {
             border_vertex_count,
             border_segment_count,
             border_dist_tex,
+            #[cfg(feature = "editor")]
+            border_dist_view,
+            #[cfg(feature = "editor")]
+            province_tex,
+            #[cfg(feature = "editor")]
+            province_tex_view,
+            #[cfg(feature = "editor")]
+            height_tex,
+            #[cfg(feature = "editor")]
+            height_tex_view,
+            #[cfg(feature = "editor")]
+            biomes_tex,
+            #[cfg(feature = "editor")]
+            biomes_tex_view,
+            #[cfg(feature = "editor")]
+            terrain_textures,
             shadow_quad_vb,
             shadow_quad_ib,
             spruces,
@@ -729,7 +911,7 @@ impl MapGpu {
             camera_buffer,
             style_buffer,
             province_buffer,
-            textures_used_fallback: terrain_textures.used_fallback,
+            textures_used_fallback,
             max_province_id,
             map_width,
             map_height,
@@ -737,6 +919,14 @@ impl MapGpu {
             sea_y,
             cpu_province_ids: map.province_ids.clone(),
             smoothed_heights,
+            #[cfg(feature = "editor")]
+            terrain_vertices: vertices,
+            #[cfg(feature = "editor")]
+            terrain_step,
+            #[cfg(feature = "editor")]
+            terrain_cols,
+            #[cfg(feature = "editor")]
+            terrain_rows,
         }
     }
 
@@ -770,9 +960,436 @@ impl MapGpu {
         queue.write_buffer(&self.style_buffer, 0, bytemuck::bytes_of(&style));
     }
 
-    pub fn update_province_buffer(&self, queue: &wgpu::Queue, map: &LoadedMap, world: &WorldState) {
-        let data = build_province_gpu_data(map, world, self.max_province_id);
+    pub fn update_province_buffer(
+        &self,
+        queue: &wgpu::Queue,
+        map: &LoadedMap,
+        world: &WorldState,
+        catalog: &CompiledCatalog,
+    ) {
+        let data = build_province_gpu_data(map, world, catalog, self.max_province_id);
         queue.write_buffer(&self.province_buffer, 0, bytemuck::cast_slice(&data));
+    }
+
+    /// Пересоздаёт `province_buffer` и `bind_group`, если появилась новая провинция с `id > max_province_id`.
+    #[cfg(feature = "editor")]
+    pub fn ensure_province_buffer_capacity(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: &LoadedMap,
+        world: &WorldState,
+        catalog: &CompiledCatalog,
+    ) {
+        let needed_max = map.definitions.iter().map(|d| d.id).max().unwrap_or(0);
+        if needed_max <= self.max_province_id {
+            self.update_province_buffer(queue, map, world, catalog);
+            return;
+        }
+        self.max_province_id = needed_max;
+        let data = build_province_gpu_data(map, world, catalog, self.max_province_id);
+        self.province_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("province_data_buffer"),
+            contents: bytemuck::cast_slice(&data),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        self.bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("map_bind_group"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.camera_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.province_tex_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.province_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.height_tex_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.style_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.terrain_textures.albedo_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&self.terrain_textures.normal_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&self.terrain_textures.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.border_dist_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&self.biomes_tex_view),
+                },
+            ],
+        });
+    }
+
+    /// Обновляет только грязный прямоугольник текстуры пиксельных биомов `biomes_tex` (`R8Uint`).
+    #[cfg(feature = "editor")]
+    pub fn upload_biomes_dirty_rect(
+        &mut self,
+        queue: &wgpu::Queue,
+        biomes: &[u8],
+        rect: DirtyRect,
+    ) {
+        let x0 = rect.x0.min(self.map_width);
+        let y0 = rect.y0.min(self.map_height);
+        let x1 = rect.x1.min(self.map_width);
+        let y1 = rect.y1.min(self.map_height);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let rw = (x1 - x0) as usize;
+        let rh = (y1 - y0) as usize;
+        let mw = self.map_width as usize;
+        let mut sub = Vec::with_capacity(rw * rh);
+        for y in y0..y1 {
+            let row = (y as usize) * mw;
+            for x in x0..x1 {
+                sub.push(biomes.get(row + (x as usize)).copied().unwrap_or(0));
+            }
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.biomes_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &sub,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(rw as u32),
+                rows_per_image: Some(rh as u32),
+            },
+            wgpu::Extent3d {
+                width: rw as u32,
+                height: rh as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// Обновляет только грязный прямоугольник `province_tex` (`R16Uint`) и `cpu_province_ids`.
+    #[cfg(feature = "editor")]
+    pub fn upload_province_pixels_dirty_rect(
+        &mut self,
+        queue: &wgpu::Queue,
+        map: &LoadedMap,
+        rect: DirtyRect,
+    ) {
+        let x0 = rect.x0.min(self.map_width);
+        let y0 = rect.y0.min(self.map_height);
+        let x1 = rect.x1.min(self.map_width);
+        let y1 = rect.y1.min(self.map_height);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let rw = (x1 - x0) as usize;
+        let rh = (y1 - y0) as usize;
+        let mw = self.map_width as usize;
+        let mut sub = Vec::with_capacity(rw * rh);
+        for y in y0..y1 {
+            let row = (y as usize) * mw;
+            for x in x0..x1 {
+                let idx = row + (x as usize);
+                let v = map.province_ids[idx];
+                self.cpu_province_ids[idx] = v;
+                sub.push(v);
+            }
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.province_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&sub),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some((rw as u32) * 2),
+                rows_per_image: Some(rh as u32),
+            },
+            wgpu::Extent3d {
+                width: rw as u32,
+                height: rh as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// Обновляет только грязный прямоугольник высот: локально пересчитывает `smoothed_heights`,
+    /// пишет sub-rect в `height_tex` и обновляет вершины/нормали задетых строк меша террейна.
+    #[cfg(feature = "editor")]
+    pub fn upload_height_dirty_rect(
+        &mut self,
+        queue: &wgpu::Queue,
+        map: &LoadedMap,
+        rect: DirtyRect,
+    ) {
+        let mw = self.map_width;
+        let mh = self.map_height;
+        let x0 = rect.x0.saturating_sub(2).min(mw);
+        let y0 = rect.y0.saturating_sub(2).min(mh);
+        let x1 = rect.x1.saturating_add(2).min(mw);
+        let y1 = rect.y1.saturating_add(2).min(mh);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let rw = (x1 - x0) as usize;
+        let rh = (y1 - y0) as usize;
+        let w = mw as usize;
+
+        // Во время интерактивной лепки пишем живые высоты напрямую в dirty-регион без задержки.
+        let mut sub = Vec::with_capacity(rw * rh);
+        for y in y0..y1 {
+            let row = (y as usize) * w;
+            for x in x0..x1 {
+                let idx = row + (x as usize);
+                let val = map.heights[idx];
+                self.smoothed_heights[idx] = val;
+                sub.push(val);
+            }
+        }
+        // Сбрасываем кэш кольца кисти, чтобы оно сразу подтянулось к новой высоте рельефа.
+        self.last_brush_ring_state = None;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.height_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&sub),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some((rw as u32) * 2),
+                rows_per_image: Some(rh as u32),
+            },
+            wgpu::Extent3d {
+                width: rw as u32,
+                height: rh as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let step = self.terrain_step;
+        let cols = self.terrain_cols;
+        let rows = self.terrain_rows;
+        let rx0 = (x0 / step).saturating_sub(1);
+        let rz0 = (y0 / step).saturating_sub(1);
+        let rx1 = x1.div_ceil(step).saturating_add(2).min(cols);
+        let rz1 = y1.div_ceil(step).saturating_add(2).min(rows);
+        let vert_stride = std::mem::size_of::<MapVertex>() as u64;
+
+        for rz in rz0..rz1 {
+            let zf = (rz * step).min(mh) as f32;
+            let row_base = (rz * cols) as usize;
+            for rx in rx0..rx1 {
+                let xf = (rx * step).min(mw) as f32;
+                let y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, zf);
+                let normal = sample_world_normal(
+                    &self.smoothed_heights,
+                    mw,
+                    mh,
+                    self.sea_level,
+                    xf,
+                    zf,
+                    step as f32,
+                );
+                let v = &mut self.terrain_vertices[row_base + rx as usize];
+                v.pos[1] = y;
+                v.normal = normal.to_array();
+            }
+            let start_idx = row_base + rx0 as usize;
+            let end_idx = row_base + rx1 as usize;
+            queue.write_buffer(
+                &self.vertex_buffer,
+                (start_idx as u64) * vert_stride,
+                bytemuck::cast_slice(&self.terrain_vertices[start_idx..end_idx]),
+            );
+        }
+
+        // Обновляем 4-стороннюю юбку, если правка коснулась края карты.
+        let skirt_base = (cols * rows) as usize;
+        let south_off = skirt_base;
+        let north_off = south_off + (cols as usize) * 2;
+        let east_off = north_off + (cols as usize) * 2;
+        let west_off = east_off + (rows as usize) * 2;
+        let mwf = mw as f32;
+        let mhf = mh as f32;
+
+        if y1 >= mh {
+            for rx in rx0..rx1 {
+                let xf = (rx * step).min(mw) as f32;
+                let top_y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, mhf);
+                self.terrain_vertices[south_off + (rx as usize) * 2].pos[1] = top_y;
+            }
+            let s = south_off + (rx0 as usize) * 2;
+            let e = south_off + (rx1 as usize) * 2;
+            queue.write_buffer(
+                &self.vertex_buffer,
+                (s as u64) * vert_stride,
+                bytemuck::cast_slice(&self.terrain_vertices[s..e]),
+            );
+        }
+        if y0 == 0 {
+            for rx in rx0..rx1 {
+                let xf = (rx * step).min(mw) as f32;
+                let top_y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, 0.0);
+                self.terrain_vertices[north_off + (rx as usize) * 2].pos[1] = top_y;
+            }
+            let s = north_off + (rx0 as usize) * 2;
+            let e = north_off + (rx1 as usize) * 2;
+            queue.write_buffer(
+                &self.vertex_buffer,
+                (s as u64) * vert_stride,
+                bytemuck::cast_slice(&self.terrain_vertices[s..e]),
+            );
+        }
+        if x1 >= mw {
+            for rz in rz0..rz1 {
+                let zf = (rz * step).min(mh) as f32;
+                let top_y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, mwf, zf);
+                self.terrain_vertices[east_off + (rz as usize) * 2].pos[1] = top_y;
+            }
+            let s = east_off + (rz0 as usize) * 2;
+            let e = east_off + (rz1 as usize) * 2;
+            queue.write_buffer(
+                &self.vertex_buffer,
+                (s as u64) * vert_stride,
+                bytemuck::cast_slice(&self.terrain_vertices[s..e]),
+            );
+        }
+        if x0 == 0 {
+            for rz in rz0..rz1 {
+                let zf = (rz * step).min(mh) as f32;
+                let top_y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, 0.0, zf);
+                self.terrain_vertices[west_off + (rz as usize) * 2].pos[1] = top_y;
+            }
+            let s = west_off + (rz0 as usize) * 2;
+            let e = west_off + (rz1 as usize) * 2;
+            queue.write_buffer(
+                &self.vertex_buffer,
+                (s as u64) * vert_stride,
+                bytemuck::cast_slice(&self.terrain_vertices[s..e]),
+            );
+        }
+    }
+
+    /// Пересобирает все процедурные пропы (леса, валуны, маркеры центров провинций).
+    #[cfg(feature = "editor")]
+    pub fn rebuild_props(&mut self, device: &wgpu::Device, map: &LoadedMap) {
+        let mut map_for_props = map.clone();
+        map_for_props.heights = self.smoothed_heights.clone();
+        let props_data = generate_map_props(&map_for_props);
+        let (sv_mesh, si_mesh) = build_spruce_mesh();
+        self.spruces =
+            create_instanced_prop_mesh(device, "spruces", &sv_mesh, &si_mesh, &props_data.spruces);
+        let (pv_mesh, pi_mesh) = build_pine_mesh();
+        self.pines =
+            create_instanced_prop_mesh(device, "pines", &pv_mesh, &pi_mesh, &props_data.pines);
+        let (dv, di) = build_deciduous_mesh();
+        self.deciduous =
+            create_instanced_prop_mesh(device, "deciduous", &dv, &di, &props_data.deciduous);
+        let (bv, bi) = build_boulder_mesh();
+        self.boulders =
+            create_instanced_prop_mesh(device, "boulders", &bv, &bi, &props_data.boulders);
+        let (mv, mi) = build_marker_mesh();
+        self.markers =
+            create_instanced_prop_mesh(device, "markers", &mv, &mi, &props_data.markers);
+    }
+
+    /// Обновляет 3D-кольцо индикатора кисти по рельефу (или скрывает при `center = None`).
+    /// Повторные вызовы с теми же позицией/радиусом/цветом не пересчитывают вершины и не пишут в GPU.
+    #[cfg(feature = "editor")]
+    pub fn update_brush_ring(
+        &mut self,
+        queue: &wgpu::Queue,
+        center: Option<(f32, f32)>,
+        radius: f32,
+        color: [f32; 4],
+    ) {
+        let key = BrushRingKey {
+            center_bits: center.map(|(x, z)| (x.to_bits(), z.to_bits())),
+            radius_bits: radius.to_bits(),
+            color_bits: [
+                color[0].to_bits(),
+                color[1].to_bits(),
+                color[2].to_bits(),
+                color[3].to_bits(),
+            ],
+        };
+        if self.last_brush_ring_state == Some(key) {
+            return;
+        }
+        self.last_brush_ring_state = Some(key);
+
+        let Some((cx, cz)) = center else {
+            self.brush_vertex_count = 0;
+            return;
+        };
+        let r = radius.clamp(1.0, 64.0);
+        let half_thick = (r * 0.055).clamp(0.28, 1.35);
+        let r_in = (r - half_thick).max(0.2);
+        let r_out = r + half_thick;
+        let mw = self.map_width;
+        let mh = self.map_height;
+        let mut verts = Vec::with_capacity(BRUSH_RING_VERTICES);
+        for i in 0..BRUSH_RING_SEGMENTS {
+            let a0 = (i as f32 / BRUSH_RING_SEGMENTS as f32) * std::f32::consts::TAU;
+            let a1 = ((i + 1) as f32 / BRUSH_RING_SEGMENTS as f32) * std::f32::consts::TAU;
+            let (s0, c0) = a0.sin_cos();
+            let (s1, c1) = a1.sin_cos();
+
+            let p0_in = [cx + c0 * r_in, cz + s0 * r_in];
+            let p0_out = [cx + c0 * r_out, cz + s0 * r_out];
+            let p1_in = [cx + c1 * r_in, cz + s1 * r_in];
+            let p1_out = [cx + c1 * r_out, cz + s1 * r_out];
+
+            let sample_pt = |p: [f32; 2]| -> BrushVertex {
+                let y = sample_visual_height_y(
+                    &self.smoothed_heights,
+                    mw,
+                    mh,
+                    self.sea_level,
+                    p[0],
+                    p[1],
+                )
+                .max(self.sea_y)
+                    + 0.75;
+                BrushVertex {
+                    pos: [p[0], y, p[1]],
+                    color,
+                }
+            };
+
+            let v0i = sample_pt(p0_in);
+            let v0o = sample_pt(p0_out);
+            let v1i = sample_pt(p1_in);
+            let v1o = sample_pt(p1_out);
+            verts.extend_from_slice(&[v0i, v0o, v1i, v1i, v0o, v1o]);
+        }
+        queue.write_buffer(&self.brush_vertex_buffer, 0, bytemuck::cast_slice(&verts));
+        self.brush_vertex_count = verts.len() as u32;
     }
 
     /// Перестраивает только буферы сглаженных границ и `R8Unorm`-маску пограничной полосы
@@ -1036,6 +1653,50 @@ pub fn world_xz_to_province_id(
     if id == 0 { None } else { Some(id) }
 }
 
+fn create_r8uint_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    width: u32,
+    height: u32,
+    data: &[u8],
+) -> wgpu::Texture {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Uint,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    tex
+}
+
 fn create_r8unorm_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1127,6 +1788,7 @@ fn create_r16uint_texture(
 fn build_province_gpu_data(
     map: &LoadedMap,
     world: &WorldState,
+    catalog: &CompiledCatalog,
     max_province_id: u16,
 ) -> Vec<ProvinceDataGpu> {
     let len = (max_province_id as usize) + 1;
@@ -1143,7 +1805,7 @@ fn build_province_gpu_data(
         let color = if def.is_sea {
             [0.10, 0.24, 0.36, 1.0]
         } else {
-            owner_palette_color(owner)
+            owner_palette_color_from_catalog(owner, catalog)
         };
         let terrain_code = match def.terrain.as_str() {
             "sea" => 0,
@@ -1163,16 +1825,29 @@ fn build_province_gpu_data(
     out
 }
 
-fn owner_palette_color(owner: u16) -> [f32; 4] {
-    match owner {
-        // Благородная приглушённая картографическая палитра (без кислотно-пастельных тонов).
-        1 => [0.24, 0.37, 0.50, 1.0], // сдержанный берлинский серо-синий
-        2 => [0.58, 0.45, 0.26, 1.0], // старая бронза / спокойная охра
-        3 => [0.54, 0.24, 0.23, 1.0], // глубокий бордово-терракотовый
-        4 => [0.30, 0.44, 0.31, 1.0], // спокойный хвойно-шалфейный
-        5 => [0.43, 0.31, 0.40, 1.0], // приглушённый дымчато-сливовый
-        _ => [0.45, 0.45, 0.45, 1.0],
+/// Возвращает sRGB-цвет державы из `CompiledCatalog` для любого `owner_id` (включая `> 5`),
+/// с детерминированным fallback-цветом при отсутствии записи в каталоге.
+pub fn owner_palette_color_from_catalog(owner: u16, catalog: &CompiledCatalog) -> [f32; 4] {
+    if owner == 0 {
+        return [0.45, 0.45, 0.45, 1.0];
     }
+    if let Some(c) = catalog.country_by_owner_id(owner) {
+        return [
+            c.color[0] as f32 / 255.0,
+            c.color[1] as f32 / 255.0,
+            c.color[2] as f32 / 255.0,
+            1.0,
+        ];
+    }
+    // Детерминированный спокойный fallback-цвет по хэшу от owner_id.
+    let mut h = (owner as u32).wrapping_mul(0x9E37_79B1);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    let r = (0.24 + ((h & 0xFF) as f32 / 255.0) * 0.48).clamp(0.18, 0.80);
+    let g = (0.24 + (((h >> 8) & 0xFF) as f32 / 255.0) * 0.48).clamp(0.18, 0.80);
+    let b = (0.24 + (((h >> 16) & 0xFF) as f32 / 255.0) * 0.48).clamp(0.18, 0.80);
+    [r, g, b, 1.0]
 }
 
 fn build_terrain_mesh(map: &LoadedMap, heights: &[u16]) -> (Vec<MapVertex>, Vec<u32>) {
@@ -1336,6 +2011,38 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_owner_palette_uses_catalog_colors_and_hash_fallback() {
+        let mut catalog = CompiledCatalog::default();
+        catalog.countries.push(vfs_parser::CountryDef {
+            id: "c06".to_string(),
+            source_layer: "base".to_string(),
+            source_path: "common/countries/c06.dsl".to_string(),
+            span: vfs_parser::Span::default(),
+            map_owner_id: 6,
+            name_ru: "Новая держава 6".to_string(),
+            color: [204, 102, 51],
+            starting_treasury: core_sim::Fixed64::from_int(100),
+            tax_rate: core_sim::Fixed64::from_raw(3_000),
+        });
+        catalog.country_by_map_owner.insert(6, 0);
+
+        let c6 = owner_palette_color_from_catalog(6, &catalog);
+        assert!((c6[0] - 204.0 / 255.0).abs() < 1e-4);
+        assert!((c6[1] - 102.0 / 255.0).abs() < 1e-4);
+        assert!((c6[2] - 51.0 / 255.0).abs() < 1e-4);
+        assert_eq!(c6[3], 1.0);
+
+        // Fallback for missing owner_id = 42 must be deterministic and in [0..1].
+        let f1 = owner_palette_color_from_catalog(42, &catalog);
+        let f2 = owner_palette_color_from_catalog(42, &catalog);
+        assert_eq!(f1, f2);
+        assert!(f1.iter().all(|&v| (0.0..=1.0).contains(&v)));
+        assert_ne!(f1, owner_palette_color_from_catalog(43, &catalog));
+        // Neutral owner 0.
+        assert_eq!(owner_palette_color_from_catalog(0, &catalog), [0.45, 0.45, 0.45, 1.0]);
+    }
+
+    #[test]
     fn terrain_mesh_includes_four_sided_skirts_to_base_floor() {
         let map = LoadedMap {
             width: 8,
@@ -1343,6 +2050,7 @@ mod tests {
             sea_level: 20_000,
             province_ids: vec![1u16; 64],
             heights: vec![30_000u16; 64],
+            biomes: vec![1u8; 64],
             definitions: Vec::new(),
             adjacency_edges: Vec::new(),
         };

@@ -1,18 +1,20 @@
-# Активная задача: Задача #8 (Этап 3.2) — Рантайм экономики Попов и механик
+# Активная задача: Задача #10 (Этап 3.4) — Map Painter, динамические страны и проектные заметки
 
-**Цель:** Скомпилировать `CompiledCatalog` в числовой `SimRules` (без `String` и `HashMap` в `core_sim`), внедрить CSR-хранилище `PopStore` (SoA) с двойным аудитом `EconLedger`, `ModifierBundle` и рантайм `ActiveMechanics` (`Gauge` + `ButtonSet`), расширить `Command` атомарным `TriggerMechanicAction` и подключить живой вывод/кнопки в `sim_observer`, `render_client` и `editor_ui`.
+**Цель:** Реализовать интерактивную кисть рисования прямо по 3D-карте (`Владелец`, `Биом`, `Рельеф heightmap`, `Границы provinces.png` + создание новых провинций) с компактным дельта-стеком Undo/Redo (`MapUndoStack`), атомарным сохранением в `definitions.toml` / `provinces.png` / `heightmap.png` и пересборкой `CsrGraph` / `borders.rs` / `map_props.rs`, исправить авто-`map_owner_id` и динамические цвета стран (включая `owner_id > 5` и страны с 0 провинций), а также зафиксировать проектные заметки в `docs/DESIGN_NOTES_EDITOR_AND_GAMEPLAY.md`.
 
 ## Чек-лист
-- [x] Шаг 0: Cold-Start, проверка `STATUS.md`, `DECISIONS.md`, `git log`, всех `.dsl`-файлов `game/common/` и `mods/test_mod/common/`, а также `core_sim`, `vfs_parser`, `sim_observer`, `session.rs`, `editor_ui`.
-- [x] Шаг 1: Обновить `docs/tasks/active_task.md` (текущий файл).
-- [x] Шаг 2 (`core_sim`): `src/rules.rs`, `src/pops.rs`, `src/mechanics.rs`, расширение `Command`/`CommandError` и интеграция в `WorldState` (`step_day`, `step_month`, `apply_command`, `SubsystemHashes`).
-- [x] Шаг 3 (`vfs_parser`): `build_sim_rules` (`CompiledCatalog -> SimRules`) и детерминированный генератор стартовых когорт `build_initial_pops` из `LoadedMap + CompiledCatalog`.
-- [x] Шаг 4: `sim_observer` (`--validate` + `--smoke-sim <months>`), `render_client/src/session.rs` и сворачиваемая секция `Население и механики` в `editor_ui/src/lib.rs`.
-- [x] Шаг 5: Тесты `core_sim/tests/pops_mechanics_tests.rs`, тест `CompiledCatalog -> SimRules` (база + `test_mod`), прогон `just verify`, `just validate`, `just validate-mod`, `sim_observer --smoke-sim 12`, `--no-default-features`, `cargo build -p render_client`, бенчмарк `sim_tick`, статический аудит.
-- [x] Обновить `docs/DECISIONS.md`, `docs/STATUS.md`, `docs/tasks/active_task.md`.
+- [x] Шаг 0: Cold-Start и аудит `AGENTS.md`, `render_client/AGENTS.md`, `STATUS.md`, `DECISIONS.md`, `vfs_parser`, `render_client`, `editor_ui`, `core_sim`.
+- [x] Шаг 1: Обновить `docs/tasks/active_task.md`, создать `docs/DESIGN_NOTES_EDITOR_AND_GAMEPLAY.md`, добавить ссылку в `docs/STATUS.md`.
+- [x] Шаг 2: Разрешить страны с 0 провинций в `catalog.rs` (без `Error`/`Warning`), авто-подбор минимального свободного `map_owner_id` (`>= 1`), динамическая палитра `CountryDef.color` в `map_gpu.rs` для любого `owner_id` с детерминированным fallback.
+- [x] Шаг 3 (`vfs_parser`): `atomic_write_bytes`, `rebuild_adjacency_edges`, `next_free_province_id`, `next_free_unique_rgb`, `encode_provinces_png` (`Rgb8`), `encode_heightmap_png` (`L16`), `serialize_definitions_toml`.
+- [x] Шаг 4 (`render_client`): расширить `hot_reload.rs` наблюдением за картой и `xxh3` self-write guard (плюс защита при `map_dirty`); создать `map_painter.rs` (инструменты, настройки, `MapUndoStack` на дельтах); интегрировать в `session.rs` / `map_gpu.rs` / `app.rs` (dirty sub-rect, пересборка границ/пропов/CsrGraph на `mouse_up`, `+ Новая провинция`, 3D-кольцо кисти, `Ctrl+S` / откат, `Alt+ЛКМ` пипетка, `Ctrl+Z`/`Ctrl+Y`).
+- [x] Шаг 5 (`editor_ui`): компактный блок **Кисть карты** в правой панели (инструменты, Undo/Redo, контекстные настройки, `+ Новая провинция`), общий счётчик несохранённых изменений с учётом `map_dirty`.
+- [x] Шаг 6: Юнит- и интеграционные тесты (`vfs_parser/tests/map_painter_io_tests.rs`, `render_client`), `clippy`, `validate`, `validate-mod`, `cargo tree -d -p render_client`, `cargo check --no-default-features`, `cargo build -p render_client`, GPU smoke-тест, обновление `DECISIONS.md`, `STATUS.md`, `active_task.md`.
 
 ## Критерии приёмки
-1. В `core_sim`: ноль `f32`/`f64`, `HashMap`/`HashSet`, `String`, FS, сети, окна, `wgpu`, `.unwrap()`/`.expect()`/`panic!()` вне тестов, `#[allow(clippy::...)]`, `Rc`/`RefCell`/`Arc`/`Mutex`, `.clone()` в горячих циклах и `#[cfg(debug_assertions)]` в полях.
-2. В `vfs_parser`: строго Zero-Panic, `BTreeMap`/`BTreeSet`/отсортированные `Vec`, ноль `wgpu`/`winit`/`egui`, ноль `f32`/`f64`.
-3. `game/map/mirror_basin/`, `game/gfx/terrain/`, шейдеры `*.wgsl`, `borders.rs` не тронуты (`client_assets_checksum = 0xb9994b92f1ed3a86`, `simulation_checksum` базового проекта неизменен).
-4. Все тесты, валидаторы, smoke-прогон 12 месяцев (с 0 расхождений леджеров), `--no-default-features` и `cargo build -p render_client` проходят без ошибок.
+1. Новые внешние зависимости в `Cargo.toml` не добавляются.
+2. `core_sim` без `f32`/`f64`, `HashMap`/`HashSet`, FS, сети, окна, `wgpu`, `.unwrap()` вне тестов (и не меняется без крайней необходимости).
+3. `vfs_parser` — строго Zero-Panic, детерминированные коллекции, без `wgpu`/`winit`/`egui`/`f32`/`f64`.
+4. `editor_ui` — без `wgpu`/`winit`/`notify`.
+5. `render_client --no-default-features` полностью исключает `editor_ui`, `egui*`, `egui_dock`, `egui_extras`, `notify`.
+6. Файлы `game/map/mirror_basin/`, `game/common/`, `game/gfx/terrain/` не изменяются во время разработки и тестов.

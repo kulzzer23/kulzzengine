@@ -1,10 +1,43 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
+/// Прямоугольник 3D-вьюпорта (в тех же координатах, что и `screen_pos`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewportRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl ViewportRect {
+    pub fn full(width: f32, height: f32) -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        }
+    }
+
+    pub fn contains(&self, pos: Vec2) -> bool {
+        pos.x >= self.x
+            && pos.x <= self.x + self.width
+            && pos.y >= self.y
+            && pos.y <= self.y + self.height
+    }
+
+    pub fn aspect(&self) -> f32 {
+        (self.width / self.height.max(1.0)).max(0.1)
+    }
+}
+
 /// Стратегическая камера над плоскостью карты `XZ`.
 /// Ось `X` идёт запад→восток (`0..map_width`), ось `Z` идёт север→юг (`0..map_height`).
 pub struct StrategyCamera {
     pub target: Vec3,
     pub distance: f32,
+    pub target_distance: f32,
+    pub pan_velocity: Vec2,
     pub aspect: f32,
     pub map_width: f32,
     pub map_height: f32,
@@ -14,9 +47,12 @@ impl StrategyCamera {
     pub fn new(aspect: f32, map_width: u32, map_height: u32) -> Self {
         let mw = (map_width.max(1)) as f32;
         let mh = (map_height.max(1)) as f32;
+        let dist = mw.max(mh) * 0.72;
         Self {
             target: Vec3::new(mw * 0.5, 0.0, mh * 0.5),
-            distance: mw.max(mh) * 0.72,
+            distance: dist,
+            target_distance: dist,
+            pan_velocity: Vec2::ZERO,
             aspect: aspect.max(0.1),
             map_width: mw,
             map_height: mh,
@@ -32,10 +68,24 @@ impl StrategyCamera {
     }
 
     pub fn view_proj(&self) -> Mat4 {
+        self.view_proj_with_aspect(self.aspect)
+    }
+
+    pub fn view_proj_with_aspect(&self, aspect: f32) -> Mat4 {
         let z_far = (self.map_width.max(self.map_height) * 4.0).max(500.0);
         let view = look_at_rh(self.eye(), self.target, Vec3::Y);
-        let proj = perspective_rh(45.0_f32.to_radians(), self.aspect, 1.0, z_far);
+        let proj = perspective_rh(45.0_f32.to_radians(), aspect.max(0.1), 1.0, z_far);
         proj * view
+    }
+
+    pub fn focus_on(&mut self, world_x: f32, world_z: f32) {
+        self.target.x = world_x.clamp(0.0, self.map_width);
+        self.target.z = world_z.clamp(0.0, self.map_height);
+        self.pan_velocity = Vec2::ZERO;
+        let ideal_dist = self.map_width.max(self.map_height) * 0.28;
+        if self.target_distance > ideal_dist {
+            self.target_distance = ideal_dist;
+        }
     }
 
     pub fn pan(&mut self, dx: f32, dz: f32) {
@@ -44,11 +94,75 @@ impl StrategyCamera {
         self.target.z = (self.target.z + dz * scale).clamp(0.0, self.map_height);
     }
 
+    /// Прямой сдвиг цели камеры на величину в пикселях экрана (СКМ / ПКМ),
+    /// масштабированный по текущей высоте камеры и высоте вьюпорта, чтобы карта
+    /// «липла» под курсором на любом зуме.
+    pub fn drag_pan_pixels(&mut self, delta_px: Vec2, viewport_height: f32, dt: f32) {
+        let vh = viewport_height.max(120.0);
+        let world_span_y = 2.0 * self.distance * (45.0_f32.to_radians() * 0.5).tan();
+        let px_to_world = (world_span_y / vh).max(0.02);
+        let world_delta = Vec2::new(-delta_px.x * px_to_world, -delta_px.y * px_to_world * 1.18);
+        self.target.x = (self.target.x + world_delta.x).clamp(0.0, self.map_width);
+        self.target.z = (self.target.z + world_delta.y).clamp(0.0, self.map_height);
+
+        // Запоминаем сглаженную скорость для лёгкой инерции при отпускании СКМ.
+        if dt > 0.0005 {
+            let inst_vel = (world_delta / dt).clamp_length_max(self.distance * 4.5);
+            self.pan_velocity = self.pan_velocity.lerp(inst_vel, 0.35);
+        }
+    }
+
     pub fn zoom(&mut self, delta: f32) {
         let max_dist = (self.map_width.max(self.map_height) * 1.65).max(180.0);
         let min_dist = (self.map_width.max(self.map_height) * 0.06).max(24.0);
-        let step = (self.distance * 0.12).max(4.0);
-        self.distance = (self.distance - delta * step).clamp(min_dist, max_dist);
+        let factor = (1.0 - delta * 0.14).clamp(0.55, 1.8);
+        self.target_distance = (self.target_distance * factor).clamp(min_dist, max_dist);
+    }
+
+    /// Плавное обновление инерции движения (WASD/стрелки/бросок СКМ) и зума.
+    pub fn update(&mut self, input_dir: Vec2, dragging_pan: bool, dt: f32) {
+        let dt = dt.clamp(0.0, 0.05);
+        if dt <= 0.0 {
+            return;
+        }
+
+        // 1. Плавный экспоненциальный зум.
+        let zoom_blend = 1.0 - (-12.0 * dt).exp();
+        self.distance += (self.target_distance - self.distance) * zoom_blend;
+
+        // 2. Инерционное перемещение (как в EU4 / CK3 / HoI4).
+        if !dragging_pan {
+            let speed = (self.distance * 1.15).max(85.0);
+            if input_dir.length_squared() > 0.001 {
+                let desired_vel = input_dir.normalize() * speed;
+                let accel_blend = 1.0 - (-10.5 * dt).exp();
+                self.pan_velocity = self.pan_velocity.lerp(desired_vel, accel_blend);
+            } else {
+                let damp = (-6.5 * dt).exp();
+                self.pan_velocity *= damp;
+                if self.pan_velocity.length_squared() < 0.25 {
+                    self.pan_velocity = Vec2::ZERO;
+                }
+            }
+
+            if self.pan_velocity != Vec2::ZERO {
+                let next_x = (self.target.x + self.pan_velocity.x * dt).clamp(0.0, self.map_width);
+                let next_z = (self.target.z + self.pan_velocity.y * dt).clamp(0.0, self.map_height);
+                // Обнуляем компоненту скорости при упоре в край карты, чтобы не «залипала».
+                if (next_x == 0.0 && self.pan_velocity.x < 0.0)
+                    || (next_x == self.map_width && self.pan_velocity.x > 0.0)
+                {
+                    self.pan_velocity.x = 0.0;
+                }
+                if (next_z == 0.0 && self.pan_velocity.y < 0.0)
+                    || (next_z == self.map_height && self.pan_velocity.y > 0.0)
+                {
+                    self.pan_velocity.y = 0.0;
+                }
+                self.target.x = next_x;
+                self.target.z = next_z;
+            }
+        }
     }
 
     /// Пересечение луча экрана с плоскостью `plane_y` (по умолчанию уровень моря / `y = 0`)
@@ -63,13 +177,29 @@ impl StrategyCamera {
         viewport_size: Vec2,
         plane_y: f32,
     ) -> Option<Vec2> {
-        if viewport_size.x <= 1.0 || viewport_size.y <= 1.0 {
+        self.screen_to_world_xz_in_rect(
+            screen_pos,
+            ViewportRect::full(viewport_size.x, viewport_size.y),
+            plane_y,
+        )
+    }
+
+    /// Пересечение луча экрана внутри произвольного `viewport_rect` (например, центральной вкладки редактора).
+    pub fn screen_to_world_xz_in_rect(
+        &self,
+        screen_pos: Vec2,
+        rect: ViewportRect,
+        plane_y: f32,
+    ) -> Option<Vec2> {
+        if rect.width <= 1.0 || rect.height <= 1.0 || !rect.contains(screen_pos) {
             return None;
         }
-        let ndc_x = (2.0 * screen_pos.x) / viewport_size.x - 1.0;
-        let ndc_y = 1.0 - (2.0 * screen_pos.y) / viewport_size.y;
+        let lx = screen_pos.x - rect.x;
+        let ly = screen_pos.y - rect.y;
+        let ndc_x = (2.0 * lx) / rect.width - 1.0;
+        let ndc_y = 1.0 - (2.0 * ly) / rect.height;
 
-        let inv = self.view_proj().inverse();
+        let inv = self.view_proj_with_aspect(rect.aspect()).inverse();
         let near_clip = inv * Vec4::new(ndc_x, ndc_y, 0.0, 1.0);
         let far_clip = inv * Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
         if near_clip.w.abs() < 1e-6 || far_clip.w.abs() < 1e-6 {
@@ -130,5 +260,68 @@ mod tests {
             .expect("center ray must intersect ground plane");
         assert!((hit.x - 512.0).abs() < 1.0);
         assert!((hit.y - 256.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn camera_raycast_respects_offset_viewport_rect() {
+        let cam = StrategyCamera::new(16.0 / 9.0, 1024, 512);
+        let rect = ViewportRect {
+            x: 240.0,
+            y: 42.0,
+            width: 730.0,
+            height: 620.0,
+        };
+
+        // Cursor outside viewport (on left browser panel) must return None.
+        assert!(
+            cam.screen_to_world_xz_in_rect(Vec2::new(100.0, 300.0), rect, 0.0)
+                .is_none()
+        );
+        // Cursor above viewport (on top toolbar) must return None.
+        assert!(
+            cam.screen_to_world_xz_in_rect(Vec2::new(400.0, 20.0), rect, 0.0)
+                .is_none()
+        );
+
+        // Center of offset viewport hits camera target (512, 256).
+        let center = Vec2::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+        let hit = cam
+            .screen_to_world_xz_in_rect(center, rect, 0.0)
+            .expect("center of offset viewport must hit ground plane");
+        assert!((hit.x - 512.0).abs() < 1.0);
+        assert!((hit.y - 256.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn camera_pans_smoothly_with_inertia_and_smooth_zoom() {
+        let mut cam = StrategyCamera::new(16.0 / 9.0, 1024, 512);
+        let start_x = cam.target.x;
+        let start_dist = cam.distance;
+
+        // Hold right for 0.2s -> velocity builds up and camera moves right.
+        for _ in 0..12 {
+            cam.update(Vec2::new(1.0, 0.0), false, 1.0 / 60.0);
+        }
+        assert!(cam.target.x > start_x);
+        assert!(cam.pan_velocity.x > 0.0);
+
+        // Release keys -> camera continues gliding smoothly (inertia) and decelerates.
+        let x_on_release = cam.target.x;
+        let vel_on_release = cam.pan_velocity.x;
+        cam.update(Vec2::ZERO, false, 1.0 / 60.0);
+        assert!(cam.target.x > x_on_release);
+        assert!(cam.pan_velocity.x < vel_on_release);
+
+        // Eventually comes to a full stop.
+        for _ in 0..180 {
+            cam.update(Vec2::ZERO, false, 1.0 / 60.0);
+        }
+        assert_eq!(cam.pan_velocity, Vec2::ZERO);
+
+        // Smooth zoom eases toward target_distance instead of snapping in 1 frame.
+        cam.zoom(2.0);
+        assert!(cam.target_distance < start_dist);
+        cam.update(Vec2::ZERO, false, 1.0 / 60.0);
+        assert!(cam.distance < start_dist && cam.distance > cam.target_distance);
     }
 }
