@@ -22,6 +22,12 @@ pub enum Command {
         delta: Fixed64,
         reason: ReasonCode,
     },
+    /// Активирует действие/указ внутри механики (`Gauge` или `ButtonSet`).
+    TriggerMechanicAction {
+        country_id: u16,
+        mechanic_id: u16,
+        action_idx: u16,
+    },
 }
 
 /// Конверт команды для будущего Lockstep-транспорта и `FlightRecorder`.
@@ -53,6 +59,13 @@ pub enum CommandError {
     InvalidAmount,
     Overflow,
     Econ(EconError),
+    InvalidMechanic,
+    InvalidAction,
+    MechanicNotEnabled,
+    ActionOnCooldown,
+    InsufficientFunds,
+    InsufficientGoods,
+    InvalidEffectTarget,
 }
 
 impl fmt::Display for CommandError {
@@ -65,6 +78,13 @@ impl fmt::Display for CommandError {
             Self::InvalidAmount => write!(f, "command amount is invalid"),
             Self::Overflow => write!(f, "numeric overflow while applying command"),
             Self::Econ(err) => write!(f, "ledger error: {}", err),
+            Self::InvalidMechanic => write!(f, "mechanic id not found"),
+            Self::InvalidAction => write!(f, "mechanic action index out of bounds"),
+            Self::MechanicNotEnabled => write!(f, "mechanic is not enabled for this country"),
+            Self::ActionOnCooldown => write!(f, "mechanic action is on cooldown"),
+            Self::InsufficientFunds => write!(f, "insufficient treasury funds for action"),
+            Self::InsufficientGoods => write!(f, "insufficient goods stockpile for action"),
+            Self::InvalidEffectTarget => write!(f, "mechanic effect target is invalid"),
         }
     }
 }

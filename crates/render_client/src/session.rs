@@ -1,14 +1,21 @@
 use crate::terrain_textures::RenderStyleParams;
 use core_sim::{Command, CommandOutcome, CsrGraph, Fixed64, WorldState};
+#[cfg(feature = "editor")]
+use core_sim::{MechanicId, MechanicKindRule};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use vfs_parser::{
-    CompiledCatalog, DiagnosticReport, LoadedMap, VfsChecksums, VfsRoot, compile_catalog_from_vfs,
-    load_map_from_vfs,
+    CompiledCatalog, DiagnosticReport, LoadedMap, VfsChecksums, VfsRoot, build_sim_rules,
+    compile_catalog_from_vfs, configure_world_from_catalog, load_map_from_vfs,
 };
+#[cfg(feature = "editor")]
+use vfs_parser::MechanicArchetype;
 
 #[cfg(feature = "editor")]
-use editor_ui::{InspectorActions, InspectorSnapshot, ProvinceSnapshot};
+use editor_ui::{
+    GaugeSnapshot, GoodStockSnapshot, InspectorActions, InspectorSnapshot, MechanicActionSnapshot,
+    ModifierSummarySnapshot, PopRowSnapshot, ProvinceSnapshot,
+};
 
 /// Возвращает нейтральное имя тестовой державы.
 pub fn country_name(owner_id: u16) -> &'static str {
@@ -47,6 +54,7 @@ pub struct EngineSession {
     pub show_markers: bool,
     pub day_night_enabled: bool,
     pub time_of_day_hours: f32,
+    pub last_action_status: Option<String>,
     last_tick: Instant,
     accumulator: Duration,
 }
@@ -94,7 +102,7 @@ impl EngineSession {
             }
         }
         let country_count = (max_owner as usize) + 1;
-        let world = WorldState::from_map_data(
+        let mut world = WorldState::from_map_data(
             province_count,
             country_count,
             owners,
@@ -102,6 +110,14 @@ impl EngineSession {
             graph,
             42,
         );
+        let rules = build_sim_rules(&catalog, &mut diagnostics);
+        if let Err(err) = configure_world_from_catalog(&mut world, &map, &catalog, rules) {
+            diagnostics.push_error(
+                "SIM_INIT_FAILED",
+                format!("configure_world_from_catalog failed: {}", err),
+                None,
+            );
+        }
         let project_name = vfs.manifest.project.name.clone();
 
         Ok(Self {
@@ -125,6 +141,7 @@ impl EngineSession {
             show_markers: true,
             day_night_enabled: true,
             time_of_day_hours: 10.5,
+            last_action_status: None,
             last_tick: Instant::now(),
             accumulator: Duration::ZERO,
         })
@@ -244,6 +261,7 @@ impl EngineSession {
             province_count: self.world.graph.province_count(),
             hovered: self.province_snapshot(self.hovered_province),
             selected: self.province_snapshot(self.selected_province),
+            last_action_status: self.last_action_status.clone(),
             look_dev: self.style.to_look_dev(
                 self.show_forests,
                 self.show_rocks,
@@ -273,6 +291,141 @@ impl EngineSession {
             .country_by_owner_id(owner)
             .map(|c| c.name_ru.clone())
             .unwrap_or_else(|| country_name(owner).to_string());
+        let country_tax_rate_raw = self
+            .world
+            .country_tax_rates
+            .get(owner as usize)
+            .map(|r| r.raw())
+            .unwrap_or(0);
+
+        let total_population = self.world.pops.total_population_for_province(idx);
+        let mut pops = Vec::new();
+        for c_idx in self.world.pops.province_slice(idx) {
+            let pt_id = self.world.pops.type_id[c_idx].0 as usize;
+            let name_ru = self
+                .catalog
+                .pop_types
+                .get(pt_id)
+                .map(|p| p.name_ru.clone())
+                .unwrap_or_else(|| format!("Поп #{}", pt_id));
+            pops.push(PopRowSnapshot {
+                name_ru,
+                size: self.world.pops.size[c_idx],
+            });
+        }
+
+        let mut goods = Vec::new();
+        let mut gauges = Vec::new();
+        let mut actions = Vec::new();
+        let mut modifiers = ModifierSummarySnapshot::default();
+
+        if !def.is_sea && (owner as usize) < self.world.country_treasuries.len() {
+            let cid = owner as usize;
+            for (g_idx, g_def) in self.catalog.goods.iter().enumerate() {
+                let amount_raw = self.world.mechanics.good_amount(cid, g_idx).raw();
+                goods.push(GoodStockSnapshot {
+                    name_ru: g_def.name_ru.clone(),
+                    amount_raw,
+                });
+            }
+
+            if let Some(bundle) = self.world.mechanics.country_modifiers.get(cid) {
+                modifiers = ModifierSummarySnapshot {
+                    tax_income_mult_raw: bundle.tax_income_mult.raw(),
+                    pop_growth_mult_raw: bundle.pop_growth_mult.raw(),
+                    stability_drift_raw: bundle.stability_drift.raw(),
+                };
+            }
+
+            for (m_idx, mech_def) in self.catalog.mechanics.iter().enumerate() {
+                let mech_id = MechanicId(m_idx as u16);
+                let Some(mech_rule) = self.world.rules.mechanic_rule(mech_id) else {
+                    continue;
+                };
+                if !mech_rule.is_enabled_for(owner) {
+                    continue;
+                }
+
+                if let (
+                    MechanicArchetype::Gauge { thresholds, .. },
+                    MechanicKindRule::Gauge { min, max, .. },
+                ) = (&mech_def.archetype, &mech_rule.kind)
+                    && let Some(g_idx) = self.world.mechanics.gauge_index(owner, mech_id)
+                {
+                    let g_state = self.world.mechanics.gauges[g_idx];
+                    let threshold_name = g_state
+                        .active_threshold
+                        .and_then(|t_idx| thresholds.get(t_idx as usize))
+                        .map(|t| t.name_ru.clone());
+                    gauges.push(GaugeSnapshot {
+                        name_ru: mech_def.name_ru.clone(),
+                        value_raw: g_state.value.raw(),
+                        min_raw: min.raw(),
+                        max_raw: max.raw(),
+                        threshold_name,
+                    });
+                }
+
+                let action_defs = match &mech_def.archetype {
+                    MechanicArchetype::Gauge { actions, .. } => actions,
+                    MechanicArchetype::ButtonSet { actions } => actions,
+                };
+                for (a_idx, a_def) in action_defs.iter().enumerate() {
+                    let Some(a_rule) = mech_rule.actions().get(a_idx) else {
+                        continue;
+                    };
+                    let cd = self
+                        .world
+                        .mechanics
+                        .cooldown_remaining(owner, mech_id, a_idx as u16);
+                    let mut can_trigger = cd == 0
+                        && country_treasury_raw >= a_rule.treasury_cost.raw();
+                    let mut cost_parts = Vec::new();
+                    if a_rule.treasury_cost.raw() > 0 {
+                        cost_parts.push(format!(
+                            "казна {}.{:02}",
+                            a_rule.treasury_cost.raw() / 10_000,
+                            (a_rule.treasury_cost.raw() % 10_000).abs() / 100
+                        ));
+                    }
+                    for &(gid, g_cost) in &a_rule.good_costs {
+                        if let Some(g_idx) = self.world.rules.good_index(gid) {
+                            let have = self.world.mechanics.good_amount(cid, g_idx).raw();
+                            if have < g_cost.raw() {
+                                can_trigger = false;
+                            }
+                            let g_name = self
+                                .catalog
+                                .goods
+                                .get(g_idx)
+                                .map(|g| g.name_ru.as_str())
+                                .unwrap_or("товар");
+                            cost_parts.push(format!(
+                                "{} {}.{:02}",
+                                g_name,
+                                g_cost.raw() / 10_000,
+                                (g_cost.raw() % 10_000).abs() / 100
+                            ));
+                        } else {
+                            can_trigger = false;
+                        }
+                    }
+                    let cost_summary = if cost_parts.is_empty() {
+                        "бесплатно".to_string()
+                    } else {
+                        cost_parts.join(", ")
+                    };
+                    actions.push(MechanicActionSnapshot {
+                        mechanic_id: m_idx as u16,
+                        action_idx: a_idx as u16,
+                        label_ru: a_def.name_ru.clone(),
+                        cost_summary,
+                        cooldown_days: cd,
+                        can_trigger,
+                    });
+                }
+            }
+        }
 
         Some(ProvinceSnapshot {
             id,
@@ -283,6 +436,13 @@ impl EngineSession {
             owner_name,
             tax_raw,
             country_treasury_raw,
+            country_tax_rate_raw,
+            total_population,
+            pops,
+            goods,
+            gauges,
+            actions,
+            modifiers,
         })
     }
 
@@ -299,6 +459,35 @@ impl EngineSession {
         }
         if actions.cycle_selected_owner {
             self.cycle_selected_owner();
+        }
+        if let Some((country_id, mechanic_id, action_idx)) = actions.trigger_action {
+            let cmd = Command::TriggerMechanicAction {
+                country_id,
+                mechanic_id,
+                action_idx,
+            };
+            match self.world.apply_command(&cmd) {
+                Ok(CommandOutcome::Applied) => {
+                    self.province_dirty = true;
+                    let label = self
+                        .catalog
+                        .mechanics
+                        .get(mechanic_id as usize)
+                        .and_then(|m| match &m.archetype {
+                            MechanicArchetype::Gauge { actions, .. } => actions.get(action_idx as usize),
+                            MechanicArchetype::ButtonSet { actions } => actions.get(action_idx as usize),
+                        })
+                        .map(|a| a.name_ru.as_str())
+                        .unwrap_or("действие");
+                    self.last_action_status = Some(format!("Применено: {}", label));
+                }
+                Ok(CommandOutcome::NoOp) => {
+                    self.last_action_status = Some("Без изменений".to_string());
+                }
+                Err(err) => {
+                    self.last_action_status = Some(format!("Отклонено: {}", err));
+                }
+            }
         }
         if actions.reset_look_dev {
             let is_srgb = self.style.is_srgb_surface;

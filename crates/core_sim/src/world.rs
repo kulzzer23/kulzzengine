@@ -1,6 +1,8 @@
 use crate::{
-    Command, CommandError, CommandOutcome, CsrGraph, EconLedger, Fixed64, ProvinceId, ReasonCode,
-    SimRng,
+    ActiveMechanics, BASE_MONTHLY_POP_GROWTH_RATE, Command, CommandError, CommandOutcome,
+    CsrGraph, EconLedger, EffectRule, Fixed64, HAPPY_POP_THRESHOLD, MechanicId, MechanicKindRule,
+    ModifierBundle, PopStore, ProvinceId, ReasonCode, SimRng, SimRules,
+    allocate_largest_remainder_with_scratch,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -8,11 +10,16 @@ use xxhash_rust::xxh3::Xxh3;
 
 pub const COUNTRY_COUNT: usize = 16;
 
+/// Базовое ежемесячное производство каждого товара на одну населённую провинцию (`0.1000`).
+const BASE_GOOD_OUTPUT_PER_PROVINCE_RAW: i64 = 1_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubsystemHashes {
     pub economy: u64,
     pub ownership: u64,
     pub rng: u64,
+    pub rules: u64,
+    pub mechanics: u64,
     pub combined: u64,
 }
 
@@ -28,6 +35,19 @@ pub struct WorldState {
     pub country_tax_rates: Vec<Fixed64>,
     pub command_seq: u64,
     pub ledger: EconLedger,
+    pub rules: SimRules,
+    pub pops: PopStore,
+    pub mechanics: ActiveMechanics,
+}
+
+/// Локальный результат расчёта одной провинции в 3-фазном месячном тике.
+struct ProvinceMonthDelta {
+    province_idx: usize,
+    cohort_start: usize,
+    incomes: Vec<Fixed64>,
+    taxes: Vec<Fixed64>,
+    new_sizes: Vec<i64>,
+    new_growth_accum: Vec<i64>,
 }
 
 impl WorldState {
@@ -59,6 +79,9 @@ impl WorldState {
             country_tax_rates,
             command_seq: 0,
             ledger,
+            rules: SimRules::empty(),
+            pops: PopStore::default(),
+            mechanics: ActiveMechanics::default(),
         }
     }
 
@@ -96,7 +119,65 @@ impl WorldState {
             country_tax_rates,
             command_seq: 0,
             ledger,
+            rules: SimRules::empty(),
+            pops: PopStore::default(),
+            mechanics: ActiveMechanics::default(),
         }
+    }
+
+    /// Подключает скомпилированные правила `SimRules` и CSR-хранилище `PopStore`,
+    /// пересоздавая `ActiveMechanics` (без изменения старых `country_tax_rates`).
+    pub fn configure_simulation(&mut self, rules: SimRules, pops: PopStore) {
+        let country_count = self.country_treasuries.len();
+        let mut mechanics = ActiveMechanics::from_rules(country_count, &rules);
+        self.rules = rules;
+        self.pops = pops;
+        let happy_flags = self.compute_happy_pop_flags();
+        mechanics.recompute_modifiers(&self.rules, &happy_flags);
+        self.mechanics = mechanics;
+    }
+
+    /// Вычисляет плоскую матрицу `country_count * pop_type_count`: истинно, если взвешенная
+    /// средняя удовлетворённость типа Попов в стране `>= HAPPY_POP_THRESHOLD` (`0.7000`).
+    pub fn compute_happy_pop_flags(&self) -> Vec<bool> {
+        let country_count = self.country_treasuries.len();
+        let pop_type_count = self.rules.pop_types.len();
+        if self.pops.is_empty() || country_count == 0 || pop_type_count == 0 {
+            return Vec::new();
+        }
+        let cells = country_count.saturating_mul(pop_type_count);
+        let mut weighted_sum = vec![0i128; cells];
+        let mut pop_total = vec![0i128; cells];
+
+        for (p_idx, &owner) in self.owners.iter().enumerate() {
+            let cid = owner as usize;
+            if cid >= country_count {
+                continue;
+            }
+            for c_idx in self.pops.province_slice(p_idx) {
+                let sz = self.pops.size[c_idx];
+                if sz <= 0 {
+                    continue;
+                }
+                let pt_id = self.pops.type_id[c_idx];
+                let Some(pt_idx) = self.rules.pop_type_index(pt_id) else {
+                    continue;
+                };
+                let cell = cid * pop_type_count + pt_idx;
+                let hap = self.pops.happiness[c_idx].raw() as i128;
+                weighted_sum[cell] += (sz as i128) * hap;
+                pop_total[cell] += sz as i128;
+            }
+        }
+
+        let thresh = HAPPY_POP_THRESHOLD.raw() as i128;
+        let mut flags = vec![false; cells];
+        for i in 0..cells {
+            if pop_total[i] > 0 && weighted_sum[i] / pop_total[i] >= thresh {
+                flags[i] = true;
+            }
+        }
+        flags
     }
 
     /// Атомарно применяет типизированную команду к `WorldState`.
@@ -191,7 +272,191 @@ impl WorldState {
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
+            Command::TriggerMechanicAction {
+                country_id,
+                mechanic_id,
+                action_idx,
+            } => self.apply_trigger_mechanic_action(country_id, mechanic_id, action_idx),
         }
+    }
+
+    fn apply_trigger_mechanic_action(
+        &mut self,
+        country_id: u16,
+        mechanic_id: u16,
+        action_idx: u16,
+    ) -> Result<CommandOutcome, CommandError> {
+        let cid = country_id as usize;
+        if cid >= self.country_treasuries.len() {
+            return Err(CommandError::InvalidCountry);
+        }
+
+        let mech_id = MechanicId(mechanic_id);
+        let Some(mech_rule) = self.rules.mechanic_rule(mech_id) else {
+            return Err(CommandError::InvalidMechanic);
+        };
+        if !mech_rule.is_enabled_for(country_id) {
+            return Err(CommandError::MechanicNotEnabled);
+        }
+        let Some(action) = mech_rule.actions().get(action_idx as usize) else {
+            return Err(CommandError::InvalidAction);
+        };
+        if self
+            .mechanics
+            .cooldown_remaining(country_id, mech_id, action_idx)
+            > 0
+        {
+            return Err(CommandError::ActionOnCooldown);
+        }
+
+        let treasury_cost = action.treasury_cost;
+        if treasury_cost.raw() < 0 {
+            return Err(CommandError::InvalidAmount);
+        }
+        let start_treasury = self.country_treasuries[cid].raw();
+        let Some(mut sim_treasury) = start_treasury.checked_sub(treasury_cost.raw()) else {
+            return Err(CommandError::Overflow);
+        };
+        if sim_treasury < 0 {
+            return Err(CommandError::InsufficientFunds);
+        }
+
+        // Проверяем все стоимости в товарах до любой мутации.
+        for &(gid, cost) in &action.good_costs {
+            if cost.raw() < 0 {
+                return Err(CommandError::InvalidAmount);
+            }
+            let Some(good_idx) = self.rules.good_index(gid) else {
+                return Err(CommandError::InsufficientGoods);
+            };
+            let cur_amt = self.mechanics.good_amount(cid, good_idx);
+            if cur_amt.raw() < cost.raw() {
+                return Err(CommandError::InsufficientGoods);
+            }
+        }
+
+        // Проверяем все эффекты и возможные переполнения до любой мутации.
+        for eff in &action.effects {
+            match *eff {
+                EffectRule::AddTreasury { amount } => {
+                    if amount.raw() == i64::MIN {
+                        return Err(CommandError::Overflow);
+                    }
+                    let Some(next) = sim_treasury.checked_add(amount.raw()) else {
+                        return Err(CommandError::Overflow);
+                    };
+                    if next < 0 {
+                        return Err(CommandError::InsufficientFunds);
+                    }
+                    sim_treasury = next;
+                }
+                EffectRule::AddMechanicValue { target, .. } => {
+                    if self.mechanics.gauge_index(country_id, target).is_none() {
+                        return Err(CommandError::InvalidEffectTarget);
+                    }
+                    let Some(target_rule) = self.rules.mechanic_rule(target) else {
+                        return Err(CommandError::InvalidEffectTarget);
+                    };
+                    if !target_rule.is_gauge() {
+                        return Err(CommandError::InvalidEffectTarget);
+                    }
+                }
+                EffectRule::AddModifier { modifier, .. } => {
+                    if self.rules.modifier_rule(modifier).is_none() {
+                        return Err(CommandError::InvalidEffectTarget);
+                    }
+                }
+            }
+        }
+
+        // Фаза мутации: все проверки пройдены, откат невозможен.
+        let cooldown_days = action.cooldown_days;
+        let good_costs = action.good_costs.clone();
+        let effects = action.effects.clone();
+
+        if treasury_cost.raw() > 0 {
+            self.ledger
+                .apply_sink(
+                    &mut self.country_treasuries,
+                    cid,
+                    treasury_cost,
+                    ReasonCode::ScriptEffect,
+                )
+                .map_err(CommandError::Econ)?;
+        }
+
+        for (gid, cost) in good_costs {
+            if cost.raw() > 0
+                && let Some(good_idx) = self.rules.good_index(gid)
+                && let Some(slot) = self.mechanics.good_slot_mut(cid, good_idx)
+            {
+                *slot = Fixed64::from_raw(slot.raw().saturating_sub(cost.raw()));
+            }
+        }
+
+        self.mechanics
+            .set_cooldown(country_id, mech_id, action_idx, cooldown_days);
+
+        for eff in effects {
+            match eff {
+                EffectRule::AddTreasury { amount } => {
+                    if amount.raw() > 0 {
+                        self.ledger
+                            .apply_source(
+                                &mut self.country_treasuries,
+                                cid,
+                                amount,
+                                ReasonCode::ScriptEffect,
+                            )
+                            .map_err(CommandError::Econ)?;
+                    } else if amount.raw() < 0
+                        && let Some(abs_raw) = amount.raw().checked_neg()
+                    {
+                        self.ledger
+                            .apply_sink(
+                                &mut self.country_treasuries,
+                                cid,
+                                Fixed64::from_raw(abs_raw),
+                                ReasonCode::ScriptEffect,
+                            )
+                            .map_err(CommandError::Econ)?;
+                    }
+                }
+                EffectRule::AddMechanicValue { target, delta } => {
+                    if let Some(g_idx) = self.mechanics.gauge_index(country_id, target)
+                        && let Some(target_rule) = self.rules.mechanic_rule(target)
+                        && let MechanicKindRule::Gauge {
+                            min,
+                            max,
+                            thresholds,
+                            ..
+                        } = &target_rule.kind
+                    {
+                        let lo = min.raw() as i128;
+                        let hi = (max.raw() as i128).max(lo);
+                        let cur = self.mechanics.gauges[g_idx].value.raw() as i128;
+                        let next = (cur + delta.raw() as i128).clamp(lo, hi) as i64;
+                        let next_val = Fixed64::from_raw(next);
+                        self.mechanics.gauges[g_idx].value = next_val;
+                        self.mechanics.gauges[g_idx].active_threshold =
+                            ActiveMechanics::find_threshold(thresholds, next_val);
+                    }
+                }
+                EffectRule::AddModifier {
+                    modifier,
+                    duration_days,
+                } => {
+                    self.mechanics
+                        .upsert_timed_modifier(country_id, modifier, duration_days);
+                }
+            }
+        }
+
+        let happy_flags = self.compute_happy_pop_flags();
+        self.mechanics
+            .recompute_modifiers(&self.rules, &happy_flags);
+        self.command_seq = self.command_seq.wrapping_add(1);
+        Ok(CommandOutcome::Applied)
     }
 
     /// Advances the simulation by one day using Read -> Parallel Compute -> Deterministic Reduce.
@@ -226,14 +491,29 @@ impl WorldState {
             self.treasury[idx] = self.treasury[idx] + delta;
         }
 
+        if !self.mechanics.cooldowns.is_empty() || !self.mechanics.timed_modifiers.is_empty() {
+            self.mechanics.tick_day();
+        }
+
         self.day += 1;
-        if self.day.is_multiple_of(30) {
+        let dpm = self.rules.defines.days_per_month.max(1) as u64;
+        if self.day.is_multiple_of(dpm) {
             self.step_month();
         }
     }
 
-    /// Месячный расчёт налогов стран через 3-фазный `rayon` и аудит `EconLedger`.
+    /// Месячный расчёт налогов стран (и экономики Попов/механик, если `PopStore` активен)
+    /// через 3-фазный `rayon` и аудит `EconLedger`.
     pub fn step_month(&mut self) {
+        if self.pops.is_empty() {
+            self.step_month_legacy();
+        } else {
+            self.step_month_with_pops();
+        }
+    }
+
+    /// Совместимый быстрый путь для синтетических карт/бенчмарка без `PopStore`.
+    fn step_month_legacy(&mut self) {
         let country_count = self.country_treasuries.len();
         let owners = &self.owners;
         let tax_income = &self.tax_income;
@@ -255,7 +535,11 @@ impl WorldState {
         for (cid, raw_tax) in country_taxes.into_iter().enumerate() {
             let base_amount =
                 Fixed64::from_raw(raw_tax.clamp(i64::MIN as i128, i64::MAX as i128) as i64);
-            let rate = self.country_tax_rates.get(cid).copied().unwrap_or(Fixed64::ONE);
+            let rate = self
+                .country_tax_rates
+                .get(cid)
+                .copied()
+                .unwrap_or(Fixed64::ONE);
             let amount = base_amount * rate;
             let _ = self.ledger.apply_source(
                 &mut self.country_treasuries,
@@ -266,6 +550,222 @@ impl WorldState {
         }
 
         let _ = self.ledger.verify_and_close_month(&self.country_treasuries);
+    }
+
+    /// Полный месячный тик с CSR-хранилищем `PopStore`, `ModifierBundle`, двойным аудитом `EconLedger`
+    /// и базовым производством товаров.
+    fn step_month_with_pops(&mut self) {
+        // 1. Актуализируем модификаторы стран до налогового сбора.
+        let happy_flags_pre = self.compute_happy_pop_flags();
+        self.mechanics
+            .recompute_modifiers(&self.rules, &happy_flags_pre);
+
+        let province_count = self.owners.len();
+        let country_count = self.country_treasuries.len();
+        let owners = &self.owners;
+        let tax_income = &self.tax_income;
+        let tax_rates = &self.country_tax_rates;
+        let pops = &self.pops;
+        let rules = &self.rules;
+        let country_modifiers = &self.mechanics.country_modifiers;
+        let base_growth_raw = BASE_MONTHLY_POP_GROWTH_RATE.raw() as i128;
+        let scale_i128 = Fixed64::SCALE as i128;
+
+        // 2. Read -> Parallel Compute строго по провинциям (без SimRng).
+        let deltas: Vec<Option<ProvinceMonthDelta>> = (0..province_count)
+            .into_par_iter()
+            .map(|p_idx| {
+                let slice = pops.province_slice(p_idx);
+                if slice.is_empty() {
+                    return None;
+                }
+                let count = slice.len();
+                let cid = owners[p_idx] as usize;
+                let country_rate = tax_rates.get(cid).copied().unwrap_or(Fixed64::ONE).raw() as i128;
+                let bundle = country_modifiers
+                    .get(cid)
+                    .copied()
+                    .unwrap_or_else(ModifierBundle::default);
+                let tax_mult = bundle.tax_multiplier().raw() as i128;
+                let growth_mult = bundle.growth_multiplier().raw() as i128;
+                let eff_growth_rate = (base_growth_raw * growth_mult) / scale_i128;
+
+                let mut weights = Vec::with_capacity(count);
+                let mut total_weight: i128 = 0;
+                for c_idx in slice.start..slice.end {
+                    let sz = pops.size[c_idx].max(0) as i128;
+                    let pol_w = rules
+                        .pop_type_rule(pops.type_id[c_idx])
+                        .map(|r| r.political_weight.raw().max(0) as i128)
+                        .unwrap_or(scale_i128);
+                    let w_raw = ((sz * pol_w) / scale_i128).clamp(0, i64::MAX as i128) as i64;
+                    weights.push(Fixed64::from_raw(w_raw));
+                    total_weight += w_raw as i128;
+                }
+
+                // Fallback к численности, если политические веса обнулены.
+                if total_weight == 0 {
+                    for (local_i, c_idx) in (slice.start..slice.end).enumerate() {
+                        let sz = pops.size[c_idx].max(0);
+                        weights[local_i] = Fixed64::from_raw(sz);
+                        total_weight += sz as i128;
+                    }
+                }
+
+                let mut incomes = Vec::with_capacity(count);
+                let mut scratch = Vec::with_capacity(count);
+                let prov_income = if total_weight > 0 {
+                    Fixed64::from_raw(tax_income[p_idx].raw().max(0))
+                } else {
+                    Fixed64::ZERO
+                };
+                if allocate_largest_remainder_with_scratch(
+                    prov_income,
+                    &weights,
+                    &mut incomes,
+                    &mut scratch,
+                )
+                .is_err()
+                {
+                    incomes.clear();
+                    incomes.resize(count, Fixed64::ZERO);
+                }
+
+                let mut taxes = Vec::with_capacity(count);
+                let mut new_sizes = Vec::with_capacity(count);
+                let mut new_growth_accum = Vec::with_capacity(count);
+
+                for (local_i, c_idx) in (slice.start..slice.end).enumerate() {
+                    let income_raw = incomes[local_i].raw().max(0) as i128;
+                    let wealth_raw = pops.wealth[c_idx].raw().max(0) as i128;
+                    let max_payable = wealth_raw.saturating_add(income_raw);
+
+                    let tax_raw = if cid < country_count {
+                        let tax_eff = rules
+                            .pop_type_rule(pops.type_id[c_idx])
+                            .map(|r| r.tax_efficiency.raw().max(0) as i128)
+                            .unwrap_or(scale_i128);
+                        // income * country_rate * tax_eff * tax_mult / SCALE^3
+                        let step1 = (income_raw * country_rate) / scale_i128;
+                        let step2 = (step1 * tax_eff) / scale_i128;
+                        let step3 = (step2 * tax_mult) / scale_i128;
+                        step3.clamp(0, max_payable.min(i64::MAX as i128)) as i64
+                    } else {
+                        0
+                    };
+                    taxes.push(Fixed64::from_raw(tax_raw));
+
+                    let sz = pops.size[c_idx].max(0) as i128;
+                    let accum = (pops.growth_accum[c_idx] as i128) + sz * eff_growth_rate;
+                    let born = accum / scale_i128;
+                    let rem = accum % scale_i128;
+                    let updated_sz = (sz + born).clamp(0, i64::MAX as i128) as i64;
+                    new_sizes.push(updated_sz);
+                    new_growth_accum.push(rem.clamp(i64::MIN as i128, i64::MAX as i128) as i64);
+                }
+
+                Some(ProvinceMonthDelta {
+                    province_idx: p_idx,
+                    cohort_start: slice.start,
+                    incomes,
+                    taxes,
+                    new_sizes,
+                    new_growth_accum,
+                })
+            })
+            .collect();
+
+        // 3. Детерминированное последовательное слияние строго по `(province_id, cohort_idx)`.
+        let mut sum_pop_tax_out: i128 = 0;
+        let mut sum_treasury_tax_in: i128 = 0;
+        let mut inhabited_by_country = vec![0i64; country_count];
+
+        for delta in deltas.into_iter().flatten() {
+            let cid = self.owners[delta.province_idx] as usize;
+            if cid < country_count {
+                inhabited_by_country[cid] = inhabited_by_country[cid].saturating_add(1);
+            }
+
+            for local_i in 0..delta.incomes.len() {
+                let c_idx = delta.cohort_start + local_i;
+                self.pops.size[c_idx] = delta.new_sizes[local_i];
+                self.pops.growth_accum[c_idx] = delta.new_growth_accum[local_i];
+
+                let income = delta.incomes[local_i];
+                if income.raw() > 0 {
+                    let _ = self.pops.wealth_ledger.apply_source(
+                        &mut self.pops.wealth,
+                        c_idx,
+                        income,
+                        ReasonCode::TaxIncome,
+                    );
+                }
+
+                let tax = delta.taxes[local_i];
+                if tax.raw() > 0 && cid < country_count {
+                    let can_debit = self.pops.wealth[c_idx].raw().checked_sub(tax.raw()).is_some();
+                    let can_credit = self.country_treasuries[cid]
+                        .raw()
+                        .checked_add(tax.raw())
+                        .is_some();
+                    if can_debit && can_credit {
+                        let sink_res = self.pops.wealth_ledger.apply_sink(
+                            &mut self.pops.wealth,
+                            c_idx,
+                            tax,
+                            ReasonCode::TaxIncome,
+                        );
+                        if sink_res.is_ok() {
+                            sum_pop_tax_out += tax.raw() as i128;
+                            let src_res = self.ledger.apply_source(
+                                &mut self.country_treasuries,
+                                cid,
+                                tax,
+                                ReasonCode::TaxIncome,
+                            );
+                            if src_res.is_ok() {
+                                sum_treasury_tax_in += tax.raw() as i128;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        self.pops.last_cross_ledger_mismatch = if sum_pop_tax_out == sum_treasury_tax_in {
+            None
+        } else {
+            Some(sum_pop_tax_out - sum_treasury_tax_in)
+        };
+
+        // 4. Простое детерминированное производство товаров по числу населённых провинций.
+        let good_count = self.mechanics.good_count;
+        if good_count > 0 {
+            for (cid, &prov_count) in inhabited_by_country.iter().enumerate() {
+                if prov_count <= 0 {
+                    continue;
+                }
+                let output_raw = prov_count.saturating_mul(BASE_GOOD_OUTPUT_PER_PROVINCE_RAW);
+                for g_idx in 0..good_count {
+                    if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                        *slot = Fixed64::from_raw(slot.raw().saturating_add(output_raw));
+                    }
+                }
+            }
+        }
+
+        // 5. Аудит обоих журналов.
+        let _ = self
+            .pops
+            .wealth_ledger
+            .verify_and_close_month(&self.pops.wealth);
+        let _ = self.ledger.verify_and_close_month(&self.country_treasuries);
+
+        // 6. Тик шкал Gauge и пересчёт модификаторов под новые пороги.
+        self.mechanics.tick_month_gauges(&self.rules);
+        let happy_flags_post = self.compute_happy_pop_flags();
+        self.mechanics
+            .recompute_modifiers(&self.rules, &happy_flags_post);
     }
 
     pub fn hashes(&self) -> SubsystemHashes {
@@ -284,6 +784,30 @@ impl WorldState {
         econ.update(&self.ledger.period_start_total.to_le_bytes());
         econ.update(&self.ledger.period_sources.to_le_bytes());
         econ.update(&self.ledger.period_sinks.to_le_bytes());
+        if !self.pops.is_empty() {
+            econ.update(&(self.pops.offsets.len() as u64).to_le_bytes());
+            for &off in &self.pops.offsets {
+                econ.update(&off.to_le_bytes());
+            }
+            for &pt in &self.pops.type_id {
+                econ.update(&pt.0.to_le_bytes());
+            }
+            for &sz in &self.pops.size {
+                econ.update(&sz.to_le_bytes());
+            }
+            for &acc in &self.pops.growth_accum {
+                econ.update(&acc.to_le_bytes());
+            }
+            for &w in &self.pops.wealth {
+                econ.update(&w.raw().to_le_bytes());
+            }
+            for &h in &self.pops.happiness {
+                econ.update(&h.raw().to_le_bytes());
+            }
+            econ.update(&self.pops.wealth_ledger.period_start_total.to_le_bytes());
+            econ.update(&self.pops.wealth_ledger.period_sources.to_le_bytes());
+            econ.update(&self.pops.wealth_ledger.period_sinks.to_le_bytes());
+        }
         let economy = econ.digest();
 
         let mut own = Xxh3::new();
@@ -295,16 +819,55 @@ impl WorldState {
         let mut rng_copy = self.rng.clone();
         let rng = rng_copy.next_u64();
 
+        let rules = self.rules.compute_hash();
+
+        let mut mech = Xxh3::new();
+        mech.update(&(self.mechanics.gauges.len() as u64).to_le_bytes());
+        for g in &self.mechanics.gauges {
+            mech.update(&g.country_id.to_le_bytes());
+            mech.update(&g.mechanic_id.0.to_le_bytes());
+            mech.update(&g.value.raw().to_le_bytes());
+            match g.active_threshold {
+                Some(t) => {
+                    mech.update(&[1]);
+                    mech.update(&t.to_le_bytes());
+                }
+                None => mech.update(&[0]),
+            }
+        }
+        mech.update(&(self.mechanics.cooldowns.len() as u64).to_le_bytes());
+        for c in &self.mechanics.cooldowns {
+            mech.update(&c.country_id.to_le_bytes());
+            mech.update(&c.mechanic_id.0.to_le_bytes());
+            mech.update(&c.action_idx.to_le_bytes());
+            mech.update(&c.days_remaining.to_le_bytes());
+        }
+        mech.update(&(self.mechanics.timed_modifiers.len() as u64).to_le_bytes());
+        for m in &self.mechanics.timed_modifiers {
+            mech.update(&m.country_id.to_le_bytes());
+            mech.update(&m.modifier_id.0.to_le_bytes());
+            mech.update(&m.days_remaining.to_le_bytes());
+        }
+        mech.update(&(self.mechanics.good_count as u64).to_le_bytes());
+        for g in &self.mechanics.country_goods {
+            mech.update(&g.raw().to_le_bytes());
+        }
+        let mechanics = mech.digest();
+
         let mut comb = Xxh3::new();
         comb.update(&economy.to_le_bytes());
         comb.update(&ownership.to_le_bytes());
         comb.update(&rng.to_le_bytes());
+        comb.update(&rules.to_le_bytes());
+        comb.update(&mechanics.to_le_bytes());
         let combined = comb.digest();
 
         SubsystemHashes {
             economy,
             ownership,
             rng,
+            rules,
+            mechanics,
             combined,
         }
     }

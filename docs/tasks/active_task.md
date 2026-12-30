@@ -1,19 +1,18 @@
-# Активная задача: Задача #7 (Этап 3.1) — Фундамент контента и мутаций
+# Активная задача: Задача #8 (Этап 3.2) — Рантайм экономики Попов и механик
 
-**Цель:** Внедрить типизированные Lockstep-ready команды `Command` в `core_sim` с атомарным `apply_command` и страновыми налоговыми ставками, собственный Zero-Panic `.dsl`-парсер и форматтер (без `float`, со спанами и комментариями) в `vfs_parser`, декларативную `SchemaRegistry`, `CompiledCatalog` (`countries`, `goods`, `pop_types`, `modifiers`, `mechanics` `Gauge` + `ButtonSet`), `CatalogRevision` и перекрёстную валидацию с `LoadedMap`.
+**Цель:** Скомпилировать `CompiledCatalog` в числовой `SimRules` (без `String` и `HashMap` в `core_sim`), внедрить CSR-хранилище `PopStore` (SoA) с двойным аудитом `EconLedger`, `ModifierBundle` и рантайм `ActiveMechanics` (`Gauge` + `ButtonSet`), расширить `Command` атомарным `TriggerMechanicAction` и подключить живой вывод/кнопки в `sim_observer`, `render_client` и `editor_ui`.
 
 ## Чек-лист
-- [x] Шаг 0: Cold-Start, проверка `STATUS.md`, `DECISIONS.md`, `git log`, `core_sim`, `vfs_parser`, `sim_observer`, `session.rs`.
-- [x] Шаг 1: Обновить `docs/tasks/active_task.md` без добавления новых внешних зависимостей.
-- [x] Шаг 2 (`core_sim`): `src/ids.rs` (`GoodId`, `PopTypeId`, `ModifierId`, `MechanicId`, `VarKeyId`, `CountryId`), `src/command.rs` (`Command`, `CommandEnvelope`, `CommandError`, `CommandOutcome`), поля `country_tax_rates` и `command_seq` в `WorldState`, хук налогов в `step_month`, атомарный `apply_command`.
-- [x] Шаг 3 (`vfs_parser`): `layer_order` в `VfsRoot`, `src/dsl.rs` (`parse_fixed64`, парсер и lossless-форматтер со спанами и комментариями), `src/schema.rs` (`SchemaRegistry`, `EffectTemplateSpec`, валидатор полей), `src/catalog.rs` (`CompiledCatalog`, разрешение слоёв/дублей, `CategoryChecksums`, `CatalogRevision`, перекрёстная валидация ссылок и `LoadedMap`).
-- [x] Шаг 4: Нейтральный стартовый DSL-контент в `game/common/` (`1 сущность = 1 файл`: `defines`, `c01..c05`, 3 товара, 3 типа Попов, 3 модификатора, 1 `Gauge`, 1 `ButtonSet`) и расширение `mods/test_mod/` (новый товар + переопределение модификатора через другой путь).
-- [x] Шаг 5: Интеграция в `sim_observer` (`--validate` + `--dump-schema`) и `render_client/src/session.rs` (`cycle_selected_owner` через `Command::SetProvinceOwner`, загрузка `CompiledCatalog`).
-- [x] Шаг 6: Тесты `core_sim/tests/command_tests.rs`, `vfs_parser/tests/dsl_catalog_tests.rs`, проверки `just verify`, `just validate`, `just validate-mod`, `cargo check -p render_client --no-default-features`, `cargo build -p render_client`, `sim_tick` бенчмарк, аудит инвариантов.
+- [x] Шаг 0: Cold-Start, проверка `STATUS.md`, `DECISIONS.md`, `git log`, всех `.dsl`-файлов `game/common/` и `mods/test_mod/common/`, а также `core_sim`, `vfs_parser`, `sim_observer`, `session.rs`, `editor_ui`.
+- [x] Шаг 1: Обновить `docs/tasks/active_task.md` (текущий файл).
+- [x] Шаг 2 (`core_sim`): `src/rules.rs`, `src/pops.rs`, `src/mechanics.rs`, расширение `Command`/`CommandError` и интеграция в `WorldState` (`step_day`, `step_month`, `apply_command`, `SubsystemHashes`).
+- [x] Шаг 3 (`vfs_parser`): `build_sim_rules` (`CompiledCatalog -> SimRules`) и детерминированный генератор стартовых когорт `build_initial_pops` из `LoadedMap + CompiledCatalog`.
+- [x] Шаг 4: `sim_observer` (`--validate` + `--smoke-sim <months>`), `render_client/src/session.rs` и сворачиваемая секция `Население и механики` в `editor_ui/src/lib.rs`.
+- [x] Шаг 5: Тесты `core_sim/tests/pops_mechanics_tests.rs`, тест `CompiledCatalog -> SimRules` (база + `test_mod`), прогон `just verify`, `just validate`, `just validate-mod`, `sim_observer --smoke-sim 12`, `--no-default-features`, `cargo build -p render_client`, бенчмарк `sim_tick`, статический аудит.
 - [x] Обновить `docs/DECISIONS.md`, `docs/STATUS.md`, `docs/tasks/active_task.md`.
 
 ## Критерии приёмки
-1. В `core_sim`: ноль `f32`/`f64`, `HashMap`/`HashSet`, FS, сети, окна, `wgpu`, `.unwrap()`/`.expect()`/`panic!()` вне тестов, `#[allow(clippy::...)]`, `String` в `WorldState`/`Command`, `#[cfg(debug_assertions)]` в полях `WorldState`/`EconLedger`.
-2. В `vfs_parser`: строго Zero-Panic, `BTreeMap`/`BTreeSet`/отсортированные `Vec`, ноль `wgpu`/`winit`/`egui`, ноль `f32`/`f64` в `parse_fixed64`.
-3. Графика, шейдеры, `game/gfx/terrain/` и PNG/TOML в `game/map/mirror_basin/` не изменены (`client_assets_checksum = 0xb9994b92f1ed3a86` неизменен).
-4. Все новые и существующие тесты (61/61), валидаторы, `--dump-schema`, `--no-default-features` и сборка `render_client` проходят без ошибок.
+1. В `core_sim`: ноль `f32`/`f64`, `HashMap`/`HashSet`, `String`, FS, сети, окна, `wgpu`, `.unwrap()`/`.expect()`/`panic!()` вне тестов, `#[allow(clippy::...)]`, `Rc`/`RefCell`/`Arc`/`Mutex`, `.clone()` в горячих циклах и `#[cfg(debug_assertions)]` в полях.
+2. В `vfs_parser`: строго Zero-Panic, `BTreeMap`/`BTreeSet`/отсортированные `Vec`, ноль `wgpu`/`winit`/`egui`, ноль `f32`/`f64`.
+3. `game/map/mirror_basin/`, `game/gfx/terrain/`, шейдеры `*.wgsl`, `borders.rs` не тронуты (`client_assets_checksum = 0xb9994b92f1ed3a86`, `simulation_checksum` базового проекта неизменен).
+4. Все тесты, валидаторы, smoke-прогон 12 месяцев (с 0 расхождений леджеров), `--no-default-features` и `cargo build -p render_client` проходят без ошибок.

@@ -44,6 +44,49 @@ impl Default for LookDevParams {
     }
 }
 
+/// Строка разбивки населения провинции по типу Попа.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PopRowSnapshot {
+    pub name_ru: String,
+    pub size: i64,
+}
+
+/// Запас товара на складе державы.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoodStockSnapshot {
+    pub name_ru: String,
+    pub amount_raw: i64,
+}
+
+/// Состояние шкалы `Gauge` державы.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GaugeSnapshot {
+    pub name_ru: String,
+    pub value_raw: i64,
+    pub min_raw: i64,
+    pub max_raw: i64,
+    pub threshold_name: Option<String>,
+}
+
+/// Кнопка действия механики (`ButtonSet` / `Gauge`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MechanicActionSnapshot {
+    pub mechanic_id: u16,
+    pub action_idx: u16,
+    pub label_ru: String,
+    pub cost_summary: String,
+    pub cooldown_days: i32,
+    pub can_trigger: bool,
+}
+
+/// Суммарные бонусы `ModifierBundle` державы.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModifierSummarySnapshot {
+    pub tax_income_mult_raw: i64,
+    pub pop_growth_mult_raw: i64,
+    pub stability_drift_raw: i64,
+}
+
 /// Снимок данных выбранной или наведённой провинции для инспектора.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvinceSnapshot {
@@ -55,6 +98,13 @@ pub struct ProvinceSnapshot {
     pub owner_name: String,
     pub tax_raw: i64,
     pub country_treasury_raw: i64,
+    pub country_tax_rate_raw: i64,
+    pub total_population: i64,
+    pub pops: Vec<PopRowSnapshot>,
+    pub goods: Vec<GoodStockSnapshot>,
+    pub gauges: Vec<GaugeSnapshot>,
+    pub actions: Vec<MechanicActionSnapshot>,
+    pub modifiers: ModifierSummarySnapshot,
 }
 
 /// Чистые данные состояния движка для отрисовки в `editor_ui` без зависимостей от `wgpu`/`winit`.
@@ -70,6 +120,7 @@ pub struct InspectorSnapshot {
     pub province_count: usize,
     pub hovered: Option<ProvinceSnapshot>,
     pub selected: Option<ProvinceSnapshot>,
+    pub last_action_status: Option<String>,
     pub look_dev: LookDevParams,
 }
 
@@ -80,8 +131,27 @@ pub struct InspectorActions {
     pub set_speed: Option<u8>,
     pub step_one_day: bool,
     pub cycle_selected_owner: bool,
+    pub trigger_action: Option<(u16, u16, u16)>,
     pub update_look_dev: Option<LookDevParams>,
     pub reset_look_dev: bool,
+}
+
+fn format_fixed(raw: i64) -> String {
+    let sign = if raw < 0 { "-" } else { "" };
+    let abs = (raw as i128).abs();
+    format!("{}{}.{:04}", sign, abs / 10_000, abs % 10_000)
+}
+
+fn format_signed_fixed(raw: i64) -> String {
+    let sign = if raw > 0 {
+        "+"
+    } else if raw < 0 {
+        "-"
+    } else {
+        ""
+    };
+    let abs = (raw as i128).abs();
+    format!("{}{}.{:04}", sign, abs / 10_000, abs % 10_000)
 }
 
 /// Отрисовывает компактное окно инспектора проекта, провинций и слайдеров Look-Dev.
@@ -89,7 +159,7 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
     let mut actions = InspectorActions::default();
 
     egui::Window::new("4X Sandbox — Инспектор")
-        .default_width(335.0)
+        .default_width(345.0)
         .resizable(true)
         .show(ctx, |ui| {
             ui.label(format!("Проект: {}", snapshot.project_name));
@@ -152,19 +222,86 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
                     ui.label("Тип: морская провинция");
                 } else {
                     ui.label(format!("Владелец: {} (#{})", sel.owner_name, sel.owner));
+                    ui.label(format!("Налог: {}", format_fixed(sel.tax_raw)));
                     ui.label(format!(
-                        "Налог: {}.{:04}",
-                        sel.tax_raw / 10_000,
-                        (sel.tax_raw % 10_000).abs()
-                    ));
-                    ui.label(format!(
-                        "Казна страны: {}.{:04}",
-                        sel.country_treasury_raw / 10_000,
-                        (sel.country_treasury_raw % 10_000).abs()
+                        "Казна страны: {} (ставка {})",
+                        format_fixed(sel.country_treasury_raw),
+                        format_fixed(sel.country_tax_rate_raw)
                     ));
                     if ui.button("Сменить владельца (тест перекраски)").clicked() {
                         actions.cycle_selected_owner = true;
                     }
+
+                    ui.separator();
+                    egui::CollapsingHeader::new("Население и механики")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.label(format!("Население провинции: {}", sel.total_population));
+                            for row in &sel.pops {
+                                ui.label(format!("  • {}: {}", row.name_ru, row.size));
+                            }
+
+                            if !sel.goods.is_empty() {
+                                ui.separator();
+                                ui.label("Запасы товаров:");
+                                for g in &sel.goods {
+                                    ui.label(format!("  • {}: {}", g.name_ru, format_fixed(g.amount_raw)));
+                                }
+                            }
+
+                            ui.separator();
+                            ui.label("Модификаторы державы:");
+                            ui.label(format!(
+                                "  налог {} | рост {} | дрейф {}",
+                                format_signed_fixed(sel.modifiers.tax_income_mult_raw),
+                                format_signed_fixed(sel.modifiers.pop_growth_mult_raw),
+                                format_signed_fixed(sel.modifiers.stability_drift_raw)
+                            ));
+
+                            for g in &sel.gauges {
+                                ui.separator();
+                                let thresh = g
+                                    .threshold_name
+                                    .as_deref()
+                                    .unwrap_or("норма");
+                                ui.label(format!(
+                                    "{}: {} [{}..{}] ({})",
+                                    g.name_ru,
+                                    format_fixed(g.value_raw),
+                                    format_fixed(g.min_raw),
+                                    format_fixed(g.max_raw),
+                                    thresh
+                                ));
+                            }
+
+                            if !sel.actions.is_empty() {
+                                ui.separator();
+                                ui.label("Действия:");
+                                for act in &sel.actions {
+                                    let cd_suffix = if act.cooldown_days > 0 {
+                                        format!(" [кулдаун {} дн.]", act.cooldown_days)
+                                    } else {
+                                        String::new()
+                                    };
+                                    let text = format!(
+                                        "{} ({}){}",
+                                        act.label_ru, act.cost_summary, cd_suffix
+                                    );
+                                    if ui
+                                        .add_enabled(act.can_trigger, egui::Button::new(text))
+                                        .clicked()
+                                    {
+                                        actions.trigger_action =
+                                            Some((sel.owner, act.mechanic_id, act.action_idx));
+                                    }
+                                }
+                            }
+
+                            if let Some(status) = &snapshot.last_action_status {
+                                ui.separator();
+                                ui.label(status);
+                            }
+                        });
                 }
             } else {
                 ui.label("Кликните ЛКМ по карте для выбора");

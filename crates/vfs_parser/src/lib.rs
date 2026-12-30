@@ -6,6 +6,7 @@ pub mod dsl;
 pub mod manifest;
 pub mod map_data;
 pub mod schema;
+pub mod sim_bridge;
 pub mod vfs;
 
 pub use catalog::{
@@ -27,5 +28,8 @@ pub use map_data::{
 };
 pub use schema::{
     EffectTemplateSpec, EntityKind, EntitySchemaSpec, FieldKind, FieldSpec, SchemaRegistry,
+};
+pub use sim_bridge::{
+    INITIAL_GOOD_STOCKPILE, build_initial_pops, build_sim_rules, configure_world_from_catalog,
 };
 pub use vfs::{VfsChecksums, VfsEntry, VfsRoot, normalize_rel_path};
