@@ -11,9 +11,10 @@ Add-Type -AssemblyName System.Drawing
 
 if ([string]::IsNullOrWhiteSpace($RepoPath)) {
     $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-    $RepoPath = (Resolve-Path (Join-Path $scriptDir "..")).Path
+    $script:RepoRoot = (Resolve-Path (Join-Path $scriptDir "..")).Path
 } else {
-    $RepoPath = (Resolve-Path $RepoPath).Path
+    $cleaned = $RepoPath.Trim().Trim('"')
+    $script:RepoRoot = (Resolve-Path -LiteralPath $cleaned).Path
 }
 
 $script:CmdHistory = New-Object System.Collections.Generic.List[string]
@@ -47,8 +48,12 @@ function Split-GitArgs {
 function Invoke-GitRaw {
     param(
         [string[]]$GitArgs,
-        [string]$WorkingDir = $RepoPath
+        [string]$WorkingDir = ""
     )
+    if ([string]::IsNullOrWhiteSpace($WorkingDir)) {
+        $WorkingDir = $script:RepoRoot
+    }
+
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "git"
     $psi.WorkingDirectory = $WorkingDir
@@ -77,13 +82,25 @@ function Invoke-GitRaw {
 
     $proc = New-Object System.Diagnostics.Process
     $proc.StartInfo = $psi
-    [void]$proc.Start()
-    $stdout = $proc.StandardOutput.ReadToEnd()
-    $stderr = $proc.StandardError.ReadToEnd()
-    $proc.WaitForExit()
+    try {
+        [void]$proc.Start()
+        # Async reads prevent stdout/stderr pipe deadlocks on large diffs or pushes.
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $proc.WaitForExit()
+        $stdout = $outTask.GetAwaiter().GetResult()
+        $stderr = $errTask.GetAwaiter().GetResult()
+        $exitCode = $proc.ExitCode
+    } catch {
+        $stdout = ""
+        $stderr = "Ошибка запуска git: $($_.Exception.Message)"
+        $exitCode = -1
+    } finally {
+        $proc.Dispose()
+    }
 
     return [pscustomobject]@{
-        ExitCode = $proc.ExitCode
+        ExitCode = $exitCode
         StdOut   = $stdout
         StdErr   = $stderr
         Command  = "git " + ($GitArgs -join " ")
@@ -109,8 +126,9 @@ $monoFont = New-Object System.Drawing.Font("Consolas", 9.5)
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "KulzzEngine — Git GUI"
-$form.ClientSize = New-Object System.Drawing.Size(1020, 680)
-$form.MinimumSize = New-Object System.Drawing.Size(780, 520)
+$form.AutoScaleMode = "None"
+$form.ClientSize = New-Object System.Drawing.Size(1080, 700)
+$form.MinimumSize = New-Object System.Drawing.Size(820, 520)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = $bgWindow
 $form.ForeColor = $fgText
@@ -132,25 +150,39 @@ function Style-Button {
 # Top header panel
 $topPanel = New-Object System.Windows.Forms.Panel
 $topPanel.Dock = "Top"
-$topPanel.Height = 46
+$topPanel.Size = New-Object System.Drawing.Size(1080, 48)
 $topPanel.BackColor = $bgPanel
 $topPanel.Padding = New-Object System.Windows.Forms.Padding(10, 8, 10, 8)
 $form.Controls.Add($topPanel)
 
+$topInfo = New-Object System.Windows.Forms.FlowLayoutPanel
+$topInfo.Dock = "Fill"
+$topInfo.FlowDirection = "LeftToRight"
+$topInfo.WrapContents = $false
+$topInfo.Padding = New-Object System.Windows.Forms.Padding(0, 5, 0, 0)
+$topPanel.Controls.Add($topInfo)
+
 $lblBranch = New-Object System.Windows.Forms.Label
 $lblBranch.AutoSize = $true
-$lblBranch.Location = New-Object System.Drawing.Point(12, 13)
 $lblBranch.Font = $boldFont
 $lblBranch.ForeColor = $accentCyan
+$lblBranch.Margin = New-Object System.Windows.Forms.Padding(2, 0, 12, 0)
 $lblBranch.Text = "Ветка: ..."
-$topPanel.Controls.Add($lblBranch)
+$topInfo.Controls.Add($lblBranch)
+
+$lblSync = New-Object System.Windows.Forms.Label
+$lblSync.AutoSize = $true
+$lblSync.Font = $boldFont
+$lblSync.ForeColor = $accentWarn
+$lblSync.Margin = New-Object System.Windows.Forms.Padding(0, 0, 14, 0)
+$lblSync.Text = ""
+$topInfo.Controls.Add($lblSync)
 
 $lblRepo = New-Object System.Windows.Forms.Label
 $lblRepo.AutoSize = $true
-$lblRepo.Location = New-Object System.Drawing.Point(210, 14)
 $lblRepo.ForeColor = $fgMuted
-$lblRepo.Text = $RepoPath
-$topPanel.Controls.Add($lblRepo)
+$lblRepo.Text = $script:RepoRoot
+$topInfo.Controls.Add($lblRepo)
 
 $topBtns = New-Object System.Windows.Forms.FlowLayoutPanel
 $topBtns.Dock = "Right"
@@ -162,24 +194,28 @@ $topPanel.Controls.Add($topBtns)
 $btnRefresh = New-Object System.Windows.Forms.Button
 $btnRefresh.Text = "Обновить"
 $btnRefresh.Size = New-Object System.Drawing.Size(96, 30)
+$btnRefresh.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
 Style-Button $btnRefresh $accentBlue
 $topBtns.Controls.Add($btnRefresh)
 
 $btnLog = New-Object System.Windows.Forms.Button
 $btnLog.Text = "История"
-$btnLog.Size = New-Object System.Drawing.Size(90, 30)
+$btnLog.Size = New-Object System.Drawing.Size(88, 30)
+$btnLog.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
 Style-Button $btnLog
 $topBtns.Controls.Add($btnLog)
 
 $btnStatus = New-Object System.Windows.Forms.Button
 $btnStatus.Text = "Status"
-$btnStatus.Size = New-Object System.Drawing.Size(80, 30)
+$btnStatus.Size = New-Object System.Drawing.Size(76, 30)
+$btnStatus.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
 Style-Button $btnStatus
 $topBtns.Controls.Add($btnStatus)
 
 $btnDiffAll = New-Object System.Windows.Forms.Button
 $btnDiffAll.Text = "Diff всех"
-$btnDiffAll.Size = New-Object System.Drawing.Size(86, 30)
+$btnDiffAll.Size = New-Object System.Drawing.Size(84, 30)
+$btnDiffAll.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
 Style-Button $btnDiffAll
 $topBtns.Controls.Add($btnDiffAll)
 
@@ -196,9 +232,8 @@ $form.Controls.Add($statusStrip)
 # Bottom commit + manual command panel
 $bottomPanel = New-Object System.Windows.Forms.Panel
 $bottomPanel.Dock = "Bottom"
-$bottomPanel.Size = New-Object System.Drawing.Size(1020, 148)
+$bottomPanel.Size = New-Object System.Drawing.Size(1080, 150)
 $bottomPanel.BackColor = $bgPanel
-$bottomPanel.Padding = New-Object System.Windows.Forms.Padding(10)
 $form.Controls.Add($bottomPanel)
 
 $lblCommit = New-Object System.Windows.Forms.Label
@@ -210,7 +245,7 @@ $bottomPanel.Controls.Add($lblCommit)
 
 $txtCommit = New-Object System.Windows.Forms.TextBox
 $txtCommit.Location = New-Object System.Drawing.Point(12, 29)
-$txtCommit.Size = New-Object System.Drawing.Size(690, 28)
+$txtCommit.Size = New-Object System.Drawing.Size(748, 28)
 $txtCommit.Anchor = "Top,Left,Right"
 $txtCommit.BackColor = $bgInput
 $txtCommit.ForeColor = $fgText
@@ -229,7 +264,7 @@ $bottomPanel.Controls.Add($chkAddAll)
 $btnCommit = New-Object System.Windows.Forms.Button
 $btnCommit.Text = "Commit"
 $btnCommit.Size = New-Object System.Drawing.Size(110, 32)
-$btnCommit.Location = New-Object System.Drawing.Point(714, 27)
+$btnCommit.Location = New-Object System.Drawing.Point(772, 27)
 $btnCommit.Anchor = "Top,Right"
 Style-Button $btnCommit $accentGrn
 $bottomPanel.Controls.Add($btnCommit)
@@ -237,7 +272,7 @@ $bottomPanel.Controls.Add($btnCommit)
 $btnPull = New-Object System.Windows.Forms.Button
 $btnPull.Text = "Pull"
 $btnPull.Size = New-Object System.Drawing.Size(84, 32)
-$btnPull.Location = New-Object System.Drawing.Point(832, 27)
+$btnPull.Location = New-Object System.Drawing.Point(892, 27)
 $btnPull.Anchor = "Top,Right"
 Style-Button $btnPull
 $bottomPanel.Controls.Add($btnPull)
@@ -245,7 +280,7 @@ $bottomPanel.Controls.Add($btnPull)
 $btnPush = New-Object System.Windows.Forms.Button
 $btnPush.Text = "Push"
 $btnPush.Size = New-Object System.Drawing.Size(84, 32)
-$btnPush.Location = New-Object System.Drawing.Point(924, 27)
+$btnPush.Location = New-Object System.Drawing.Point(984, 27)
 $btnPush.Anchor = "Top,Right"
 Style-Button $btnPush $accentBlue
 $bottomPanel.Controls.Add($btnPush)
@@ -259,7 +294,7 @@ $bottomPanel.Controls.Add($lblCmd)
 
 $txtCmd = New-Object System.Windows.Forms.TextBox
 $txtCmd.Location = New-Object System.Drawing.Point(12, 113)
-$txtCmd.Size = New-Object System.Drawing.Size(784, 28)
+$txtCmd.Size = New-Object System.Drawing.Size(842, 28)
 $txtCmd.Anchor = "Top,Left,Right"
 $txtCmd.BackColor = $bgInput
 $txtCmd.ForeColor = $fgText
@@ -270,7 +305,7 @@ $bottomPanel.Controls.Add($txtCmd)
 $btnRunCmd = New-Object System.Windows.Forms.Button
 $btnRunCmd.Text = "Выполнить"
 $btnRunCmd.Size = New-Object System.Drawing.Size(110, 28)
-$btnRunCmd.Location = New-Object System.Drawing.Point(806, 112)
+$btnRunCmd.Location = New-Object System.Drawing.Point(864, 112)
 $btnRunCmd.Anchor = "Top,Right"
 Style-Button $btnRunCmd $accentBlue
 $bottomPanel.Controls.Add($btnRunCmd)
@@ -278,15 +313,15 @@ $bottomPanel.Controls.Add($btnRunCmd)
 $btnClear = New-Object System.Windows.Forms.Button
 $btnClear.Text = "Очистить"
 $btnClear.Size = New-Object System.Drawing.Size(84, 28)
-$btnClear.Location = New-Object System.Drawing.Point(924, 112)
+$btnClear.Location = New-Object System.Drawing.Point(984, 112)
 $btnClear.Anchor = "Top,Right"
 Style-Button $btnClear
 $bottomPanel.Controls.Add($btnClear)
 
-# Main split area: files left, output/diff right
+# Main split area: files left (340px), output/diff right (rest)
 $split = New-Object System.Windows.Forms.SplitContainer
 $split.Dock = "Fill"
-$split.SplitterDistance = 320
+$split.Size = New-Object System.Drawing.Size(1080, 500)
 $split.SplitterWidth = 5
 $split.BackColor = $bgWindow
 $form.Controls.Add($split)
@@ -326,6 +361,7 @@ $leftHeader.Controls.Add($btnAll)
 $fileList = New-Object System.Windows.Forms.CheckedListBox
 $fileList.Dock = "Fill"
 $fileList.CheckOnClick = $false
+$fileList.IntegralHeight = $false
 $fileList.BackColor = $bgInput
 $fileList.ForeColor = $fgText
 $fileList.BorderStyle = "None"
@@ -356,6 +392,35 @@ function Append-ColoredLine {
     $outputBox.SelectionColor = $fgText
 }
 
+function Set-Busy {
+    param([string]$Message)
+    $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    $statusLabel.Text = $Message
+    $statusLabel.ForeColor = $accentWarn
+    [System.Windows.Forms.Application]::DoEvents()
+}
+
+function Clear-Busy {
+    $form.Cursor = [System.Windows.Forms.Cursors]::Default
+}
+
+function Show-ErrorText {
+    param([string]$Message)
+    Append-ColoredLine ("[ОШИБКА] " + $Message) $accentRed
+    $statusLabel.Text = "Ошибка: $Message"
+    $statusLabel.ForeColor = $accentRed
+}
+
+function Run-Safe {
+    param([scriptblock]$Action)
+    try {
+        & $Action
+    } catch {
+        Clear-Busy
+        Show-ErrorText $_.Exception.Message
+    }
+}
+
 function Show-Result {
     param(
         $Res,
@@ -380,7 +445,7 @@ function Show-Result {
     if ([string]::IsNullOrWhiteSpace($combined)) {
         Append-ColoredLine "(нет вывода)" $fgMuted
     } else {
-        $lines = $combined -split "`r?`n"
+        $lines = @($combined -split "`r?`n")
         foreach ($line in $lines) {
             $col = $fgText
             if ($ColorizeDiff) {
@@ -410,34 +475,86 @@ function Show-Result {
 
 function Refresh-Repo {
     $branchRes = Invoke-GitRaw @("branch", "--show-current")
+    $branchName = ""
     if ($branchRes.ExitCode -eq 0) {
-        $br = $branchRes.StdOut.Trim()
-        if ([string]::IsNullOrEmpty($br)) { $br = "(detached HEAD)" }
-        $lblBranch.Text = "Ветка: $br"
+        $branchName = $branchRes.StdOut.Trim()
+        if ([string]::IsNullOrEmpty($branchName)) { $branchName = "(detached HEAD)" }
+        $lblBranch.Text = "Ветка: $branchName"
     } else {
         $lblBranch.Text = "Ветка: ?"
     }
 
-    $stRes = Invoke-GitRaw @("status", "--porcelain=v1", "-uall")
-    $fileList.Items.Clear()
-    $script:CurrentFiles.Clear()
-
-    if ($stRes.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($stRes.StdOut)) {
-        $lines = $stRes.StdOut -split "`r?`n" | Where-Object { $_.Length -ge 4 }
-        foreach ($line in $lines) {
-            $xy = $line.Substring(0, 2)
-            $path = $line.Substring(3)
-            if ($path -match ' -> (.+)$') {
-                $path = $matches[1]
-            }
-            $script:CurrentFiles.Add([pscustomobject]@{
-                Status = $xy
-                Path   = $path
-            })
-            [void]$fileList.Items.Add("$xy  $path", $true)
+    # Check ahead / behind vs upstream tracking branch.
+    $syncRes = Invoke-GitRaw @("rev-list", "--left-right", "--count", "@{u}...HEAD")
+    $script:AheadCount = 0
+    $script:BehindCount = 0
+    if ($syncRes.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($syncRes.StdOut)) {
+        $parts = @($syncRes.StdOut.Trim() -split '\s+')
+        if ($parts.Count -ge 2) {
+            $script:BehindCount = [int]$parts[0]
+            $script:AheadCount = [int]$parts[1]
         }
+        if ($script:AheadCount -gt 0 -or $script:BehindCount -gt 0) {
+            $lblSync.Text = "↑$($script:AheadCount) ↓$($script:BehindCount)"
+            $lblSync.ForeColor = $accentWarn
+            $btnPush.Text = if ($script:AheadCount -gt 0) { "Push ($($script:AheadCount))" } else { "Push" }
+        } else {
+            $lblSync.Text = "синхр."
+            $lblSync.ForeColor = $accentGrn
+            $btnPush.Text = "Push"
+        }
+    } else {
+        $lblSync.Text = "(нет upstream)"
+        $lblSync.ForeColor = $fgMuted
+        $btnPush.Text = "Push"
+    }
+
+    $stRes = Invoke-GitRaw @("status", "--porcelain=v1", "-uall")
+    $fileList.BeginUpdate()
+    try {
+        $fileList.Items.Clear()
+        $script:CurrentFiles.Clear()
+
+        if ($stRes.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($stRes.StdOut)) {
+            $lines = @($stRes.StdOut -split "`r?`n" | Where-Object { $_.Length -ge 4 })
+            foreach ($line in $lines) {
+                $xy = $line.Substring(0, 2)
+                $path = $line.Substring(3)
+                if ($path -match ' -> (.+)$') {
+                    $path = $Matches[1]
+                }
+                if ($path.StartsWith('"') -and $path.EndsWith('"') -and $path.Length -ge 2) {
+                    $path = $path.Substring(1, $path.Length - 2)
+                }
+                $script:CurrentFiles.Add([pscustomobject]@{
+                    Status = $xy
+                    Path   = $path
+                })
+                [void]$fileList.Items.Add("$xy  $path", $true)
+            }
+        }
+    } finally {
+        $fileList.EndUpdate()
     }
     $lblFiles.Text = "Изменённые файлы ($($script:CurrentFiles.Count))"
+}
+
+function Show-Overview {
+    $outputBox.Clear()
+    if ($script:CurrentFiles.Count -eq 0) {
+        Append-ColoredLine "Рабочее дерево чистое — незакоммиченных изменений нет." $accentGrn
+    } else {
+        Append-ColoredLine "Незакоммиченных файлов: $($script:CurrentFiles.Count) (кликните по файлу слева для diff)." $accentCyan
+    }
+    if ($script:AheadCount -gt 0) {
+        Append-ColoredLine "" $fgText
+        Append-ColoredLine "Не запушено в origin ($($script:AheadCount) коммит(а/ов)) — нажмите Push:" $accentWarn
+        $unpushed = Invoke-GitRaw @("log", "--oneline", "--decorate", "@{u}..HEAD")
+        Show-Result $unpushed -Append
+    }
+    Append-ColoredLine "" $fgText
+    $logRes = Invoke-GitRaw @("log", "-n", "12", "--oneline", "--decorate")
+    Show-Result $logRes -Append
 }
 
 function Show-SelectedFileDiff {
@@ -447,14 +564,14 @@ function Show-SelectedFileDiff {
     }
     $item = $script:CurrentFiles[$idx]
     if ($item.Status -eq "??") {
-        $fullPath = Join-Path $RepoPath $item.Path
+        $fullPath = Join-Path $script:RepoRoot $item.Path
         $outputBox.Clear()
         Append-ColoredLine ("> Новый неотслеживаемый файл: " + $item.Path) $accentWarn
         if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
             try {
                 $info = Get-Item -LiteralPath $fullPath
                 if ($info.Length -gt 256KB) {
-                    Append-ColoredLine "(файл больше 256 КБ, показан не полностью)" $fgMuted
+                    Append-ColoredLine "(файл больше 256 КБ, показано начало)" $fgMuted
                 }
                 $text = [System.IO.File]::ReadAllText($fullPath, [System.Text.Encoding]::UTF8)
                 if ($text.Length -gt 20000) { $text = $text.Substring(0, 20000) }
@@ -486,39 +603,44 @@ function Do-Commit {
         return
     }
 
-    $outputBox.Clear()
-    if ($chkAddAll.Checked) {
-        $addRes = Invoke-GitRaw @("add", "-A")
-        Show-Result $addRes -Append
-        if ($addRes.ExitCode -ne 0) { return }
-    } else {
-        $selected = New-Object System.Collections.Generic.List[string]
-        for ($i = 0; $i -lt $fileList.Items.Count; $i++) {
-            if ($fileList.GetItemChecked($i)) {
-                $selected.Add($script:CurrentFiles[$i].Path)
+    Set-Busy "Выполняется git commit..."
+    try {
+        $outputBox.Clear()
+        if ($chkAddAll.Checked) {
+            $addRes = Invoke-GitRaw @("add", "-A")
+            Show-Result $addRes -Append
+            if ($addRes.ExitCode -ne 0) { return }
+        } else {
+            $selected = New-Object System.Collections.Generic.List[string]
+            for ($i = 0; $i -lt $fileList.Items.Count; $i++) {
+                if ($fileList.GetItemChecked($i)) {
+                    $selected.Add($script:CurrentFiles[$i].Path)
+                }
             }
+            if ($selected.Count -eq 0) {
+                [System.Windows.Forms.MessageBox]::Show(
+                    "Отметьте хотя бы один файл или включите 'Все файлы (git add -A)'.",
+                    "Git GUI",
+                    [System.Windows.Forms.MessageBoxButtons]::OK,
+                    [System.Windows.Forms.MessageBoxIcon]::Warning
+                ) | Out-Null
+                return
+            }
+            $addArgs = @("add", "--") + $selected.ToArray()
+            $addRes = Invoke-GitRaw $addArgs
+            Show-Result $addRes -Append
+            if ($addRes.ExitCode -ne 0) { return }
         }
-        if ($selected.Count -eq 0) {
-            [System.Windows.Forms.MessageBox]::Show(
-                "Отметьте хотя бы один файл или включите 'Все файлы (git add -A)'.",
-                "Git GUI",
-                [System.Windows.Forms.MessageBoxButtons]::OK,
-                [System.Windows.Forms.MessageBoxIcon]::Warning
-            ) | Out-Null
-            return
-        }
-        $addArgs = @("add", "--") + $selected.ToArray()
-        $addRes = Invoke-GitRaw $addArgs
-        Show-Result $addRes -Append
-        if ($addRes.ExitCode -ne 0) { return }
-    }
 
-    $commitRes = Invoke-GitRaw @("commit", "-m", $msg)
-    Show-Result $commitRes -Append
-    if ($commitRes.ExitCode -eq 0) {
-        $txtCommit.Clear()
+        $commitRes = Invoke-GitRaw @("commit", "-m", $msg)
+        Show-Result $commitRes -Append
+        if ($commitRes.ExitCode -eq 0) {
+            $txtCommit.Clear()
+        }
+        Refresh-Repo
+    } finally {
+        Clear-Busy
     }
-    Refresh-Repo
 }
 
 function Do-CustomCommand {
@@ -531,53 +653,90 @@ function Do-CustomCommand {
     $gitArgs = Split-GitArgs $line
     if ($gitArgs.Count -eq 0) { return }
 
-    $res = Invoke-GitRaw $gitArgs
-    $isDiff = ($gitArgs[0] -eq "diff" -or $gitArgs[0] -eq "show")
-    Show-Result $res -ColorizeDiff:$isDiff
-    $txtCmd.Clear()
-    Refresh-Repo
+    Set-Busy ("Выполняется git " + ($gitArgs -join " ") + "...")
+    try {
+        $res = Invoke-GitRaw $gitArgs
+        $isDiff = ($gitArgs[0] -eq "diff" -or $gitArgs[0] -eq "show")
+        Show-Result $res -ColorizeDiff:$isDiff
+        $txtCmd.Clear()
+        Refresh-Repo
+    } finally {
+        Clear-Busy
+    }
 }
 
 # Event handlers
-$btnRefresh.Add_Click({ Refresh-Repo })
+$btnRefresh.Add_Click({
+    Run-Safe {
+        Refresh-Repo
+        Show-Overview
+    }
+})
 $btnAll.Add_Click({
     for ($i = 0; $i -lt $fileList.Items.Count; $i++) { $fileList.SetItemChecked($i, $true) }
 })
 $btnNone.Add_Click({
     for ($i = 0; $i -lt $fileList.Items.Count; $i++) { $fileList.SetItemChecked($i, $false) }
 })
-$fileList.Add_SelectedIndexChanged({ Show-SelectedFileDiff })
+$fileList.Add_SelectedIndexChanged({ Run-Safe { Show-SelectedFileDiff } })
 $btnStatus.Add_Click({
-    $res = Invoke-GitRaw @("status")
-    Show-Result $res
+    Run-Safe {
+        $res = Invoke-GitRaw @("status", "-sb")
+        Show-Result $res
+    }
 })
 $btnDiffAll.Add_Click({
-    $res = Invoke-GitRaw @("diff", "HEAD")
-    Show-Result $res -ColorizeDiff
+    Run-Safe {
+        $res = Invoke-GitRaw @("diff", "HEAD")
+        Show-Result $res -ColorizeDiff
+    }
 })
 $btnLog.Add_Click({
-    $res = Invoke-GitRaw @("log", "-n", "25", "--oneline", "--decorate", "--graph")
-    Show-Result $res
+    Run-Safe {
+        $res = Invoke-GitRaw @("log", "-n", "25", "--oneline", "--decorate", "--graph")
+        Show-Result $res
+    }
 })
-$btnCommit.Add_Click({ Do-Commit })
+$btnCommit.Add_Click({ Run-Safe { Do-Commit } })
 $btnPull.Add_Click({
-    $res = Invoke-GitRaw @("pull")
-    Show-Result $res
-    Refresh-Repo
+    Run-Safe {
+        Set-Busy "Выполняется git pull..."
+        try {
+            $res = Invoke-GitRaw @("pull")
+            Show-Result $res
+            Refresh-Repo
+        } finally {
+            Clear-Busy
+        }
+    }
 })
 $btnPush.Add_Click({
-    $res = Invoke-GitRaw @("push")
-    Show-Result $res
-    Refresh-Repo
+    Run-Safe {
+        Set-Busy "Выполняется git push..."
+        try {
+            $res = Invoke-GitRaw @("push")
+            if ($res.ExitCode -ne 0 -and $res.StdErr -match "no upstream branch") {
+                $brRes = Invoke-GitRaw @("branch", "--show-current")
+                $br = $brRes.StdOut.Trim()
+                if (-not [string]::IsNullOrEmpty($br)) {
+                    $res = Invoke-GitRaw @("push", "-u", "origin", $br)
+                }
+            }
+            Show-Result $res
+            Refresh-Repo
+        } finally {
+            Clear-Busy
+        }
+    }
 })
-$btnRunCmd.Add_Click({ Do-CustomCommand })
+$btnRunCmd.Add_Click({ Run-Safe { Do-CustomCommand } })
 $btnClear.Add_Click({ $outputBox.Clear() })
 
 $txtCommit.Add_KeyDown({
     param($s, $e)
     if ($e.Control -and $e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {
         $e.SuppressKeyPress = $true
-        Do-Commit
+        Run-Safe { Do-Commit }
     }
 })
 
@@ -585,7 +744,7 @@ $txtCmd.Add_KeyDown({
     param($s, $e)
     if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {
         $e.SuppressKeyPress = $true
-        Do-CustomCommand
+        Run-Safe { Do-CustomCommand }
     } elseif ($e.KeyCode -eq [System.Windows.Forms.Keys]::Up) {
         if ($script:CmdHistory.Count -gt 0 -and $script:HistoryIndex -gt 0) {
             $script:HistoryIndex--
@@ -607,9 +766,16 @@ $txtCmd.Add_KeyDown({
 })
 
 $form.Add_Shown({
-    Refresh-Repo
-    $logRes = Invoke-GitRaw @("log", "-n", "10", "--oneline", "--decorate")
-    Show-Result $logRes
+    Run-Safe {
+        # Set min sizes and SplitterDistance AFTER form is laid out at full size.
+        if ($split.Width -gt 600) {
+            $split.Panel1MinSize = 180
+            $split.Panel2MinSize = 320
+            $split.SplitterDistance = 340
+        }
+        Refresh-Repo
+        Show-Overview
+    }
 })
 
 [void]$form.ShowDialog()
