@@ -1,4 +1,5 @@
 mod map_gen;
+mod terrain_gen;
 
 use clap::Parser;
 use serde::Serialize;
@@ -15,6 +16,8 @@ struct Cli {
     soak: bool,
     #[arg(long = "gen-starter-map")]
     gen_starter_map: Option<PathBuf>,
+    #[arg(long = "gen-terrain-textures")]
+    gen_terrain_textures: Option<PathBuf>,
     #[arg(long, default_value = ".")]
     project: PathBuf,
     #[arg(long = "mod")]
@@ -41,6 +44,19 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     if let Some(out_dir) = cli.gen_starter_map {
         return match map_gen::generate_starter_map(&out_dir) {
+            Ok(summary) => {
+                println!("{}", summary);
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("sim_observer: {}", err);
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    if let Some(out_dir) = cli.gen_terrain_textures {
+        return match terrain_gen::generate_terrain_textures(&out_dir) {
             Ok(summary) => {
                 println!("{}", summary);
                 ExitCode::SUCCESS

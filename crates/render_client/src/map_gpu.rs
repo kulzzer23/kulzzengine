@@ -1,11 +1,15 @@
+use crate::borders::{BorderMeshOptions, BorderVertex, build_border_mesh_for_map};
+use crate::height::{BASE_FLOOR_Y, HEIGHT_SCALE, sample_visual_height_y, sample_world_normal, sea_level_y};
+use crate::map_props::{
+    PropInstance, PropVertex, build_boulder_mesh, build_conifer_mesh, build_deciduous_mesh,
+    build_marker_mesh, generate_map_props,
+};
+use crate::terrain_textures::{RenderStyleParams, TerrainTexturesGpu};
 use bytemuck::{Pod, Zeroable};
 use core_sim::WorldState;
-use vfs_parser::LoadedMap;
+use std::collections::VecDeque;
+use vfs_parser::{LoadedMap, VfsRoot};
 use wgpu::util::DeviceExt;
-
-/// Масштаб вертикальной высоты для преобразования 16-битного `heightmap` (`0..=65535`)
-/// в мировые координаты `Y`.
-pub const HEIGHT_SCALE: f32 = 28.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -19,17 +23,19 @@ pub struct MapVertex {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
+    /// `xyz = eye`, `w = camera distance`.
+    pub camera_pos: [f32; 4],
     pub hovered_id: u32,
     pub selected_id: u32,
     pub map_width: u32,
     pub map_height: u32,
     pub sea_level: u32,
     pub height_scale: f32,
-    pub _pad: [u32; 2],
+    pub elapsed_secs: f32,
+    pub _pad: u32,
 }
 
-/// GPU-запись провинции, индексируемая напрямую по растровому `R16Uint` ID
-/// (индекс `0` зарезервирован под пустой/невалидный пиксель).
+/// GPU-запись провинции, индексируемая напрямую по растровому `R16Uint` ID.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct ProvinceDataGpu {
@@ -38,17 +44,41 @@ pub struct ProvinceDataGpu {
     pub info: [u32; 4],
 }
 
+pub struct InstancedPropMesh {
+    pub vertex_buffer: wgpu::Buffer,
+    pub index_buffer: wgpu::Buffer,
+    pub index_count: u32,
+    pub instance_buffer: wgpu::Buffer,
+    pub instance_count: u32,
+}
+
 pub struct MapGpu {
+    pub backdrop_pipeline: wgpu::RenderPipeline,
     pub terrain_pipeline: wgpu::RenderPipeline,
     pub water_pipeline: wgpu::RenderPipeline,
+    pub border_pipeline: wgpu::RenderPipeline,
+    pub prop_pipeline: wgpu::RenderPipeline,
+    pub marker_pipeline: wgpu::RenderPipeline,
     pub bind_group: wgpu::BindGroup,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub index_count: u32,
     pub water_vertex_buffer: wgpu::Buffer,
     pub water_index_buffer: wgpu::Buffer,
+    pub border_vertex_buffer: wgpu::Buffer,
+    pub border_index_buffer: wgpu::Buffer,
+    pub border_index_count: u32,
+    pub border_vertex_count: u32,
+    pub border_segment_count: usize,
+    pub border_dist_tex: wgpu::Texture,
+    pub conifers: InstancedPropMesh,
+    pub deciduous: InstancedPropMesh,
+    pub boulders: InstancedPropMesh,
+    pub markers: InstancedPropMesh,
     pub camera_buffer: wgpu::Buffer,
+    pub style_buffer: wgpu::Buffer,
     pub province_buffer: wgpu::Buffer,
+    pub textures_used_fallback: bool,
     pub max_province_id: u16,
     pub map_width: u32,
     pub map_height: u32,
@@ -58,17 +88,20 @@ pub struct MapGpu {
 }
 
 impl MapGpu {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         surface_format: wgpu::TextureFormat,
+        vfs: &VfsRoot,
         map: &LoadedMap,
         world: &WorldState,
+        style: RenderStyleParams,
     ) -> Self {
         let map_width = map.width;
         let map_height = map.height;
         let sea_level = map.sea_level;
-        let sea_y = (sea_level as f32 / 65535.0) * HEIGHT_SCALE;
+        let sea_y = sea_level_y(sea_level);
         let max_province_id = map.definitions.iter().map(|d| d.id).max().unwrap_or(0);
 
         let (vertices, indices) = build_terrain_mesh(map);
@@ -94,6 +127,35 @@ impl MapGpu {
             contents: bytemuck::cast_slice(&water_inds),
             usage: wgpu::BufferUsages::INDEX,
         });
+
+        let (
+            border_vertex_buffer,
+            border_index_buffer,
+            border_index_count,
+            border_vertex_count,
+            border_segment_count,
+        ) = create_border_buffers(device, map, world, sea_y);
+
+        let border_dist_data = compute_owner_border_band_mask(map, &world.owners, 26);
+        let border_dist_tex = create_r8unorm_texture(
+            device,
+            queue,
+            "owner_border_dist_texture",
+            map_width,
+            map_height,
+            &border_dist_data,
+        );
+        let border_dist_view = border_dist_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let props_data = generate_map_props(map);
+        let (cv, ci) = build_conifer_mesh();
+        let conifers = create_instanced_prop_mesh(device, "conifers", &cv, &ci, &props_data.conifers);
+        let (dv, di) = build_deciduous_mesh();
+        let deciduous = create_instanced_prop_mesh(device, "deciduous", &dv, &di, &props_data.deciduous);
+        let (bv, bi) = build_boulder_mesh();
+        let boulders = create_instanced_prop_mesh(device, "boulders", &bv, &bi, &props_data.boulders);
+        let (mv, mi) = build_marker_mesh();
+        let markers = create_instanced_prop_mesh(device, "markers", &mv, &mi, &props_data.markers);
 
         let province_tex = create_r16uint_texture(
             device,
@@ -122,15 +184,24 @@ impl MapGpu {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
+        let terrain_textures = TerrainTexturesGpu::new(device, queue, vfs);
+        let style_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render_style_buffer"),
+            contents: bytemuck::bytes_of(&style),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
         let camera_uniform = CameraUniform {
             view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            camera_pos: [0.0, 500.0, 500.0, 700.0],
             hovered_id: u32::MAX,
             selected_id: u32::MAX,
             map_width,
             map_height,
             sea_level: sea_level as u32,
             height_scale: HEIGHT_SCALE,
-            _pad: [0; 2],
+            elapsed_secs: 0.0,
+            _pad: 0,
         };
         let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("camera_uniform_buffer"),
@@ -181,6 +252,52 @@ impl MapGpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -204,12 +321,48 @@ impl MapGpu {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&height_tex_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: style_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&terrain_textures.albedo_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&terrain_textures.normal_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&terrain_textures.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&border_dist_view),
+                },
             ],
         });
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let backdrop_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("backdrop_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/backdrop.wgsl").into()),
+        });
+        let map_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("map_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/map.wgsl").into()),
+        });
+        let water_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("water_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/water.wgsl").into()),
+        });
+        let border_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("border_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/border.wgsl").into()),
+        });
+        let props_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("props_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/props.wgsl").into()),
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -218,23 +371,82 @@ impl MapGpu {
             immediate_size: 0,
         });
 
+        let backdrop_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("backdrop_pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &backdrop_shader,
+                entry_point: Some("vs_backdrop"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &backdrop_shader,
+                entry_point: Some("fs_backdrop"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let vertex_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<MapVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
         };
 
+        let border_vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<BorderVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x3,
+                1 => Float32x2,
+                2 => Float32,
+                3 => Float32,
+                4 => Float32x4
+            ],
+        };
+
+        let prop_vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<PropVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32],
+        };
+
+        let prop_instance_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<PropInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4],
+        };
+
         let terrain_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("map_terrain_pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: &map_shader,
                 entry_point: Some("vs_main"),
                 buffers: &[Some(vertex_layout.clone())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: &map_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: surface_format,
@@ -265,13 +477,13 @@ impl MapGpu {
             label: Some("map_water_pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: &water_shader,
                 entry_point: Some("vs_water"),
                 buffers: &[Some(vertex_layout)],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: &water_shader,
                 entry_point: Some("fs_water"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: surface_format,
@@ -298,17 +510,152 @@ impl MapGpu {
             cache: None,
         });
 
+        let border_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("map_border_pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &border_shader,
+                entry_point: Some("vs_border"),
+                buffers: &[Some(border_vertex_layout)],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &border_shader,
+                entry_point: Some("fs_border"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: -4,
+                    slope_scale: -2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let prop_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("map_prop_pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &props_shader,
+                entry_point: Some("vs_prop"),
+                buffers: &[Some(prop_vertex_layout.clone()), Some(prop_instance_layout.clone())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &props_shader,
+                entry_point: Some("fs_prop"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let marker_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("map_marker_pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &props_shader,
+                entry_point: Some("vs_marker"),
+                buffers: &[Some(prop_vertex_layout), Some(prop_instance_layout)],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &props_shader,
+                entry_point: Some("fs_marker"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: -6,
+                    slope_scale: -2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         Self {
+            backdrop_pipeline,
             terrain_pipeline,
             water_pipeline,
+            border_pipeline,
+            prop_pipeline,
+            marker_pipeline,
             bind_group,
             vertex_buffer,
             index_buffer,
             index_count: indices.len() as u32,
             water_vertex_buffer,
             water_index_buffer,
+            border_vertex_buffer,
+            border_index_buffer,
+            border_index_count,
+            border_vertex_count,
+            border_segment_count,
+            border_dist_tex,
+            conifers,
+            deciduous,
+            boulders,
+            markers,
             camera_buffer,
+            style_buffer,
             province_buffer,
+            textures_used_fallback: terrain_textures.used_fallback,
             max_province_id,
             map_width,
             map_height,
@@ -318,29 +665,78 @@ impl MapGpu {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_camera(
         &self,
         queue: &wgpu::Queue,
         view_proj: glam::Mat4,
+        camera_eye: glam::Vec3,
+        camera_distance: f32,
+        elapsed_secs: f32,
         hovered_id: Option<u16>,
         selected_id: Option<u16>,
     ) {
         let uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
+            camera_pos: [camera_eye.x, camera_eye.y, camera_eye.z, camera_distance],
             hovered_id: hovered_id.map(u32::from).unwrap_or(u32::MAX),
             selected_id: selected_id.map(u32::from).unwrap_or(u32::MAX),
             map_width: self.map_width,
             map_height: self.map_height,
             sea_level: self.sea_level as u32,
             height_scale: HEIGHT_SCALE,
-            _pad: [0; 2],
+            elapsed_secs,
+            _pad: 0,
         };
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
+    }
+
+    pub fn update_style_buffer(&self, queue: &wgpu::Queue, style: RenderStyleParams) {
+        queue.write_buffer(&self.style_buffer, 0, bytemuck::bytes_of(&style));
     }
 
     pub fn update_province_buffer(&self, queue: &wgpu::Queue, map: &LoadedMap, world: &WorldState) {
         let data = build_province_gpu_data(map, world, self.max_province_id);
         queue.write_buffer(&self.province_buffer, 0, bytemuck::cast_slice(&data));
+    }
+
+    /// Перестраивает только буферы сглаженных границ и `R8Unorm`-маску пограничной полосы
+    /// для режима «Смешанный», без пересборки меша террейна и пропов.
+    pub fn rebuild_borders(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: &LoadedMap,
+        world: &WorldState,
+    ) {
+        let (vb, ib, icount, vcount, segs) =
+            create_border_buffers(device, map, world, self.sea_y);
+        self.border_vertex_buffer = vb;
+        self.border_index_buffer = ib;
+        self.border_index_count = icount;
+        self.border_vertex_count = vcount;
+        self.border_segment_count = segs;
+
+        let mask = compute_owner_border_band_mask(map, &world.owners, 26);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.border_dist_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &mask,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(self.map_width),
+                rows_per_image: Some(self.map_height),
+            },
+            wgpu::Extent3d {
+                width: self.map_width,
+                height: self.map_height,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     pub fn world_to_province_id(&self, x: f32, z: f32) -> Option<u16> {
@@ -354,8 +750,167 @@ impl MapGpu {
     }
 }
 
-/// Преобразует мировые координаты `(x, z)` в пиксельные `(px, py)` без переворота осей:
-/// `row 0` (`provinces.png`) соответствует северу (`z = 0`).
+/// Строит `R8Unorm`-маску близости к внешней границе державы (`255` на границе → `0` в глубине).
+fn compute_owner_border_band_mask(
+    map: &LoadedMap,
+    owners_by_index: &[u16],
+    max_dist: u8,
+) -> Vec<u8> {
+    let w = map.width as usize;
+    let h = map.height as usize;
+    let n_px = w * h;
+    let max_id = map.definitions.iter().map(|d| d.id).max().unwrap_or(0) as usize;
+    let mut owner_by_id = vec![0u16; max_id + 1];
+    for (idx, def) in map.definitions.iter().enumerate() {
+        if !def.is_sea && (def.id as usize) < owner_by_id.len() {
+            owner_by_id[def.id as usize] = owners_by_index.get(idx).copied().unwrap_or(def.owner_id);
+        }
+    }
+
+    let mut dist = vec![u8::MAX; n_px];
+    let mut queue = VecDeque::new();
+    for y in 0..h {
+        for x in 0..w {
+            let idx = y * w + x;
+            let o = owner_by_id.get(map.province_ids[idx] as usize).copied().unwrap_or(0);
+            if o == 0 {
+                continue;
+            }
+            let is_border = (x > 0 && owner_by_id.get(map.province_ids[idx - 1] as usize).copied().unwrap_or(0) != o)
+                || (x + 1 < w && owner_by_id.get(map.province_ids[idx + 1] as usize).copied().unwrap_or(0) != o)
+                || (y > 0 && owner_by_id.get(map.province_ids[idx - w] as usize).copied().unwrap_or(0) != o)
+                || (y + 1 < h && owner_by_id.get(map.province_ids[idx + w] as usize).copied().unwrap_or(0) != o);
+            if is_border {
+                dist[idx] = 0;
+                queue.push_back(idx);
+            }
+        }
+    }
+
+    while let Some(idx) = queue.pop_front() {
+        let d = dist[idx];
+        if d >= max_dist {
+            continue;
+        }
+        let nd = d + 1;
+        let x = idx % w;
+        let y = idx / w;
+        let o = owner_by_id.get(map.province_ids[idx] as usize).copied().unwrap_or(0);
+        let nbs = [
+            if x > 0 { Some(idx - 1) } else { None },
+            if x + 1 < w { Some(idx + 1) } else { None },
+            if y > 0 { Some(idx - w) } else { None },
+            if y + 1 < h { Some(idx + w) } else { None },
+        ];
+        for n in nbs.into_iter().flatten() {
+            let no = owner_by_id.get(map.province_ids[n] as usize).copied().unwrap_or(0);
+            if no == o && dist[n] > nd {
+                dist[n] = nd;
+                queue.push_back(n);
+            }
+        }
+    }
+
+    let md = max_dist.max(1) as f32;
+    dist.into_iter()
+        .map(|d| {
+            if d == u8::MAX || d >= max_dist {
+                0
+            } else {
+                let t = 1.0 - (d as f32 / md);
+                ((t * t).clamp(0.0, 1.0) * 255.0).round() as u8
+            }
+        })
+        .collect()
+}
+
+fn create_instanced_prop_mesh(
+    device: &wgpu::Device,
+    label: &str,
+    verts: &[PropVertex],
+    inds: &[u32],
+    instances: &[PropInstance],
+) -> InstancedPropMesh {
+    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(&format!("{label}_vb")),
+        contents: bytemuck::cast_slice(verts),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(&format!("{label}_ib")),
+        contents: bytemuck::cast_slice(inds),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+    let inst_data = if instances.is_empty() {
+        vec![PropInstance {
+            pos_scale: [0.0, BASE_FLOOR_Y, 0.0, 0.0],
+            color_rot: [0.0, 0.0, 0.0, 0.0],
+        }]
+    } else {
+        instances.to_vec()
+    };
+    let instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(&format!("{label}_inst")),
+        contents: bytemuck::cast_slice(&inst_data),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    InstancedPropMesh {
+        vertex_buffer,
+        index_buffer,
+        index_count: inds.len() as u32,
+        instance_buffer,
+        instance_count: instances.len() as u32,
+    }
+}
+
+fn create_border_buffers(
+    device: &wgpu::Device,
+    map: &LoadedMap,
+    world: &WorldState,
+    sea_y: f32,
+) -> (wgpu::Buffer, wgpu::Buffer, u32, u32, usize) {
+    let opts = BorderMeshOptions::for_map(map.sea_level, sea_y);
+    let mesh = build_border_mesh_for_map(map, &world.owners, opts);
+
+    let (verts, inds) = if mesh.indices.is_empty() {
+        (
+            vec![BorderVertex {
+                pos: [0.0, BASE_FLOOR_Y, 0.0],
+                side_dir: [1.0, 0.0],
+                across: 0.0,
+                base_half_width: 0.0,
+                color: [0.0, 0.0, 0.0, 0.0],
+            }],
+            vec![0u32, 0, 0],
+        )
+    } else {
+        (mesh.vertices, mesh.indices)
+    };
+
+    let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("border_vertex_buffer"),
+        contents: bytemuck::cast_slice(&verts),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("border_index_buffer"),
+        contents: bytemuck::cast_slice(&inds),
+        usage: wgpu::BufferUsages::INDEX,
+    });
+
+    let index_count = if mesh.segment_count == 0 {
+        0
+    } else {
+        inds.len() as u32
+    };
+    let vertex_count = if mesh.segment_count == 0 {
+        0
+    } else {
+        verts.len() as u32
+    };
+    (vb, ib, index_count, vertex_count, mesh.segment_count)
+}
+
 pub fn world_xz_to_pixel(width: u32, height: u32, x: f32, z: f32) -> Option<(u32, u32)> {
     if x < 0.0 || z < 0.0 || x >= width as f32 || z >= height as f32 {
         return None;
@@ -363,7 +918,6 @@ pub fn world_xz_to_pixel(width: u32, height: u32, x: f32, z: f32) -> Option<(u32
     Some((x.floor() as u32, z.floor() as u32))
 }
 
-/// `O(1)` picking по CPU-копии `R16Uint`. Возвращает `None` вне карты или для пустого ID `0`.
 pub fn world_xz_to_province_id(
     cpu_ids: &[u16],
     width: u32,
@@ -375,6 +929,50 @@ pub fn world_xz_to_province_id(
     let idx = (pz as usize).checked_mul(width as usize)?.checked_add(px as usize)?;
     let id = *cpu_ids.get(idx)?;
     if id == 0 { None } else { Some(id) }
+}
+
+fn create_r8unorm_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    width: u32,
+    height: u32,
+    data: &[u8],
+) -> wgpu::Texture {
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    tex
 }
 
 fn create_r16uint_texture(
@@ -399,7 +997,6 @@ fn create_r16uint_texture(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &tex,
@@ -419,7 +1016,6 @@ fn create_r16uint_texture(
             depth_or_array_layers: 1,
         },
     );
-
     tex
 }
 
@@ -459,52 +1055,34 @@ fn build_province_gpu_data(
             };
         }
     }
-
     out
 }
 
 fn owner_palette_color(owner: u16) -> [f32; 4] {
     match owner {
-        // 1: Архонат Стеклянного Вала (холодный стальной синий)
-        1 => [0.30, 0.50, 0.72, 1.0],
-        // 2: Союз Семи Мостов (тёплый янтарный / латунный)
-        2 => [0.80, 0.64, 0.28, 1.0],
-        // 3: Аббатство Ржавого Кодекса (бордово-медный)
-        3 => [0.68, 0.30, 0.28, 1.0],
-        // 4: Каганат Пыльных Колей (шалфейно-оливковый)
-        4 => [0.40, 0.60, 0.36, 1.0],
-        // 5: Республика Нижнего Котла (терракотово-оранжевый)
-        5 => [0.76, 0.44, 0.24, 1.0],
-        _ => [0.50, 0.50, 0.52, 1.0],
+        // Приглушённая картографическая палитра для тестовых держав 1..=5.
+        1 => [0.27, 0.42, 0.56, 1.0], // сдержанный серо-синий
+        2 => [0.72, 0.56, 0.28, 1.0], // тёплый охристый
+        3 => [0.60, 0.27, 0.26, 1.0], // приглушённый терракотово-бордовый
+        4 => [0.34, 0.50, 0.36, 1.0], // спокойный шалфейно-зелёный
+        5 => [0.51, 0.35, 0.46, 1.0], // мягкий пурпурно-сливовый
+        _ => [0.48, 0.48, 0.48, 1.0],
     }
-}
-
-fn sample_height_y(map: &LoadedMap, x: f32, z: f32) -> f32 {
-    let w = map.width.max(1) as usize;
-    let h = map.height.max(1) as usize;
-    let px = (x.floor().max(0.0) as usize).min(w - 1);
-    let pz = (z.floor().max(0.0) as usize).min(h - 1);
-    let raw = map.heights.get(pz * w + px).copied().unwrap_or(0);
-    (raw as f32 / 65535.0) * HEIGHT_SCALE
 }
 
 fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
     let step: u32 = if map.width >= 256 { 2 } else { 1 };
     let cols = map.width.div_ceil(step) + 1;
     let rows = map.height.div_ceil(step) + 1;
-    let mut vertices = Vec::with_capacity((cols * rows) as usize);
+    let skirt_verts = (cols * 2 + rows * 2) * 2;
+    let mut vertices = Vec::with_capacity((cols * rows + skirt_verts) as usize);
 
     for rz in 0..rows {
         let zf = (rz * step).min(map.height) as f32;
         for rx in 0..cols {
             let xf = (rx * step).min(map.width) as f32;
-            let y = sample_height_y(map, xf, zf);
-            let s = step as f32;
-            let hl = sample_height_y(map, xf - s, zf);
-            let hr = sample_height_y(map, xf + s, zf);
-            let hu = sample_height_y(map, xf, zf - s);
-            let hd = sample_height_y(map, xf, zf + s);
-            let normal = glam::Vec3::new(hl - hr, s * 2.0, hu - hd).normalize();
+            let y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, xf, zf);
+            let normal = sample_world_normal(&map.heights, map.width, map.height, map.sea_level, xf, zf, step as f32);
 
             vertices.push(MapVertex {
                 pos: [xf, y, zf],
@@ -516,7 +1094,8 @@ fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
 
     let cells_x = cols - 1;
     let cells_z = rows - 1;
-    let mut indices = Vec::with_capacity((cells_x * cells_z * 6) as usize);
+    let skirt_inds = (cells_x * 2 + cells_z * 2) * 6;
+    let mut indices = Vec::with_capacity((cells_x * cells_z * 6 + skirt_inds) as usize);
     for z in 0..cells_z {
         for x in 0..cells_x {
             let i0 = z * cols + x;
@@ -527,31 +1106,88 @@ fn build_terrain_mesh(map: &LoadedMap) -> (Vec<MapVertex>, Vec<u32>) {
         }
     }
 
+    // 4-сторонняя матовая террейновая юбка (диорама) до BASE_FLOOR_Y.
+    let mw = map.width as f32;
+    let mh = map.height as f32;
+
+    let base = vertices.len() as u32;
+    for rx in 0..cols {
+        let xf = (rx * step).min(map.width) as f32;
+        let top_y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, xf, mh);
+        let u = xf / mw;
+        vertices.push(MapVertex { pos: [xf, top_y, mh], normal: [0.0, 0.0, 1.0], uv: [u, 1.0] });
+        vertices.push(MapVertex { pos: [xf, BASE_FLOOR_Y, mh], normal: [0.0, 0.0, 1.0], uv: [u, 1.0] });
+    }
+    for x in 0..cells_x {
+        let tl = base + x * 2;
+        let bl = tl + 1;
+        let tr = tl + 2;
+        let br = tl + 3;
+        indices.extend_from_slice(&[tl, bl, tr, tr, bl, br]);
+    }
+
+    let base = vertices.len() as u32;
+    for rx in 0..cols {
+        let xf = (rx * step).min(map.width) as f32;
+        let top_y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, xf, 0.0);
+        let u = xf / mw;
+        vertices.push(MapVertex { pos: [xf, top_y, 0.0], normal: [0.0, 0.0, -1.0], uv: [u, 0.0] });
+        vertices.push(MapVertex { pos: [xf, BASE_FLOOR_Y, 0.0], normal: [0.0, 0.0, -1.0], uv: [u, 0.0] });
+    }
+    for x in 0..cells_x {
+        let tl = base + x * 2;
+        let bl = tl + 1;
+        let tr = tl + 2;
+        let br = tl + 3;
+        indices.extend_from_slice(&[tr, br, tl, tl, br, bl]);
+    }
+
+    let base = vertices.len() as u32;
+    for rz in 0..rows {
+        let zf = (rz * step).min(map.height) as f32;
+        let top_y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, mw, zf);
+        let v = zf / mh;
+        vertices.push(MapVertex { pos: [mw, top_y, zf], normal: [1.0, 0.0, 0.0], uv: [1.0, v] });
+        vertices.push(MapVertex { pos: [mw, BASE_FLOOR_Y, zf], normal: [1.0, 0.0, 0.0], uv: [1.0, v] });
+    }
+    for z in 0..cells_z {
+        let tn = base + z * 2;
+        let bn = tn + 1;
+        let ts = tn + 2;
+        let bs = tn + 3;
+        indices.extend_from_slice(&[ts, bs, tn, tn, bs, bn]);
+    }
+
+    let base = vertices.len() as u32;
+    for rz in 0..rows {
+        let zf = (rz * step).min(map.height) as f32;
+        let top_y = sample_visual_height_y(&map.heights, map.width, map.height, map.sea_level, 0.0, zf);
+        let v = zf / mh;
+        vertices.push(MapVertex { pos: [0.0, top_y, zf], normal: [-1.0, 0.0, 0.0], uv: [0.0, v] });
+        vertices.push(MapVertex { pos: [0.0, BASE_FLOOR_Y, zf], normal: [-1.0, 0.0, 0.0], uv: [0.0, v] });
+    }
+    for z in 0..cells_z {
+        let tn = base + z * 2;
+        let bn = tn + 1;
+        let ts = tn + 2;
+        let bs = tn + 3;
+        indices.extend_from_slice(&[tn, bn, ts, ts, bn, bs]);
+    }
+
     (vertices, indices)
 }
 
 fn build_water_quad(w: f32, h: f32, sea_y: f32) -> (Vec<MapVertex>, Vec<u32>) {
+    let inset = 1.0_f32.min(w * 0.1).min(h * 0.1);
+    let x0 = inset;
+    let z0 = inset;
+    let x1 = (w - inset).max(x0);
+    let z1 = (h - inset).max(z0);
     let verts = vec![
-        MapVertex {
-            pos: [0.0, sea_y, 0.0],
-            normal: [0.0, 1.0, 0.0],
-            uv: [0.0, 0.0],
-        },
-        MapVertex {
-            pos: [w, sea_y, 0.0],
-            normal: [0.0, 1.0, 0.0],
-            uv: [1.0, 0.0],
-        },
-        MapVertex {
-            pos: [0.0, sea_y, h],
-            normal: [0.0, 1.0, 0.0],
-            uv: [0.0, 1.0],
-        },
-        MapVertex {
-            pos: [w, sea_y, h],
-            normal: [0.0, 1.0, 0.0],
-            uv: [1.0, 1.0],
-        },
+        MapVertex { pos: [x0, sea_y, z0], normal: [0.0, 1.0, 0.0], uv: [x0 / w, z0 / h] },
+        MapVertex { pos: [x1, sea_y, z0], normal: [0.0, 1.0, 0.0], uv: [x1 / w, z0 / h] },
+        MapVertex { pos: [x0, sea_y, z1], normal: [0.0, 1.0, 0.0], uv: [x0 / w, z1 / h] },
+        MapVertex { pos: [x1, sea_y, z1], normal: [0.0, 1.0, 0.0], uv: [x1 / w, z1 / h] },
     ];
     let inds = vec![0, 2, 1, 1, 2, 3];
     (verts, inds)
@@ -566,38 +1202,54 @@ mod tests {
         assert_eq!(std::mem::size_of::<ProvinceDataGpu>(), 32);
         assert_eq!(std::mem::size_of::<ProvinceDataGpu>() % 16, 0);
         assert!(std::mem::align_of::<ProvinceDataGpu>() >= 4);
-        assert_eq!(std::mem::size_of::<CameraUniform>(), 96);
+        assert_eq!(std::mem::size_of::<CameraUniform>(), 112);
         assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
     }
 
     #[test]
     fn world_xz_picking_rectangular_no_flip() {
-        let w = 512u32;
-        let h = 256u32;
+        let w = 1024u32;
+        let h = 512u32;
         let mut ids = vec![0u16; (w * h) as usize];
-        // Four distinct corners + center (row 0 = north = z=0).
-        ids[0] = 10; // NW (0, 0)
-        ids[(w - 1) as usize] = 20; // NE (511, 0)
-        ids[((h - 1) * w) as usize] = 30; // SW (0, 255)
-        ids[(h * w - 1) as usize] = 40; // SE (511, 255)
-        ids[(128 * w + 256) as usize] = 50; // Center
-
-        assert_eq!(world_xz_to_pixel(w, h, 0.5, 0.5), Some((0, 0)));
-        assert_eq!(world_xz_to_pixel(w, h, 511.9, 0.2), Some((511, 0)));
-        assert_eq!(world_xz_to_pixel(w, h, 0.2, 255.9), Some((0, 255)));
-        assert_eq!(world_xz_to_pixel(w, h, 511.9, 255.9), Some((511, 255)));
+        ids[0] = 10;
+        ids[(w - 1) as usize] = 20;
+        ids[((h - 1) * w) as usize] = 30;
+        ids[(h * w - 1) as usize] = 40;
+        ids[(256 * w + 512) as usize] = 50;
 
         assert_eq!(world_xz_to_province_id(&ids, w, h, 0.5, 0.5), Some(10));
-        assert_eq!(world_xz_to_province_id(&ids, w, h, 511.5, 0.5), Some(20));
-        assert_eq!(world_xz_to_province_id(&ids, w, h, 0.5, 255.5), Some(30));
-        assert_eq!(world_xz_to_province_id(&ids, w, h, 511.5, 255.5), Some(40));
-        assert_eq!(world_xz_to_province_id(&ids, w, h, 256.5, 128.5), Some(50));
-
-        // Reserved ID 0 and out-of-bounds return None.
+        assert_eq!(world_xz_to_province_id(&ids, w, h, 1023.5, 0.5), Some(20));
+        assert_eq!(world_xz_to_province_id(&ids, w, h, 0.5, 511.5), Some(30));
+        assert_eq!(world_xz_to_province_id(&ids, w, h, 1023.5, 511.5), Some(40));
+        assert_eq!(world_xz_to_province_id(&ids, w, h, 512.5, 256.5), Some(50));
         assert_eq!(world_xz_to_province_id(&ids, w, h, 10.5, 10.5), None);
         assert_eq!(world_xz_to_province_id(&ids, w, h, -0.1, 10.0), None);
-        assert_eq!(world_xz_to_province_id(&ids, w, h, 512.0, 10.0), None);
+        assert_eq!(world_xz_to_province_id(&ids, w, h, 1024.0, 10.0), None);
         assert_eq!(world_xz_to_province_id(&ids, w, h, 10.0, -0.1), None);
-        assert_eq!(world_xz_to_province_id(&ids, w, h, 10.0, 256.0), None);
+        assert_eq!(world_xz_to_province_id(&ids, w, h, 10.0, 512.0), None);
+    }
+
+    #[test]
+    fn terrain_mesh_includes_four_sided_skirts_to_base_floor() {
+        let map = LoadedMap {
+            width: 8,
+            height: 8,
+            sea_level: 20_000,
+            province_ids: vec![1u16; 64],
+            heights: vec![30_000u16; 64],
+            definitions: Vec::new(),
+            adjacency_edges: Vec::new(),
+        };
+        let (verts, inds) = build_terrain_mesh(&map);
+        let floor_verts = verts
+            .iter()
+            .filter(|v| (v.pos[1] - BASE_FLOOR_Y).abs() < 1e-4)
+            .count();
+        assert!(floor_verts >= 4 * 9);
+        assert!(verts.iter().any(|v| v.normal[2] > 0.99));
+        assert!(verts.iter().any(|v| v.normal[2] < -0.99));
+        assert!(verts.iter().any(|v| v.normal[0] > 0.99));
+        assert!(verts.iter().any(|v| v.normal[0] < -0.99));
+        assert_eq!(inds.len() % 3, 0);
     }
 }

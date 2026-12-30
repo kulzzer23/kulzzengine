@@ -274,11 +274,52 @@ fn workspace_mirror_basin_loads_cleanly() {
     let map = load_map_from_vfs(&vfs, &entry_map, &mut report).expect("mirror_basin must load");
 
     assert!(report.is_ok_strict(), "unexpected diagnostics: {:?}", report.items);
-    assert_eq!(map.width, 512);
-    assert_eq!(map.height, 256);
-    assert!(map.definitions.len() >= 80);
-    assert!(map.land_province_count() >= 50);
-    assert!(map.sea_province_count() >= 10);
+    assert_eq!(map.width, 1024);
+    assert_eq!(map.height, 512);
+    assert!(map.definitions.len() >= 100);
+    assert!(map.land_province_count() >= 80);
+    assert!(map.sea_province_count() >= 15);
     assert!(!map.adjacency_edges.is_empty());
     assert!(map.adjacency_edges.windows(2).all(|w| (w[0].a, w[0].b) < (w[1].a, w[1].b)));
+}
+
+#[test]
+fn gfx_assets_only_affect_client_assets_checksum() {
+    let tmp = TempDir::new("gfx_checksum");
+    let base = tmp.path();
+    let game_dir = base.join("game");
+    fs::create_dir_all(game_dir.join("common")).unwrap();
+    fs::write(
+        base.join("project.toml"),
+        r#"[project]
+id = "t"
+name = "T"
+version = "0.1.0"
+engine_version = "0.1"
+
+[paths]
+base_game = "game"
+mods_dir = "mods"
+
+[simulation]
+entry_map = "map/m"
+start_date = "0382-01-01"
+default_ruleset = "common/defines.dsl"
+"#,
+    )
+    .unwrap();
+    fs::write(game_dir.join("common/defines.dsl"), "tax = 1\n").unwrap();
+
+    let mut report = DiagnosticReport::new();
+    let vfs_before = VfsRoot::from_project_dir(base, &[], &mut report).unwrap();
+    let cs_before = vfs_before.checksums(&mut report);
+
+    fs::create_dir_all(game_dir.join("gfx/terrain")).unwrap();
+    fs::write(game_dir.join("gfx/terrain/0_plains_albedo.png"), b"fake_png_bytes").unwrap();
+
+    let vfs_after = VfsRoot::from_project_dir(base, &[], &mut report).unwrap();
+    let cs_after = vfs_after.checksums(&mut report);
+
+    assert_eq!(cs_before.simulation, cs_after.simulation);
+    assert_ne!(cs_before.client_assets, cs_after.client_assets);
 }

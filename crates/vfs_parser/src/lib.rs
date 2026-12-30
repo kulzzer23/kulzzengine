@@ -1,4 +1,4 @@
-//! Virtual filesystem, manifest loader, and diagnostics for Iron Ruins.
+//! Virtual filesystem, manifest loader, and diagnostics for 4X Sandbox.
 
 pub mod diagnostics;
 pub mod manifest;

@@ -1,1 +1,1 @@
-//! Deterministic lockstep networking for Iron Ruins.
+//! Deterministic lockstep networking for 4X Sandbox.

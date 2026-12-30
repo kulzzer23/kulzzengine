@@ -34,7 +34,7 @@ impl StrategyCamera {
     pub fn view_proj(&self) -> Mat4 {
         let z_far = (self.map_width.max(self.map_height) * 4.0).max(500.0);
         let view = look_at_rh(self.eye(), self.target, Vec3::Y);
-        let proj = perspective_rh(45.0_f32.to_radians(), self.aspect, 0.5, z_far);
+        let proj = perspective_rh(45.0_f32.to_radians(), self.aspect, 1.0, z_far);
         proj * view
     }
 
@@ -45,9 +45,10 @@ impl StrategyCamera {
     }
 
     pub fn zoom(&mut self, delta: f32) {
-        let max_dist = (self.map_width.max(self.map_height) * 1.6).max(180.0);
+        let max_dist = (self.map_width.max(self.map_height) * 1.65).max(180.0);
+        let min_dist = (self.map_width.max(self.map_height) * 0.06).max(24.0);
         let step = (self.distance * 0.12).max(4.0);
-        self.distance = (self.distance - delta * step).clamp(24.0, max_dist);
+        self.distance = (self.distance - delta * step).clamp(min_dist, max_dist);
     }
 
     /// Пересечение луча экрана с плоскостью `plane_y` (по умолчанию уровень моря / `y = 0`)
@@ -110,4 +111,24 @@ fn perspective_rh(fov_y_rad: f32, aspect: f32, z_near: f32, z_far: f32) -> Mat4 
         Vec4::new(0.0, 0.0, z_far * nf, -1.0),
         Vec4::new(0.0, 0.0, (z_near * z_far) * nf, 0.0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_frames_1024x512_map_and_picks_center() {
+        let cam = StrategyCamera::new(16.0 / 9.0, 1024, 512);
+        assert!((cam.target.x - 512.0).abs() < 1e-3);
+        assert!((cam.target.z - 256.0).abs() < 1e-3);
+        assert!(cam.eye().y > 200.0);
+
+        let vp = Vec2::new(1280.0, 720.0);
+        let hit = cam
+            .screen_to_world_xz_at_y(vp * 0.5, vp, 0.0)
+            .expect("center ray must intersect ground plane");
+        assert!((hit.x - 512.0).abs() < 1.0);
+        assert!((hit.y - 256.0).abs() < 1.0);
+    }
 }

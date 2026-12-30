@@ -1,6 +1,6 @@
 [map]
-width = 512
-height = 256
+width = 1024
+height = 512
 sea_level = 20000
 provinces_png = "provinces.png"
 heightmap_png = "heightmap.png"
@@ -14,7 +14,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 1"
+name = "Море #1"
 terrain = "sea"
 base_tax = 0
 
@@ -27,7 +27,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 2"
+name = "Море #2"
 terrain = "sea"
 base_tax = 0
 
@@ -40,7 +40,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 3"
+name = "Море #3"
 terrain = "sea"
 base_tax = 0
 
@@ -53,7 +53,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 4"
+name = "Море #4"
 terrain = "sea"
 base_tax = 0
 
@@ -66,7 +66,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 5"
+name = "Море #5"
 terrain = "sea"
 base_tax = 0
 
@@ -79,7 +79,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 6"
+name = "Море #6"
 terrain = "sea"
 base_tax = 0
 
@@ -92,7 +92,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 7"
+name = "Море #7"
 terrain = "sea"
 base_tax = 0
 
@@ -105,7 +105,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 8"
+name = "Море #8"
 terrain = "sea"
 base_tax = 0
 
@@ -118,7 +118,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 9"
+name = "Море #9"
 terrain = "sea"
 base_tax = 0
 
@@ -131,7 +131,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 10"
+name = "Море #10"
 terrain = "sea"
 base_tax = 0
 
@@ -144,7 +144,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 11"
+name = "Море #11"
 terrain = "sea"
 base_tax = 0
 
@@ -157,7 +157,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 12"
+name = "Море #12"
 terrain = "sea"
 base_tax = 0
 
@@ -170,7 +170,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 13"
+name = "Море #13"
 terrain = "sea"
 base_tax = 0
 
@@ -183,7 +183,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 14"
+name = "Море #14"
 terrain = "sea"
 base_tax = 0
 
@@ -196,7 +196,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 15"
+name = "Море #15"
 terrain = "sea"
 base_tax = 0
 
@@ -209,7 +209,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 16"
+name = "Море #16"
 terrain = "sea"
 base_tax = 0
 
@@ -222,7 +222,7 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 17"
+name = "Море #17"
 terrain = "sea"
 base_tax = 0
 
@@ -235,35 +235,35 @@ rgb = [
 ]
 is_sea = true
 owner_id = 0
-name = "Зеркальное Море 18"
+name = "Море #18"
 terrain = "sea"
 base_tax = 0
 
 [[provinces]]
 id = 19
 rgb = [
-    156,
-    166,
-    89,
+    56,
+    103,
+    198,
 ]
-is_sea = false
-owner_id = 3
-name = "Кодекс #1"
-terrain = "mountains"
-base_tax = 6000
+is_sea = true
+owner_id = 0
+name = "Море #19"
+terrain = "sea"
+base_tax = 0
 
 [[provinces]]
 id = 20
 rgb = [
-    139,
-    120,
-    119,
+    58,
+    147,
+    203,
 ]
-is_sea = false
-owner_id = 4
-name = "Колеи #2"
-terrain = "mountains"
-base_tax = 6000
+is_sea = true
+owner_id = 0
+name = "Море #20"
+terrain = "sea"
+base_tax = 0
 
 [[provinces]]
 id = 21
@@ -273,10 +273,10 @@ rgb = [
     58,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #3"
-terrain = "plains"
-base_tax = 14000
+owner_id = 2
+name = "Провинция #1"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 22
@@ -286,10 +286,10 @@ rgb = [
     162,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #4"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 2
+name = "Провинция #2"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 23
@@ -299,10 +299,10 @@ rgb = [
     100,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #5"
-terrain = "hills"
-base_tax = 10000
+owner_id = 2
+name = "Провинция #3"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 24
@@ -312,10 +312,10 @@ rgb = [
     39,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #6"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 2
+name = "Провинция #4"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 25
@@ -325,10 +325,10 @@ rgb = [
     69,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #7"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 2
+name = "Провинция #5"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 26
@@ -338,10 +338,10 @@ rgb = [
     172,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #8"
-terrain = "hills"
-base_tax = 10000
+owner_id = 2
+name = "Провинция #6"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 27
@@ -351,10 +351,10 @@ rgb = [
     111,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #9"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 2
+name = "Провинция #7"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 28
@@ -364,10 +364,10 @@ rgb = [
     50,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #10"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 2
+name = "Провинция #8"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 29
@@ -377,10 +377,10 @@ rgb = [
     79,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #11"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #9"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 30
@@ -390,8 +390,8 @@ rgb = [
     183,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #12"
+owner_id = 5
+name = "Провинция #10"
 terrain = "swamp"
 base_tax = 8000
 
@@ -404,9 +404,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #13"
-terrain = "hills"
-base_tax = 10000
+name = "Провинция #11"
+terrain = "mountains"
+base_tax = 6000
 
 [[provinces]]
 id = 32
@@ -417,9 +417,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #14"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #12"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 33
@@ -429,10 +429,10 @@ rgb = [
     90,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #15"
-terrain = "plains"
-base_tax = 14000
+owner_id = 3
+name = "Провинция #13"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 34
@@ -443,9 +443,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #16"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #14"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 35
@@ -455,10 +455,10 @@ rgb = [
     133,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #17"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 4
+name = "Провинция #15"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 36
@@ -468,10 +468,10 @@ rgb = [
     71,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #18"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 3
+name = "Провинция #16"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 37
@@ -481,10 +481,10 @@ rgb = [
     101,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #19"
-terrain = "hills"
-base_tax = 10000
+owner_id = 4
+name = "Провинция #17"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 38
@@ -494,8 +494,8 @@ rgb = [
     40,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #20"
+owner_id = 5
+name = "Провинция #18"
 terrain = "plains"
 base_tax = 14000
 
@@ -508,9 +508,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #21"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #19"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 40
@@ -520,10 +520,10 @@ rgb = [
     82,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #22"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 4
+name = "Провинция #20"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 41
@@ -534,7 +534,7 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #23"
+name = "Провинция #21"
 terrain = "hills"
 base_tax = 10000
 
@@ -546,8 +546,8 @@ rgb = [
     51,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #24"
+owner_id = 3
+name = "Провинция #22"
 terrain = "hills"
 base_tax = 10000
 
@@ -559,8 +559,8 @@ rgb = [
     154,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #25"
+owner_id = 1
+name = "Провинция #23"
 terrain = "hills"
 base_tax = 10000
 
@@ -572,10 +572,10 @@ rgb = [
     93,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #26"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 3
+name = "Провинция #24"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 45
@@ -585,10 +585,10 @@ rgb = [
     123,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #27"
-terrain = "plains"
-base_tax = 14000
+owner_id = 3
+name = "Провинция #25"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 46
@@ -598,8 +598,8 @@ rgb = [
     61,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #28"
+owner_id = 4
+name = "Провинция #26"
 terrain = "mountains"
 base_tax = 6000
 
@@ -611,10 +611,10 @@ rgb = [
     165,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #29"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 4
+name = "Провинция #27"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 48
@@ -624,10 +624,10 @@ rgb = [
     104,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #30"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 4
+name = "Провинция #28"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 49
@@ -637,10 +637,10 @@ rgb = [
     42,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #31"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 1
+name = "Провинция #29"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 50
@@ -650,10 +650,10 @@ rgb = [
     72,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #32"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 3
+name = "Провинция #30"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 51
@@ -663,10 +663,10 @@ rgb = [
     176,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #33"
-terrain = "plains"
-base_tax = 14000
+owner_id = 5
+name = "Провинция #31"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 52
@@ -676,8 +676,8 @@ rgb = [
     114,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #34"
+owner_id = 4
+name = "Провинция #32"
 terrain = "plains"
 base_tax = 14000
 
@@ -689,10 +689,10 @@ rgb = [
     53,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #35"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 4
+name = "Провинция #33"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 54
@@ -703,9 +703,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #36"
-terrain = "plains"
-base_tax = 14000
+name = "Провинция #34"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 55
@@ -716,9 +716,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #37"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #35"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 56
@@ -728,10 +728,10 @@ rgb = [
     125,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #38"
-terrain = "hills"
-base_tax = 10000
+owner_id = 3
+name = "Провинция #36"
+terrain = "mountains"
+base_tax = 6000
 
 [[provinces]]
 id = 57
@@ -741,10 +741,10 @@ rgb = [
     64,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #39"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #37"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 58
@@ -754,8 +754,8 @@ rgb = [
     94,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #40"
+owner_id = 1
+name = "Провинция #38"
 terrain = "plains"
 base_tax = 14000
 
@@ -768,9 +768,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #41"
-terrain = "hills"
-base_tax = 10000
+name = "Провинция #39"
+terrain = "swamp"
+base_tax = 8000
 
 [[provinces]]
 id = 60
@@ -781,9 +781,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #42"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #40"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 61
@@ -793,10 +793,10 @@ rgb = [
     75,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #43"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 1
+name = "Провинция #41"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 62
@@ -806,10 +806,10 @@ rgb = [
     104,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #44"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 1
+name = "Провинция #42"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 63
@@ -819,8 +819,8 @@ rgb = [
     43,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #45"
+owner_id = 1
+name = "Провинция #43"
 terrain = "plains"
 base_tax = 14000
 
@@ -832,10 +832,10 @@ rgb = [
     147,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #46"
-terrain = "swamp"
-base_tax = 8000
+owner_id = 1
+name = "Провинция #44"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 65
@@ -845,10 +845,10 @@ rgb = [
     86,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #47"
-terrain = "plains"
-base_tax = 14000
+owner_id = 4
+name = "Провинция #45"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 66
@@ -858,10 +858,10 @@ rgb = [
     115,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #48"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #46"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 67
@@ -871,8 +871,8 @@ rgb = [
     54,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #49"
+owner_id = 5
+name = "Провинция #47"
 terrain = "plains"
 base_tax = 14000
 
@@ -885,9 +885,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #50"
-terrain = "plains"
-base_tax = 14000
+name = "Провинция #48"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 69
@@ -898,9 +898,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #51"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #49"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 70
@@ -910,8 +910,8 @@ rgb = [
     126,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #52"
+owner_id = 3
+name = "Провинция #50"
 terrain = "hills"
 base_tax = 10000
 
@@ -924,9 +924,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #53"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #51"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 72
@@ -937,9 +937,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #54"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #52"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 73
@@ -949,8 +949,8 @@ rgb = [
     107,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #55"
+owner_id = 1
+name = "Провинция #53"
 terrain = "plains"
 base_tax = 14000
 
@@ -962,10 +962,10 @@ rgb = [
     46,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #56"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 1
+name = "Провинция #54"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 75
@@ -975,10 +975,10 @@ rgb = [
     76,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #57"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #55"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 76
@@ -988,10 +988,10 @@ rgb = [
     179,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #58"
-terrain = "plains"
-base_tax = 14000
+owner_id = 1
+name = "Провинция #56"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 77
@@ -1001,10 +1001,10 @@ rgb = [
     118,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #59"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #57"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 78
@@ -1015,7 +1015,7 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #60"
+name = "Провинция #58"
 terrain = "plains"
 base_tax = 14000
 
@@ -1027,10 +1027,10 @@ rgb = [
     86,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #61"
-terrain = "plains"
-base_tax = 14000
+owner_id = 3
+name = "Провинция #59"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 80
@@ -1040,10 +1040,10 @@ rgb = [
     190,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #62"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 3
+name = "Провинция #60"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 81
@@ -1053,10 +1053,10 @@ rgb = [
     129,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #63"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #61"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 82
@@ -1066,8 +1066,8 @@ rgb = [
     67,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #64"
+owner_id = 5
+name = "Провинция #62"
 terrain = "plains"
 base_tax = 14000
 
@@ -1080,9 +1080,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #65"
-terrain = "hills"
-base_tax = 10000
+name = "Провинция #63"
+terrain = "mountains"
+base_tax = 6000
 
 [[provinces]]
 id = 84
@@ -1093,9 +1093,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #66"
-terrain = "swamp"
-base_tax = 8000
+name = "Провинция #64"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 85
@@ -1105,10 +1105,10 @@ rgb = [
     140,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #67"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 3
+name = "Провинция #65"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 86
@@ -1119,9 +1119,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #68"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #66"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 87
@@ -1132,7 +1132,7 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #69"
+name = "Провинция #67"
 terrain = "mountains"
 base_tax = 6000
 
@@ -1144,8 +1144,8 @@ rgb = [
     47,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #70"
+owner_id = 5
+name = "Провинция #68"
 terrain = "hills"
 base_tax = 10000
 
@@ -1157,10 +1157,10 @@ rgb = [
     150,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #71"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 4
+name = "Провинция #69"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 90
@@ -1170,8 +1170,8 @@ rgb = [
     89,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #72"
+owner_id = 3
+name = "Провинция #70"
 terrain = "plains"
 base_tax = 14000
 
@@ -1183,10 +1183,10 @@ rgb = [
     119,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #73"
-terrain = "hills"
-base_tax = 10000
+owner_id = 4
+name = "Провинция #71"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 92
@@ -1196,10 +1196,10 @@ rgb = [
     57,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #74"
-terrain = "plains"
-base_tax = 14000
+owner_id = 4
+name = "Провинция #72"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 93
@@ -1209,10 +1209,10 @@ rgb = [
     161,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #75"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #73"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 94
@@ -1222,8 +1222,8 @@ rgb = [
     100,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #76"
+owner_id = 1
+name = "Провинция #74"
 terrain = "hills"
 base_tax = 10000
 
@@ -1235,8 +1235,8 @@ rgb = [
     39,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #77"
+owner_id = 3
+name = "Провинция #75"
 terrain = "mountains"
 base_tax = 6000
 
@@ -1249,9 +1249,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 5
-name = "Нижний Котёл #78"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #76"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 97
@@ -1262,9 +1262,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #79"
-terrain = "hills"
-base_tax = 10000
+name = "Провинция #77"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 98
@@ -1274,8 +1274,8 @@ rgb = [
     111,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #80"
+owner_id = 4
+name = "Провинция #78"
 terrain = "hills"
 base_tax = 10000
 
@@ -1287,8 +1287,8 @@ rgb = [
     49,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #81"
+owner_id = 4
+name = "Провинция #79"
 terrain = "plains"
 base_tax = 14000
 
@@ -1300,10 +1300,10 @@ rgb = [
     79,
 ]
 is_sea = false
-owner_id = 3
-name = "Кодекс #82"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #80"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 101
@@ -1313,10 +1313,10 @@ rgb = [
     183,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #83"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 1
+name = "Провинция #81"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 102
@@ -1326,8 +1326,8 @@ rgb = [
     121,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #84"
+owner_id = 3
+name = "Провинция #82"
 terrain = "plains"
 base_tax = 14000
 
@@ -1339,10 +1339,10 @@ rgb = [
     60,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #85"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 3
+name = "Провинция #83"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 104
@@ -1352,10 +1352,10 @@ rgb = [
     90,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #86"
-terrain = "mountains"
-base_tax = 6000
+owner_id = 5
+name = "Провинция #84"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 105
@@ -1366,9 +1366,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #87"
-terrain = "hills"
-base_tax = 10000
+name = "Провинция #85"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 106
@@ -1378,8 +1378,8 @@ rgb = [
     132,
 ]
 is_sea = false
-owner_id = 5
-name = "Нижний Котёл #88"
+owner_id = 4
+name = "Провинция #86"
 terrain = "swamp"
 base_tax = 8000
 
@@ -1391,10 +1391,10 @@ rgb = [
     71,
 ]
 is_sea = false
-owner_id = 1
-name = "Стеклянный Вал #89"
-terrain = "plains"
-base_tax = 14000
+owner_id = 3
+name = "Провинция #87"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 108
@@ -1405,9 +1405,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 3
-name = "Кодекс #90"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #88"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 109
@@ -1418,7 +1418,7 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #91"
+name = "Провинция #89"
 terrain = "mountains"
 base_tax = 6000
 
@@ -1431,9 +1431,9 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #92"
-terrain = "mountains"
-base_tax = 6000
+name = "Провинция #90"
+terrain = "plains"
+base_tax = 14000
 
 [[provinces]]
 id = 111
@@ -1444,7 +1444,7 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #93"
+name = "Провинция #91"
 terrain = "mountains"
 base_tax = 6000
 
@@ -1456,8 +1456,8 @@ rgb = [
     111,
 ]
 is_sea = false
-owner_id = 4
-name = "Колеи #94"
+owner_id = 3
+name = "Провинция #92"
 terrain = "mountains"
 base_tax = 6000
 
@@ -1469,10 +1469,10 @@ rgb = [
     50,
 ]
 is_sea = false
-owner_id = 2
-name = "Семимостье #95"
-terrain = "swamp"
-base_tax = 8000
+owner_id = 3
+name = "Провинция #93"
+terrain = "hills"
+base_tax = 10000
 
 [[provinces]]
 id = 114
@@ -1483,6 +1483,136 @@ rgb = [
 ]
 is_sea = false
 owner_id = 4
-name = "Колеи #96"
+name = "Провинция #94"
+terrain = "mountains"
+base_tax = 6000
+
+[[provinces]]
+id = 115
+rgb = [
+    66,
+    222,
+    92,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #95"
+terrain = "hills"
+base_tax = 10000
+
+[[provinces]]
+id = 116
+rgb = [
+    143,
+    100,
+    122,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #96"
+terrain = "swamp"
+base_tax = 8000
+
+[[provinces]]
+id = 117
+rgb = [
+    126,
+    54,
+    61,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #97"
+terrain = "mountains"
+base_tax = 6000
+
+[[provinces]]
+id = 118
+rgb = [
+    203,
+    112,
+    165,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #98"
+terrain = "hills"
+base_tax = 10000
+
+[[provinces]]
+id = 119
+rgb = [
+    106,
+    66,
+    103,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #99"
+terrain = "hills"
+base_tax = 10000
+
+[[provinces]]
+id = 120
+rgb = [
+    89,
+    124,
+    42,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #100"
+terrain = "hills"
+base_tax = 10000
+
+[[provinces]]
+id = 121
+rgb = [
+    166,
+    78,
+    72,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #101"
+terrain = "plains"
+base_tax = 14000
+
+[[provinces]]
+id = 122
+rgb = [
+    68,
+    136,
+    175,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #102"
+terrain = "swamp"
+base_tax = 8000
+
+[[provinces]]
+id = 123
+rgb = [
+    226,
+    90,
+    114,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #103"
+terrain = "plains"
+base_tax = 14000
+
+[[provinces]]
+id = 124
+rgb = [
+    129,
+    148,
+    53,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #104"
 terrain = "hills"
 base_tax = 10000

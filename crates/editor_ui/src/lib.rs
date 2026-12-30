@@ -1,5 +1,45 @@
 //! Built-in editor UI (compiled only with the `editor` feature).
 
+/// Параметры визуала и освещения для секции Look-Dev в инспекторе
+/// (чистая структура без зависимостей от `wgpu`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookDevParams {
+    pub sun_azimuth_deg: f32,
+    pub sun_elevation_deg: f32,
+    pub sun_intensity: f32,
+    pub political_opacity: f32,
+    pub relief_contrast: f32,
+    pub ao_strength: f32,
+    /// Нормализованная дымка (`0.00..=1.00`).
+    pub fog_strength: f32,
+    /// `-1.0` = авто по зуму, `0.0` = принудительно 3D-рельеф, `1.0` = бумажная карта.
+    pub paper_mode_override: f32,
+    /// `0` = Ландшафт, `1` = Смешанный (пограничная политика), `2` = Политика.
+    pub map_mode: u8,
+    pub show_forests: bool,
+    pub show_rocks: bool,
+    pub show_markers: bool,
+}
+
+impl Default for LookDevParams {
+    fn default() -> Self {
+        Self {
+            sun_azimuth_deg: 52.0,
+            sun_elevation_deg: 24.0,
+            sun_intensity: 1.35,
+            political_opacity: 0.58,
+            relief_contrast: 1.25,
+            ao_strength: 0.72,
+            fog_strength: 0.26,
+            paper_mode_override: -1.0,
+            map_mode: 1,
+            show_forests: true,
+            show_rocks: true,
+            show_markers: true,
+        }
+    }
+}
+
 /// Снимок данных выбранной или наведённой провинции для инспектора.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvinceSnapshot {
@@ -26,23 +66,26 @@ pub struct InspectorSnapshot {
     pub province_count: usize,
     pub hovered: Option<ProvinceSnapshot>,
     pub selected: Option<ProvinceSnapshot>,
+    pub look_dev: LookDevParams,
 }
 
 /// Команды пользователя из интерфейса инспектора.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InspectorActions {
     pub toggle_pause: bool,
     pub set_speed: Option<u8>,
     pub step_one_day: bool,
     pub cycle_selected_owner: bool,
+    pub update_look_dev: Option<LookDevParams>,
+    pub reset_look_dev: bool,
 }
 
-/// Отрисовывает компактное окно инспектора проекта и провинций.
+/// Отрисовывает компактное окно инспектора проекта, провинций и слайдеров Look-Dev.
 pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> InspectorActions {
     let mut actions = InspectorActions::default();
 
-    egui::Window::new("Железные руины — Инспектор")
-        .default_width(320.0)
+    egui::Window::new("4X Sandbox — Инспектор")
+        .default_width(335.0)
         .resizable(true)
         .show(ctx, |ui| {
             ui.label(format!("Проект: {}", snapshot.project_name));
@@ -119,6 +162,106 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
             } else {
                 ui.label("Кликните ЛКМ по карте для выбора");
             }
+
+            ui.separator();
+            ui.collapsing("Визуал и свет", |ui| {
+                let mut ld = snapshot.look_dev;
+                let mut changed = false;
+
+                ui.horizontal(|ui| {
+                    ui.label("Режим карты:");
+                    for (mode, label) in [(0u8, "Ландшафт"), (1u8, "Смешанный"), (2u8, "Политика")]
+                    {
+                        if ui.selectable_label(ld.map_mode == mode, label).clicked() {
+                            ld.map_mode = mode;
+                            changed = true;
+                        }
+                    }
+                });
+
+                ui.horizontal(|ui| {
+                    changed |= ui.checkbox(&mut ld.show_forests, "Леса").changed();
+                    changed |= ui.checkbox(&mut ld.show_rocks, "Камни").changed();
+                    changed |= ui.checkbox(&mut ld.show_markers, "Маркеры").changed();
+                });
+
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut ld.sun_azimuth_deg, 0.0..=360.0)
+                            .text("Азимут солнца")
+                            .suffix("°"),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut ld.sun_elevation_deg, 8.0..=78.0)
+                            .text("Высота солнца")
+                            .suffix("°"),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut ld.sun_intensity, 0.4..=2.8)
+                            .text("Интенсивность света"),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut ld.political_opacity, 0.0..=1.0)
+                            .text("Заливка политики"),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut ld.relief_contrast, 0.2..=2.2)
+                            .text("Контраст рельефа"),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(egui::Slider::new(&mut ld.ao_strength, 0.0..=1.0).text("Сила AO"))
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut ld.fog_strength, 0.0..=1.0)
+                            .max_decimals(2)
+                            .text("Дымка"),
+                    )
+                    .changed();
+
+                ui.horizontal(|ui| {
+                    ui.label("Стиль:");
+                    if ui
+                        .selectable_label(ld.paper_mode_override < 0.0, "Авто")
+                        .clicked()
+                    {
+                        ld.paper_mode_override = -1.0;
+                        changed = true;
+                    }
+                    if ui
+                        .selectable_label(
+                            ld.paper_mode_override >= 0.0 && ld.paper_mode_override < 0.5,
+                            "3D-рельеф",
+                        )
+                        .clicked()
+                    {
+                        ld.paper_mode_override = 0.0;
+                        changed = true;
+                    }
+                    if ui
+                        .selectable_label(ld.paper_mode_override >= 0.5, "Бумажная карта")
+                        .clicked()
+                    {
+                        ld.paper_mode_override = 1.0;
+                        changed = true;
+                    }
+                });
+
+                if ui.button("Сбросить стиль").clicked() {
+                    actions.reset_look_dev = true;
+                } else if changed {
+                    actions.update_look_dev = Some(ld);
+                }
+            });
         });
 
     actions

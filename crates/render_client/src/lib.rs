@@ -1,9 +1,13 @@
-//! Render client library for Iron Ruins.
+//! Render client library for 4X Sandbox.
 
 pub mod app;
+pub mod borders;
 pub mod camera;
+pub mod height;
 pub mod map_gpu;
+pub mod map_props;
 pub mod session;
+pub mod terrain_textures;
 
 use std::path::PathBuf;
 use winit::event_loop::EventLoop;

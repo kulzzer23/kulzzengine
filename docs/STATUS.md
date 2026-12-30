@@ -1,31 +1,30 @@
 # STATUS.md — Текущее состояние движка
 
-**Обновлено:** 2026-12-30 | **Этап Roadmap:** Этап 2.2 — Растровый пайплайн карты `map/mirror_basin` (завершён)
+**Обновлено:** 2026-12-30 | **Этап Roadmap:** Этап 2.3 + 2.4 (полировка диорамы, природа, raymarch-тени, AA-границы) — завершён
 
 ## Работает и покрыто тестами
-- Развёрнут 6-крейтовый Cargo workspace (`core_sim`, `vfs_parser`, `net_lockstep`, `editor_ui`, `render_client`, `sim_observer`) с MSRV `1.95` и единой связкой `wgpu 30.0.2` + `egui 0.38.1` + `winit 0.30.13` + `glam 0.34.4` (без дублей мажорных версий `wgpu`/`naga`/`winit`/`egui`).
-- В `core_sim` реализованы и покрыты тестами `Fixed64`, `SimRng` (`Xoshiro256++`), `CsrGraph` (`generate_grid` и `from_edges`), `WorldState` (`new_grid` и `from_map_data`), `EconLedger` и `SubsystemHashes` (XXH3).
-- В `vfs_parser::map_data` реализована Zero-Panic загрузка и валидация растровых карт (`definitions.toml`, `provinces.png`, `heightmap.png`) через `VfsRoot` и `image` (`png` only) с построением отсортированных `adjacency_edges` (на `BTreeMap`/`BTreeSet`).
-- Сгенерирована стартовая карта `game/map/mirror_basin` (`512×256`, **114 провинций**: 96 суши / 18 моря, `sea_level = 20000`, **308 рёбер** графа, 5 держав, Зеркальное Море и 2 центральных острова пролива); `sim_observer --validate` и `--validate --strict --mod test_mod` проходят без ошибок и предупреждений.
-- В `render_client` + `editor_ui` работают `EngineSession` (загрузка реальной `map/mirror_basin`), `StrategyCamera` под `512×256`, меш рельефа из `heightmap.png` (`R16Uint`), полупрозрачная плоскость воды на `sea_level`, попиксельные границы (`owner_id` / берег / внутренние) в `map.wgsl` и русский инспектор (название, ландшафт, владелец, перекраска суши).
-- Тесты (`just verify`): **31 passed, 0 failed** (`core_sim`: 14, `vfs_parser`: 12, `render_client`: 5).
-- Бенчмарк `sim_3650_days_10k_provinces`: база **187.91 ms** (~51.5 мкс/тик); прогон после Этапа 2.2 (Criterion `--quick` при параллельной нагрузке): `[215.38 ms 215.77 ms 217.36 ms]`, `p = 0.10 > 0.05` (no change in performance detected).
+- Развёрнут 6-крейтовый Cargo workspace (`core_sim`, `vfs_parser`, `net_lockstep`, `editor_ui`, `render_client`, `sim_observer`) с MSRV `1.95` и единой связкой `wgpu 30.0.2` + `egui 0.38.1` + `winit 0.30.13` + `glam 0.34.4` (без дублей мажорных версий `wgpu`/`naga`/`winit`/`egui`/`glam`).
+- Нейтральные плейсхолдеры **`4X Sandbox`** (`project.toml`, заголовок окна, инспектор `editor_ui`, `Держава 1..5`, `Провинция #N`, `Море #N`).
+- Карта `game/map/mirror_basin`: **`1024×512`**, **124 провинции** (`104` суши / `20` моря), **328 рёбер**, `min_px = 1038`, `max_px = 11586`, держава `2` = **8** провинций; **`simulation_checksum = 0x5ae2fb721d26827d`**, **`client_assets_checksum = 0xb9994b92f1ed3a86`** (`game/gfx/terrain/` изолирован в `client_assets`).
+- Единая функция высоты `render_client::height::visual_height_norm` (`HEIGHT_SCALE = 72.0`, `BASE_FLOOR_Y = -4.0`) используется синхронно в меше террейна, юбках, raymarch-тенях, `borders.rs`, `map_props.rs` (без летающих/утонувших пропов).
+- **Графика и Look-Dev (`render_client` + `editor_ui`):**
+  - `shaders/backdrop.wgsl`: атмосферный градиент с мягкой виньеткой (fullscreen triangle).
+  - `shaders/map.wgsl`: точный IEC `sRGB -> linear` для `albedo_height_array` и политических цветов, честные мировые нормали, 8-шаговые directional raymarch-тени по `heightmap`, живая калибровка биомов, геологические слои (strata) на скалах, снежная шапка с маской наклона, макро-вариация, мокрая кромка берега, изолинии, матовые сланцевые юбки диорамы, режимы карты **`Ландшафт / Смешанный (пограничная R8Unorm-маска) / Политика`**, чёткий контур `hovered`/`selected`, ACES Filmic и однократное sRGB-кодирование.
+  - `shaders/water.wgsl`: 5 неортогональных направленных волн без диагональной сетки, distance fade ряби, мягкий блик, экспоненциальная глубина, рваная анимированная пена, coastal AO, кольца батиметрии и картографическая сетка (усиливаются в бумажном режиме), строгий clip.
+  - `borders.rs` + `shaders/border.wgsl`: `Marching Squares` → `RDP` (`0.45 px`) → `Chaikin` (**41** полилиния, `4602` → `954` точек, **3 557** сегментов, **7 188** вершин, **7 114** треугольников), расширение в VS с компенсацией по дистанции камеры (~`2.2..3.5 px`), двойной штрих с `fwidth(across)` AA и `ALPHA_BLENDING`.
+  - `map_props.rs` + `shaders/props.wgsl`: 4 лёгких instanced draw call без `.glb` — кластерные **хвойные** (`2 672`), **лиственные** (`807`), **валуны** (`472`), **маркеры центров** (`104`, гарантированно внутри своих провинций), плавное скрытие при переходе в бумажную карту.
+  - Секция **`Визуал и свет`** в `editor_ui`: нормализованная `Дымка` (`0.00..1.00`, дефолт `0.26`), дефолт света `52° / 24° / 1.35`, переключатель `Ландшафт / Смешанный / Политика`, стиль `Авто / 3D-рельеф / Бумажная карта`, чекбоксы `Леса / Камни / Маркеры`, `Сбросить стиль`.
+- Тесты (`just verify`): **46 passed, 0 failed** (`core_sim`: 14, `vfs_parser`: 13, `render_client`: 19).
+- GPU smoke-тест (`target\debug\render_client.exe --project .`): `ALIVE=True`, `RESPONDING=True`, `STDERR` пуст (все 5 WGSL-шейдеров прошли `naga 30`).
 
 ## В работе прямо сейчас
-- Нет активного незавершённого кода: Задача #5 (Этап 2.2) завершена.
+- Нет активного незавершённого кода.
 
 ## Известные проблемы / Хвосты
 - Переход на `wgpu 31` отложен до выхода совместимого `egui-wgpu`.
-- При сборке выводятся только manifest-предупреждения Cargo о заранее добавленных в workspace/крейты неиспользуемых зависимостях (`slotmap`, `zstd`, `cosmic-text`, `taffy`, `notify`, `image`, `net_lockstep` и др.).
-
-## Нюансы адаптации API (`wgpu 30` / `egui 0.38.1` / `glam 0.34.4`)
-Подробно зафиксированы в `crates/render_client/AGENTS.md`:
-- `egui 0.38.1`: фича `default_fonts`, `ctx.run_ui(...)`, `update_texture` по каждой дельте, `full_output.textures_delta.clear()`, `egui::Window` вместо `SidePanel`.
-- `wgpu 30.0.2`: `InstanceDescriptor::new_without_display_handle()`, `SurfaceConfiguration.color_space`, non-sRGB swapchain (`!f.is_srgb()`), `CurrentSurfaceTexture`, `depth_write_enabled: Some(...)`, `multiview_mask: None`.
-- `naga 30`: слово `meta` зарезервировано в WGSL (используется `info`).
+- Manifest-предупреждения Cargo о заранее добавленных в workspace/крейты неиспользуемых зависимостях (`slotmap`, `zstd`, `cosmic-text`, `taffy`, `notify`, `net_lockstep` и др.).
 
 ## Последний Handoff
-- Выполнена Задача #5 (Этап 2.2): реальный растровый пайплайн `map/mirror_basin` подключён end-to-end (`vfs_parser` → `core_sim` → `render_client` + вода + попиксельные границы + `crates/render_client/AGENTS.md` + ADR-008).
-- Все проверки зелёные: `just verify` (31 тест), `just validate`, `just validate-mod`, `cargo tree -d -p render_client`, `cargo check -p render_client --no-default-features`, `cargo build -p render_client` и GPU smoke-тест (`STDERR` пуст).
-- Следующий шаг: DSL-парсер в `vfs_parser` (сущности/события/решения), либо CDLOD / сглаженные границы Marching Squares / подписи провинций на карте.
-- Команда запуска: `cargo run -p render_client -- --project .` (или `just run`).
+- Выполнена финальная визуальная доводка диорамы (по скриншоту): единая `visual_height` (`HEIGHT_SCALE = 72.0`), raymarch-тени, IEC `sRGB -> linear`, RDP+AA границы, 5-волновая вода без сетки, атмосферный фон, процедурные хвойные/лиственные рощи, валуны, проверенные маркеры, нормализованная дымка и режим `Смешанный` с `R8Unorm`-маской границ.
+- `crates/core_sim`, `crates/vfs_parser` и `game/map/mirror_basin/` не затронуты (`simulation_checksum = 0x5ae2fb721d26827d` неизменен).
+- Команда запуска: `run_game.bat` или `cargo run -p render_client -- --project .`.

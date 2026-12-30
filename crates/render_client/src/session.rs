@@ -1,3 +1,4 @@
+use crate::terrain_textures::RenderStyleParams;
 use core_sim::{CsrGraph, Fixed64, WorldState};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -6,15 +7,15 @@ use vfs_parser::{DiagnosticReport, LoadedMap, VfsChecksums, VfsRoot, load_map_fr
 #[cfg(feature = "editor")]
 use editor_ui::{InspectorActions, InspectorSnapshot, ProvinceSnapshot};
 
-/// Возвращает человекочитаемое имя стартовой державы «Железных руин».
+/// Возвращает нейтральное имя тестовой державы.
 pub fn country_name(owner_id: u16) -> &'static str {
     match owner_id {
         0 => "Нейтраль / Море",
-        1 => "Архонат Стеклянного Вала",
-        2 => "Союз Семи Мостов",
-        3 => "Аббатство Ржавого Кодекса",
-        4 => "Каганат Пыльных Колей",
-        5 => "Республика Нижнего Котла",
+        1 => "Держава 1",
+        2 => "Держава 2",
+        3 => "Держава 3",
+        4 => "Держава 4",
+        5 => "Держава 5",
         _ => "Неизвестная держава",
     }
 }
@@ -34,6 +35,12 @@ pub struct EngineSession {
     /// Растровый ID провинции из `R16Uint` (`1..=65534`).
     pub selected_province: Option<u16>,
     pub province_dirty: bool,
+    pub borders_dirty: bool,
+    pub style: RenderStyleParams,
+    pub style_dirty: bool,
+    pub show_forests: bool,
+    pub show_rocks: bool,
+    pub show_markers: bool,
     last_tick: Instant,
     accumulator: Duration,
 }
@@ -96,6 +103,12 @@ impl EngineSession {
             hovered_province: None,
             selected_province: None,
             province_dirty: true,
+            borders_dirty: false,
+            style: RenderStyleParams::default(),
+            style_dirty: true,
+            show_forests: true,
+            show_rocks: true,
+            show_markers: true,
             last_tick: Instant::now(),
             accumulator: Duration::ZERO,
         })
@@ -169,6 +182,7 @@ impl EngineSession {
         };
         self.world.owners[idx] = next;
         self.province_dirty = true;
+        self.borders_dirty = true;
     }
 
     #[cfg(feature = "editor")]
@@ -184,6 +198,9 @@ impl EngineSession {
             province_count: self.world.graph.province_count(),
             hovered: self.province_snapshot(self.hovered_province),
             selected: self.province_snapshot(self.selected_province),
+            look_dev: self
+                .style
+                .to_look_dev(self.show_forests, self.show_rocks, self.show_markers),
         }
     }
 
@@ -227,6 +244,21 @@ impl EngineSession {
         if actions.cycle_selected_owner {
             self.cycle_selected_owner();
         }
+        if actions.reset_look_dev {
+            let is_srgb = self.style.is_srgb_surface;
+            self.style = RenderStyleParams::default();
+            self.style.is_srgb_surface = is_srgb;
+            self.show_forests = true;
+            self.show_rocks = true;
+            self.show_markers = true;
+            self.style_dirty = true;
+        } else if let Some(ld) = actions.update_look_dev {
+            self.style.apply_look_dev(ld);
+            self.show_forests = ld.show_forests;
+            self.show_rocks = ld.show_rocks;
+            self.show_markers = ld.show_markers;
+            self.style_dirty = true;
+        }
     }
 }
 
@@ -246,16 +278,26 @@ mod tests {
             .expect("workspace project.toml and map/mirror_basin should load cleanly");
 
         assert!(!session.diagnostics.has_errors());
-        assert!(!session.project_name.is_empty());
-        assert_eq!(session.map.width, 512);
-        assert_eq!(session.map.height, 256);
-        assert!(session.map.definitions.len() >= 80);
+        assert_eq!(session.project_name, "4X Sandbox");
+        assert_eq!(session.map.width, 1024);
+        assert_eq!(session.map.height, 512);
+        assert!(session.map.definitions.len() >= 100);
         assert_eq!(
             session.world.graph.province_count(),
             session.map.definitions.len()
         );
         assert!(session.map.sea_province_count() > 0);
         assert!(session.map.land_province_count() > 0);
+        let bridges_count = session
+            .map
+            .definitions
+            .iter()
+            .filter(|d| !d.is_sea && d.owner_id == 2)
+            .count();
+        assert!(
+            bridges_count >= 6,
+            "Union of Seven Bridges (owner_id=2) should hold >= 6 provinces, got {bridges_count}"
+        );
         assert_ne!(session.checksums.simulation, 0);
         assert!(session.paused);
         assert_eq!(session.speed, 1);
@@ -291,6 +333,7 @@ mod tests {
         let land_idx = session.map.index_of_id(land_id).expect("valid index");
 
         session.province_dirty = false;
+        session.borders_dirty = false;
         session.selected_province = Some(land_id);
         let before = session.world.owners[land_idx];
         session.cycle_selected_owner();
@@ -298,6 +341,7 @@ mod tests {
         assert_ne!(before, after);
         assert!((1..=5).contains(&after));
         assert!(session.province_dirty);
+        assert!(session.borders_dirty);
 
         // Sea province must remain untouched.
         let sea_def = session
@@ -309,10 +353,12 @@ mod tests {
         let sea_id = sea_def.id;
         let sea_idx = session.map.index_of_id(sea_id).expect("valid index");
         session.province_dirty = false;
+        session.borders_dirty = false;
         session.selected_province = Some(sea_id);
         session.cycle_selected_owner();
         assert_eq!(session.world.owners[sea_idx], 0);
         assert!(!session.province_dirty);
+        assert!(!session.borders_dirty);
     }
 
     #[test]
@@ -323,5 +369,48 @@ mod tests {
             Err(rep) => rep,
         };
         assert!(err.has_errors());
+    }
+
+    #[test]
+    fn border_mesh_builds_cleanly_for_mirror_basin_1024x512() {
+        let root = workspace_root();
+        let session = EngineSession::load_from_project_dir(&root)
+            .expect("workspace project.toml and map/mirror_basin should load cleanly");
+        let sea_y = crate::height::sea_level_y(session.map.sea_level);
+        let opts = crate::borders::BorderMeshOptions::for_map(session.map.sea_level, sea_y);
+        let mesh = crate::borders::build_border_mesh_for_map(
+            &session.map,
+            &session.world.owners,
+            opts,
+        );
+        let props = crate::map_props::generate_map_props(&session.map);
+        println!(
+            "border_mesh stats: polylines={} raw_pts={} simp_pts={} segments={} vertices={} triangles={}",
+            mesh.polyline_count,
+            mesh.raw_point_count,
+            mesh.simplified_point_count,
+            mesh.segment_count,
+            mesh.vertices.len(),
+            mesh.indices.len() / 3
+        );
+        println!(
+            "map_props stats: conifers={} deciduous={} boulders={} markers={}",
+            props.conifers.len(),
+            props.deciduous.len(),
+            props.boulders.len(),
+            props.markers.len()
+        );
+        assert!(mesh.polyline_count > 10);
+        assert!(mesh.simplified_point_count < mesh.raw_point_count);
+        for m in &props.markers {
+            let pid = session.map.province_id_at(m.pos_scale[0].floor() as u32, m.pos_scale[2].floor() as u32);
+            let def = pid.and_then(|id| session.map.definition_of_id(id)).expect("marker must sit on valid province");
+            assert!(!def.is_sea, "marker must never fall into sea");
+        }
+        assert!(mesh.segment_count > 500);
+        assert_eq!(mesh.indices.len() % 3, 0);
+        assert!(mesh.vertices.iter().all(|v| {
+            v.pos[0].is_finite() && v.pos[1].is_finite() && v.pos[2].is_finite()
+        }));
     }
 }

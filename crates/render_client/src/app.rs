@@ -3,6 +3,7 @@ use crate::map_gpu::MapGpu;
 use crate::session::EngineSession;
 use glam::Vec2;
 use std::sync::Arc;
+use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -30,6 +31,7 @@ pub struct App {
     cursor_pos: Vec2,
     dragging_pan: bool,
     last_drag_pos: Vec2,
+    start_instant: Instant,
 }
 
 impl App {
@@ -44,6 +46,7 @@ impl App {
             cursor_pos: Vec2::ZERO,
             dragging_pan: false,
             last_drag_pos: Vec2::ZERO,
+            start_instant: Instant::now(),
         }
     }
 
@@ -105,14 +108,18 @@ impl App {
         };
         surface.configure(&device, &config);
 
+        self.session.style = self.session.style.with_surface_srgb(format.is_srgb());
         let depth_view = Self::create_depth_view(&device, config.width, config.height);
         let map_gpu = MapGpu::new(
             &device,
             &queue,
             format,
+            &self.session.vfs,
             &self.session.map,
             &self.session.world,
+            self.session.style,
         );
+        self.session.style_dirty = false;
         self.camera.aspect = config.width as f32 / config.height.max(1) as f32;
 
         #[cfg(feature = "editor")]
@@ -169,10 +176,26 @@ impl App {
             );
             self.session.province_dirty = false;
         }
+        if self.session.borders_dirty {
+            gpu.map_gpu.rebuild_borders(
+                &gpu.device,
+                &gpu.queue,
+                &self.session.map,
+                &self.session.world,
+            );
+            self.session.borders_dirty = false;
+        }
+        if self.session.style_dirty {
+            gpu.map_gpu.update_style_buffer(&gpu.queue, self.session.style);
+            self.session.style_dirty = false;
+        }
 
         gpu.map_gpu.update_camera(
             &gpu.queue,
             self.camera.view_proj(),
+            self.camera.eye(),
+            self.camera.distance,
+            self.start_instant.elapsed().as_secs_f32(),
             self.session.hovered_province,
             self.session.selected_province,
         );
@@ -226,12 +249,18 @@ impl App {
                 timestamp_writes: None,
                 multiview_mask: None,
             });
-            rpass.set_pipeline(&gpu.map_gpu.terrain_pipeline);
+            // 1. Атмосферный фон (fullscreen triangle без записи глубины).
             rpass.set_bind_group(0, &gpu.map_gpu.bind_group, &[]);
+            rpass.set_pipeline(&gpu.map_gpu.backdrop_pipeline);
+            rpass.draw(0..3, 0..1);
+
+            // 2. Рельеф + матовая юбка диорамы.
+            rpass.set_pipeline(&gpu.map_gpu.terrain_pipeline);
             rpass.set_vertex_buffer(0, gpu.map_gpu.vertex_buffer.slice(..));
             rpass.set_index_buffer(gpu.map_gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             rpass.draw_indexed(0..gpu.map_gpu.index_count, 0, 0..1);
 
+            // 3. Живая вода без сетки.
             rpass.set_pipeline(&gpu.map_gpu.water_pipeline);
             rpass.set_vertex_buffer(0, gpu.map_gpu.water_vertex_buffer.slice(..));
             rpass.set_index_buffer(
@@ -239,6 +268,79 @@ impl App {
                 wgpu::IndexFormat::Uint32,
             );
             rpass.draw_indexed(0..6, 0, 0..1);
+
+            // 4. Процедурная природа (леса и камни, instanced draw calls).
+            if self.session.show_forests || self.session.show_rocks {
+                rpass.set_pipeline(&gpu.map_gpu.prop_pipeline);
+                if self.session.show_forests {
+                    if gpu.map_gpu.conifers.instance_count > 0 {
+                        rpass.set_vertex_buffer(0, gpu.map_gpu.conifers.vertex_buffer.slice(..));
+                        rpass.set_vertex_buffer(1, gpu.map_gpu.conifers.instance_buffer.slice(..));
+                        rpass.set_index_buffer(
+                            gpu.map_gpu.conifers.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        rpass.draw_indexed(
+                            0..gpu.map_gpu.conifers.index_count,
+                            0,
+                            0..gpu.map_gpu.conifers.instance_count,
+                        );
+                    }
+                    if gpu.map_gpu.deciduous.instance_count > 0 {
+                        rpass.set_vertex_buffer(0, gpu.map_gpu.deciduous.vertex_buffer.slice(..));
+                        rpass.set_vertex_buffer(1, gpu.map_gpu.deciduous.instance_buffer.slice(..));
+                        rpass.set_index_buffer(
+                            gpu.map_gpu.deciduous.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        rpass.draw_indexed(
+                            0..gpu.map_gpu.deciduous.index_count,
+                            0,
+                            0..gpu.map_gpu.deciduous.instance_count,
+                        );
+                    }
+                }
+                if self.session.show_rocks && gpu.map_gpu.boulders.instance_count > 0 {
+                    rpass.set_vertex_buffer(0, gpu.map_gpu.boulders.vertex_buffer.slice(..));
+                    rpass.set_vertex_buffer(1, gpu.map_gpu.boulders.instance_buffer.slice(..));
+                    rpass.set_index_buffer(
+                        gpu.map_gpu.boulders.index_buffer.slice(..),
+                        wgpu::IndexFormat::Uint32,
+                    );
+                    rpass.draw_indexed(
+                        0..gpu.map_gpu.boulders.index_count,
+                        0,
+                        0..gpu.map_gpu.boulders.instance_count,
+                    );
+                }
+            }
+
+            // 5. Антиалиаснутые векторные границы держав.
+            if gpu.map_gpu.border_index_count > 0 {
+                rpass.set_pipeline(&gpu.map_gpu.border_pipeline);
+                rpass.set_vertex_buffer(0, gpu.map_gpu.border_vertex_buffer.slice(..));
+                rpass.set_index_buffer(
+                    gpu.map_gpu.border_index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                rpass.draw_indexed(0..gpu.map_gpu.border_index_count, 0, 0..1);
+            }
+
+            // 6. Маркеры центров сухопутных провинций.
+            if self.session.show_markers && gpu.map_gpu.markers.instance_count > 0 {
+                rpass.set_pipeline(&gpu.map_gpu.marker_pipeline);
+                rpass.set_vertex_buffer(0, gpu.map_gpu.markers.vertex_buffer.slice(..));
+                rpass.set_vertex_buffer(1, gpu.map_gpu.markers.instance_buffer.slice(..));
+                rpass.set_index_buffer(
+                    gpu.map_gpu.markers.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                rpass.draw_indexed(
+                    0..gpu.map_gpu.markers.index_count,
+                    0,
+                    0..gpu.map_gpu.markers.instance_count,
+                );
+            }
         }
 
         #[cfg(feature = "editor")]
@@ -312,7 +414,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Железные руины | WASD/колесо/СКМ — камера, ЛКМ — провинция, Space — пауза");
+            .with_title("4X Sandbox | WASD/колесо/СКМ — камера, ЛКМ — провинция, Space — пауза");
         match event_loop.create_window(attrs) {
             Ok(win) => {
                 let win = Arc::new(win);
