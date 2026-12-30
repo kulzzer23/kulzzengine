@@ -218,10 +218,16 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
             let Some(def) = map.definition_of_id(pid) else {
                 continue;
             };
-            if def.is_sea {
+            let p_idx = (pz * w + px) as usize;
+            let raw_h = map.heights[p_idx] as f32;
+            let biome_code = map
+                .biomes
+                .get(p_idx)
+                .copied()
+                .unwrap_or_else(|| terrain_name_to_biome_code(&def.terrain));
+            if biome_code == 0 || (def.is_sea && raw_h <= sea_f + 40.0) {
                 continue;
             }
-            let raw_h = map.heights[(pz * w + px) as usize] as f32;
             let elev_norm = (raw_h - sea_f) / (65535.0 - sea_f).max(1.0);
             if !(0.055..=0.56).contains(&elev_norm) {
                 continue;
@@ -235,12 +241,6 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
             let grove = grove_density(xf, zf);
             let roll = hash_u32(cx, cz, 0x33);
 
-            let p_idx = (pz * w + px) as usize;
-            let biome_code = map
-                .biomes
-                .get(p_idx)
-                .copied()
-                .unwrap_or_else(|| terrain_name_to_biome_code(&def.terrain));
             let (density_thresh, terrain_kind) = match biome_code {
                 BIOME_PLAINS => (0.43, 0u8),
                 BIOME_HILLS => (0.41, 1u8),
@@ -348,22 +348,22 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
             let Some(def) = map.definition_of_id(pid) else {
                 continue;
             };
-            if def.is_sea {
+            let p_idx = (pz * w + px) as usize;
+            let raw_h = map.heights[p_idx] as f32;
+            let biome_code = map
+                .biomes
+                .get(p_idx)
+                .copied()
+                .unwrap_or_else(|| terrain_name_to_biome_code(&def.terrain));
+            if biome_code == 0 || (def.is_sea && raw_h <= sea_f + 40.0) {
                 continue;
             }
-            let raw_h = map.heights[(pz * w + px) as usize] as f32;
             let elev_norm = (raw_h - sea_f) / (65535.0 - sea_f).max(1.0);
             if !(0.055..=0.72).contains(&elev_norm) {
                 continue;
             }
             let n = sample_world_normal(&map.heights, w, h, map.sea_level, xf, zf, 1.5);
             let slope = 1.0 - n.y;
-            let p_idx = (pz * w + px) as usize;
-            let biome_code = map
-                .biomes
-                .get(p_idx)
-                .copied()
-                .unwrap_or_else(|| terrain_name_to_biome_code(&def.terrain));
             let is_mountain = biome_code == BIOME_MOUNTAINS;
             let foothill = elev_norm > 0.34 && slope > 0.14;
             if !(is_mountain || slope > 0.20 || foothill) {

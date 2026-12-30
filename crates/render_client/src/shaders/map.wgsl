@@ -308,41 +308,41 @@ fn grove_density_wgsl(xz: vec2<f32>) -> f32 {
     return clamp(n1 * 0.72 + n2 * 0.28, 0.0, 1.0);
 }
 
-// 4-tap (2×2) билинейные веса пиксельных биомов с лёгким noise warp (без ступенек!).
+// Гладкое 5×5 гауссово смешивание пиксельных биомов с мягким noise warp (без пиксельной лесенки!).
 // Возвращает (w_plains, w_hills, w_mountains, w_swamp).
-fn sample_biome_weights_bilinear(uv: vec2<f32>, world_xz: vec2<f32>, fallback_code: u32) -> vec4<f32> {
+fn sample_biome_weights_smooth(uv: vec2<f32>, world_xz: vec2<f32>, fallback_code: u32) -> vec4<f32> {
     let wf = f32(u_cam.map_width);
     let hf = f32(u_cam.map_height);
     let max_x = i32(u_cam.map_width) - 1;
     let max_y = i32(u_cam.map_height) - 1;
 
-    // Органическое искривление края покраски на ~1.1 px.
-    let warp_x = (vnoise2(world_xz * 0.22, 0xB101u) - 0.5) * 2.2;
-    let warp_y = (vnoise2(world_xz * 0.22 + vec2<f32>(11.7, -5.3), 0xB202u) - 0.5) * 2.2;
-    let fx = clamp(uv.x * wf - 0.5 + warp_x, 0.0, f32(max_x));
-    let fy = clamp(uv.y * hf - 0.5 + warp_y, 0.0, f32(max_y));
-    let x0 = i32(floor(fx));
-    let y0 = i32(floor(fy));
-    let x1 = min(x0 + 1, max_x);
-    let y1 = min(y0 + 1, max_y);
-    let tx = fx - floor(fx);
-    let ty = fy - floor(fy);
-
-    let b00 = textureLoad(t_biomes, vec2<i32>(x0, y0), 0).r;
-    let b10 = textureLoad(t_biomes, vec2<i32>(x1, y0), 0).r;
-    let b01 = textureLoad(t_biomes, vec2<i32>(x0, y1), 0).r;
-    let b11 = textureLoad(t_biomes, vec2<i32>(x1, y1), 0).r;
+    // Двухчастотное органическое искривление края покраски на ~1.6 px.
+    let warp_x = (vnoise2(world_xz * 0.18, 0xB101u) * 0.70
+        + vnoise2(world_xz * 0.42 + vec2<f32>(3.1, -4.7), 0xB303u) * 0.30 - 0.5) * 3.2;
+    let warp_y = (vnoise2(world_xz * 0.18 + vec2<f32>(11.7, -5.3), 0xB202u) * 0.70
+        + vnoise2(world_xz * 0.42 + vec2<f32>(-6.2, 8.9), 0xB404u) * 0.30 - 0.5) * 3.2;
+    let fx = uv.x * wf + warp_x;
+    let fy = uv.y * hf + warp_y;
+    let cx = i32(floor(fx));
+    let cy = i32(floor(fy));
+    let sub_x = fx - floor(fx) - 0.5;
+    let sub_y = fy - floor(fy) - 0.5;
 
     var weights = vec4<f32>(0.0);
-    let w00 = (1.0 - tx) * (1.0 - ty);
-    let w10 = tx * (1.0 - ty);
-    let w01 = (1.0 - tx) * ty;
-    let w11 = tx * ty;
-
-    if (b00 == 1u) { weights.x += w00; } else if (b00 == 2u) { weights.y += w00; } else if (b00 == 3u) { weights.z += w00; } else if (b00 == 4u) { weights.w += w00; }
-    if (b10 == 1u) { weights.x += w10; } else if (b10 == 2u) { weights.y += w10; } else if (b10 == 3u) { weights.z += w10; } else if (b10 == 4u) { weights.w += w10; }
-    if (b01 == 1u) { weights.x += w01; } else if (b01 == 2u) { weights.y += w01; } else if (b01 == 3u) { weights.z += w01; } else if (b01 == 4u) { weights.w += w01; }
-    if (b11 == 1u) { weights.x += w11; } else if (b11 == 2u) { weights.y += w11; } else if (b11 == 3u) { weights.z += w11; } else if (b11 == 4u) { weights.w += w11; }
+    for (var dy = -2; dy <= 2; dy = dy + 1) {
+        for (var dx = -2; dx <= 2; dx = dx + 1) {
+            let ddx = f32(dx) - sub_x;
+            let ddy = f32(dy) - sub_y;
+            let w = exp(-(ddx * ddx + ddy * ddy) * 0.32);
+            let sx = clamp(cx + dx, 0, max_x);
+            let sy = clamp(cy + dy, 0, max_y);
+            let b = textureLoad(t_biomes, vec2<i32>(sx, sy), 0).r;
+            if (b == 1u) { weights.x += w; }
+            else if (b == 2u) { weights.y += w; }
+            else if (b == 3u) { weights.z += w; }
+            else if (b == 4u) { weights.w += w; }
+        }
+    }
 
     let total = weights.x + weights.y + weights.z + weights.w;
     if (total < 0.001) {
@@ -518,7 +518,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
     let cloud = cloud_shadow(in.world_pos.xz, u_cam.elapsed_secs);
 
-    if (is_sea) {
+    let is_pixel_water = (is_sea && h_raw <= sea_f + 40.0) || (h_raw < sea_f - 40.0);
+    if (is_pixel_water) {
         let depth = clamp((sea_f - h_raw) / max(sea_f, 1.0), 0.0, 1.0);
         albedo_lin = mix(vec3<f32>(0.025, 0.11, 0.15), vec3<f32>(0.004, 0.018, 0.044), pow(depth, 0.72));
         spec_weight = 0.01;
@@ -550,8 +551,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let granite = vec3<f32>(0.050, 0.053, 0.060);
         let rock_col = mix(s_rock.rgb * 0.54, granite, 0.56) * strata_band;
 
-        // Узкая чистая пляжная кромка + плавные веса пиксельных биомов из t_biomes.
-        let bw = sample_biome_weights_bilinear(in.uv, in.world_pos.xz, terrain);
+        // Узкая чистая пляжная кромка + гладкие 5×5 веса пиксельных биомов из t_biomes.
+        let bw = sample_biome_weights_smooth(in.uv, in.world_pos.xz, terrain);
         let shore_col = mix(s_shore.rgb, vec3<f32>(0.30, 0.25, 0.17), 0.42);
         let shore_w = (1.0 - smoothstep(0.0, 620.0, max(h_raw - sea_f, 0.0))) * 1.45;
         let rock_w = smoothstep(0.16, 0.38, slope) * 2.5

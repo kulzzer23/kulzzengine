@@ -75,6 +75,7 @@ const BRUSH_RING_VERTICES: usize = BRUSH_RING_SEGMENTS * 6;
 struct BrushRingKey {
     center_bits: Option<(u32, u32)>,
     radius_bits: u32,
+    is_square: bool,
     color_bits: [u32; 4],
 }
 
@@ -1318,19 +1319,21 @@ impl MapGpu {
             create_instanced_prop_mesh(device, "markers", &mv, &mi, &props_data.markers);
     }
 
-    /// Обновляет 3D-кольцо индикатора кисти по рельефу (или скрывает при `center = None`).
-    /// Повторные вызовы с теми же позицией/радиусом/цветом не пересчитывают вершины и не пишут в GPU.
+    /// Обновляет 3D-индикатор кисти по рельефу (круг или квадрат; скрывает при `center = None`).
+    /// Повторные вызовы с теми же позицией/радиусом/формой/цветом не пересчитывают вершины и не пишут в GPU.
     #[cfg(feature = "editor")]
     pub fn update_brush_ring(
         &mut self,
         queue: &wgpu::Queue,
         center: Option<(f32, f32)>,
         radius: f32,
+        is_square: bool,
         color: [f32; 4],
     ) {
         let key = BrushRingKey {
             center_bits: center.map(|(x, z)| (x.to_bits(), z.to_bits())),
             radius_bits: radius.to_bits(),
+            is_square,
             color_bits: [
                 color[0].to_bits(),
                 color[1].to_bits(),
@@ -1354,39 +1357,55 @@ impl MapGpu {
         let mw = self.map_width;
         let mh = self.map_height;
         let mut verts = Vec::with_capacity(BRUSH_RING_VERTICES);
-        for i in 0..BRUSH_RING_SEGMENTS {
-            let a0 = (i as f32 / BRUSH_RING_SEGMENTS as f32) * std::f32::consts::TAU;
-            let a1 = ((i + 1) as f32 / BRUSH_RING_SEGMENTS as f32) * std::f32::consts::TAU;
-            let (s0, c0) = a0.sin_cos();
-            let (s1, c1) = a1.sin_cos();
-
-            let p0_in = [cx + c0 * r_in, cz + s0 * r_in];
-            let p0_out = [cx + c0 * r_out, cz + s0 * r_out];
-            let p1_in = [cx + c1 * r_in, cz + s1 * r_in];
-            let p1_out = [cx + c1 * r_out, cz + s1 * r_out];
-
-            let sample_pt = |p: [f32; 2]| -> BrushVertex {
-                let y = sample_visual_height_y(
-                    &self.smoothed_heights,
-                    mw,
-                    mh,
-                    self.sea_level,
-                    p[0],
-                    p[1],
-                )
-                .max(self.sea_y)
-                    + 0.75;
-                BrushVertex {
-                    pos: [p[0], y, p[1]],
-                    color,
+        let sample_pt = |p: [f32; 2]| -> BrushVertex {
+            let y = sample_visual_height_y(
+                &self.smoothed_heights,
+                mw,
+                mh,
+                self.sea_level,
+                p[0],
+                p[1],
+            )
+            .max(self.sea_y)
+                + 0.75;
+            BrushVertex {
+                pos: [p[0], y, p[1]],
+                color,
+            }
+        };
+        if is_square {
+            let segs_per_side = BRUSH_RING_SEGMENTS / 4;
+            for side in 0..4usize {
+                for j in 0..segs_per_side {
+                    let t0 = -1.0 + 2.0 * (j as f32 / segs_per_side as f32);
+                    let t1 = -1.0 + 2.0 * ((j + 1) as f32 / segs_per_side as f32);
+                    let pt = |t: f32, rad: f32| -> [f32; 2] {
+                        match side {
+                            0 => [cx + t * rad, cz - rad],
+                            1 => [cx + rad, cz + t * rad],
+                            2 => [cx - t * rad, cz + rad],
+                            _ => [cx - rad, cz - t * rad],
+                        }
+                    };
+                    let v0i = sample_pt(pt(t0, r_in));
+                    let v0o = sample_pt(pt(t0, r_out));
+                    let v1i = sample_pt(pt(t1, r_in));
+                    let v1o = sample_pt(pt(t1, r_out));
+                    verts.extend_from_slice(&[v0i, v0o, v1i, v1i, v0o, v1o]);
                 }
-            };
-
-            let v0i = sample_pt(p0_in);
-            let v0o = sample_pt(p0_out);
-            let v1i = sample_pt(p1_in);
-            let v1o = sample_pt(p1_out);
-            verts.extend_from_slice(&[v0i, v0o, v1i, v1i, v0o, v1o]);
+            }
+        } else {
+            for i in 0..BRUSH_RING_SEGMENTS {
+                let a0 = (i as f32 / BRUSH_RING_SEGMENTS as f32) * std::f32::consts::TAU;
+                let a1 = ((i + 1) as f32 / BRUSH_RING_SEGMENTS as f32) * std::f32::consts::TAU;
+                let (s0, c0) = a0.sin_cos();
+                let (s1, c1) = a1.sin_cos();
+                let v0i = sample_pt([cx + c0 * r_in, cz + s0 * r_in]);
+                let v0o = sample_pt([cx + c0 * r_out, cz + s0 * r_out]);
+                let v1i = sample_pt([cx + c1 * r_in, cz + s1 * r_in]);
+                let v1o = sample_pt([cx + c1 * r_out, cz + s1 * r_out]);
+                verts.extend_from_slice(&[v0i, v0o, v1i, v1i, v0o, v1o]);
+            }
         }
         queue.write_buffer(&self.brush_vertex_buffer, 0, bytemuck::cast_slice(&verts));
         self.brush_vertex_count = verts.len() as u32;

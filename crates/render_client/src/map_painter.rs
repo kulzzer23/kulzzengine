@@ -60,12 +60,38 @@ impl HeightBrushMode {
     }
 }
 
+/// Форма кисти Map Painter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BrushShape {
+    #[default]
+    Circle,
+    SoftNoise,
+    Square,
+    Scatter,
+}
+
+impl BrushShape {
+    pub const ALL: [Self; 4] = [Self::Circle, Self::SoftNoise, Self::Square, Self::Scatter];
+
+    pub const fn label_ru(self) -> &'static str {
+        match self {
+            Self::Circle => "Круг",
+            Self::SoftNoise => "Шум",
+            Self::Square => "Квадрат",
+            Self::Scatter => "Брызги",
+        }
+    }
+}
+
 /// Настройки кисти Map Painter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapBrushSettings {
     pub tool: PaintTool,
+    pub shape: BrushShape,
     pub radius_px: f32,
     pub strength: f32,
+    /// Жёсткость края кисти (`0.05` — очень мягкий край, `1.0` — жёсткий край).
+    pub hardness: f32,
     pub active_owner_id: u16,
     pub active_terrain: String,
     pub active_province_id: u16,
@@ -78,8 +104,10 @@ impl Default for MapBrushSettings {
     fn default() -> Self {
         Self {
             tool: PaintTool::Select,
-            radius_px: 12.0,
+            shape: BrushShape::SoftNoise,
+            radius_px: 14.0,
             strength: 0.35,
+            hardness: 0.45,
             active_owner_id: 1,
             active_terrain: "plains".to_string(),
             active_province_id: 1,
@@ -503,6 +531,75 @@ fn smoothstep01(t: f32) -> f32 {
     c * c * (3.0 - 2.0 * c)
 }
 
+#[inline]
+fn brush_hash(x: u32, y: u32, salt: u32) -> f32 {
+    let mut h = x.wrapping_mul(374_761_393);
+    h = h.wrapping_add(y.wrapping_mul(668_265_263));
+    h = h.wrapping_add(salt.wrapping_mul(2_147_483_647));
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    h ^= h >> 16;
+    (h & 0x00FF_FFFF) as f32 / 16_777_215.0
+}
+
+fn brush_vnoise(x: f32, y: f32, salt: u32) -> f32 {
+    let ix = x.floor() as i32;
+    let iy = y.floor() as i32;
+    let fx = smoothstep01(x - x.floor());
+    let fy = smoothstep01(y - y.floor());
+    let n00 = brush_hash(ix as u32, iy as u32, salt);
+    let n10 = brush_hash((ix + 1) as u32, iy as u32, salt);
+    let n01 = brush_hash(ix as u32, (iy + 1) as u32, salt);
+    let n11 = brush_hash((ix + 1) as u32, (iy + 1) as u32, salt);
+    let nx0 = n00 + (n10 - n00) * fx;
+    let nx1 = n01 + (n11 - n01) * fx;
+    nx0 + (nx1 - nx0) * fy
+}
+
+/// Возвращает вес кисти `[0.0..=1.0]` в точке `(x, y)` относительно центра `(cx, cz)`
+/// с учётом формы (`BrushShape`) и жёсткости края (`hardness`).
+fn sample_brush_weight(x: u32, y: u32, cx: f32, cz: f32, settings: &MapBrushSettings) -> f32 {
+    let r = settings.radius_px.clamp(1.0, 64.0);
+    let hardness = settings.hardness.clamp(0.05, 1.0);
+    let dx = (x as f32 + 0.5) - cx;
+    let dy = (y as f32 + 0.5) - cz;
+    let d_norm = match settings.shape {
+        BrushShape::Square => dx.abs().max(dy.abs()) / r,
+        BrushShape::Circle => (dx * dx + dy * dy).sqrt() / r,
+        BrushShape::SoftNoise => {
+            let base = (dx * dx + dy * dy).sqrt() / r;
+            let n1 = brush_vnoise((x as f32) * 0.22, (y as f32) * 0.22, 0x51A1);
+            let n2 = brush_vnoise((x as f32) * 0.51 + 7.3, (y as f32) * 0.51 - 3.9, 0x77B3);
+            let warp = (n1 * 0.68 + n2 * 0.32 - 0.5) * (0.48 + (1.0 - hardness) * 0.36);
+            base + warp
+        }
+        BrushShape::Scatter => {
+            let base = (dx * dx + dy * dy).sqrt() / r;
+            if base > 1.05 {
+                return 0.0;
+            }
+            let speck = brush_hash(x, y, 0xC0DE);
+            let density = ((1.0 - base) * 1.15).clamp(0.0, 1.0) * settings.strength.clamp(0.15, 1.0);
+            if speck > density {
+                return 0.0;
+            }
+            base
+        }
+    };
+
+    if d_norm >= 1.0 {
+        return 0.0;
+    }
+    if hardness >= 0.99 {
+        return 1.0;
+    }
+    let inner = hardness * 0.85;
+    if d_norm <= inner {
+        1.0
+    } else {
+        smoothstep01(1.0 - (d_norm - inner) / (1.0 - inner).max(1e-4))
+    }
+}
+
 /// Возвращает индекс прямоугольника, задетого кистью с центром `(cx, cz)` и радиусом `radius`.
 fn brush_bounds(cx: f32, cz: f32, radius: f32, width: u32, height: u32) -> Option<DirtyRect> {
     if width == 0 || height == 0 {
@@ -577,30 +674,41 @@ pub fn apply_owner_brush(
     changed
 }
 
-/// Красит пиксельный биом (`map.biomes`) круглой кистью радиусом `radius_px`,
-/// не перекрашивая целиком провинцию.
+/// Красит пиксельный биом (`map.biomes`) выбранной формой кисти и плавным краем.
+/// Когда `lock_sea_land == false`, дополнительно опускает дно (для `sea`) или поднимает сушу
+/// (для сухопутных биомов поверх воды), чтобы изменения сразу отображались через `water.wgsl`!
 pub fn apply_terrain_brush(
     map: &mut LoadedMap,
     cx: f32,
     cz: f32,
     settings: &MapBrushSettings,
     acc: &mut StrokeAccumulator,
-) -> Option<DirtyRect> {
+) -> (Option<DirtyRect>, Option<DirtyRect>) {
     let target_code = terrain_name_to_biome_code(settings.active_terrain.as_str());
     if settings.lock_sea_land && target_code == BIOME_SEA {
-        return None;
+        return (None, None);
     }
-    let bounds = brush_bounds(cx, cz, settings.radius_px, map.width, map.height)?;
-    let r_sq = settings.radius_px.clamp(1.0, 64.0).powi(2);
+    let Some(bounds) = brush_bounds(cx, cz, settings.radius_px * 1.25, map.width, map.height)
+    else {
+        return (None, None);
+    };
     let w = map.width as usize;
-    let mut dirty: Option<DirtyRect> = None;
+    let sea_lvl = map.sea_level;
+    let mut biome_dirty: Option<DirtyRect> = None;
+    let mut height_dirty: Option<DirtyRect> = None;
 
     for y in bounds.y0..bounds.y1 {
-        let dy = (y as f32 + 0.5) - cz;
         for x in bounds.x0..bounds.x1 {
-            let dx = (x as f32 + 0.5) - cx;
-            if dx * dx + dy * dy > r_sq {
+            let weight = sample_brush_weight(x, y, cx, cz, settings);
+            if weight <= 0.0 {
                 continue;
+            }
+            // Мягкий край для дискретных биомов: при мягком крае убираем резкую «тарелку».
+            if weight < 0.45 {
+                let dither = brush_hash(x, y, 0x9E37);
+                if dither > weight * 2.0 {
+                    continue;
+                }
             }
             let idx = (y as usize) * w + (x as usize);
             let pid = map.province_ids[idx];
@@ -610,34 +718,72 @@ pub fn apply_terrain_brush(
             let Some(p_idx) = map.index_of_id(pid) else {
                 continue;
             };
-            let is_sea = map.definitions[p_idx].is_sea;
-            if settings.lock_sea_land && is_sea {
+            let is_sea_prov = map.definitions[p_idx].is_sea;
+            if settings.lock_sea_land && is_sea_prov {
                 continue;
             }
-            let Some(slot) = map.biomes.get_mut(idx) else {
-                continue;
-            };
-            let old_b = *slot;
-            if old_b == target_code {
-                continue;
+            if let Some(slot) = map.biomes.get_mut(idx) {
+                let old_b = *slot;
+                if old_b != target_code {
+                    *slot = target_code;
+                    acc.record_biome(idx, old_b, target_code, pid);
+                    DirtyRect::merge_into(
+                        &mut biome_dirty,
+                        DirtyRect {
+                            x0: x,
+                            y0: y,
+                            x1: x + 1,
+                            y1: y + 1,
+                        },
+                    );
+                }
             }
-            *slot = target_code;
-            acc.record_biome(idx, old_b, target_code, pid);
-            DirtyRect::merge_into(
-                &mut dirty,
-                DirtyRect {
-                    x0: x,
-                    y0: y,
-                    x1: x + 1,
-                    y1: y + 1,
-                },
-            );
+            // При снятой защите суша↔море автоматически двигаем высоту через sea_level,
+            // чтобы вода и острова появлялись мгновенно!
+            if !settings.lock_sea_land
+                && let Some(h_slot) = map.heights.get_mut(idx)
+            {
+                let old_h = *h_slot;
+                let target_h = if target_code == BIOME_SEA {
+                    let desired = sea_lvl.saturating_sub(2_400);
+                    if old_h > desired {
+                        let blended =
+                            old_h as f32 + (desired as f32 - old_h as f32) * (weight * 0.65);
+                        blended.clamp(0.0, 65_535.0).round() as u16
+                    } else {
+                        old_h
+                    }
+                } else {
+                    let desired = sea_lvl.saturating_add(2_200);
+                    if old_h < desired {
+                        let blended =
+                            old_h as f32 + (desired as f32 - old_h as f32) * (weight * 0.65);
+                        blended.clamp(0.0, 65_535.0).round() as u16
+                    } else {
+                        old_h
+                    }
+                };
+                if target_h != old_h {
+                    *h_slot = target_h;
+                    acc.record_height(idx, old_h, target_h);
+                    DirtyRect::merge_into(
+                        &mut height_dirty,
+                        DirtyRect {
+                            x0: x,
+                            y0: y,
+                            x1: x + 1,
+                            y1: y + 1,
+                        },
+                    );
+                }
+            }
         }
     }
-    dirty
+    (biome_dirty, height_dirty)
 }
 
-/// Применяет плавную кисть рельефа (`Raise`/`Lower`/`Smooth`/`Flatten`) с smoothstep-спадом.
+/// Применяет плавную кисть рельефа (`Raise`/`Lower`/`Smooth`/`Flatten`) с выбранной формой
+/// и жёсткостью края.
 pub fn apply_height_brush(
     map: &mut LoadedMap,
     cx: f32,
@@ -646,8 +792,7 @@ pub fn apply_height_brush(
     flatten_target: u16,
     acc: &mut StrokeAccumulator,
 ) -> Option<DirtyRect> {
-    let bounds = brush_bounds(cx, cz, settings.radius_px, map.width, map.height)?;
-    let r = settings.radius_px.clamp(1.0, 64.0);
+    let bounds = brush_bounds(cx, cz, settings.radius_px * 1.25, map.width, map.height)?;
     let strength = settings.strength.clamp(0.01, 1.0);
     let w = map.width as usize;
     let h = map.height as usize;
@@ -673,14 +818,8 @@ pub fn apply_height_brush(
     let mut dirty: Option<DirtyRect> = None;
 
     for y in bounds.y0..bounds.y1 {
-        let dy = (y as f32 + 0.5) - cz;
         for x in bounds.x0..bounds.x1 {
-            let dx = (x as f32 + 0.5) - cx;
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist > r {
-                continue;
-            }
-            let falloff = smoothstep01(1.0 - dist / r);
+            let falloff = sample_brush_weight(x, y, cx, cz, settings);
             if falloff <= 0.0 {
                 continue;
             }
@@ -694,8 +833,6 @@ pub fn apply_height_brush(
                 }
                 HeightBrushMode::Smooth => {
                     if let Some((sx0, sy0, sw, ref buf)) = smooth_snapshot {
-                        let lx = (x as usize) - sx0;
-                        let ly = (y as usize) - sy0;
                         let mut sum = 0.0f32;
                         let mut cnt = 0.0f32;
                         for oy in -1i32..=1 {
@@ -716,7 +853,6 @@ pub fn apply_height_brush(
                                 }
                             }
                         }
-                        let _ = (lx, ly);
                         let avg = if cnt > 0.0 { sum / cnt } else { old_h as f32 };
                         old_h as f32 + (avg - old_h as f32) * (falloff * strength)
                     } else {
@@ -743,7 +879,7 @@ pub fn apply_height_brush(
     dirty
 }
 
-/// Жёсткая целочисленная круглая кисть перерисовки `province_ids` (без сглаживания!).
+/// Кисть перерисовки `province_ids` выбранной формой (без антиалиасинга!).
 pub fn apply_province_pixels_brush(
     map: &mut LoadedMap,
     cx: f32,
@@ -753,16 +889,14 @@ pub fn apply_province_pixels_brush(
 ) -> Option<DirtyRect> {
     let target_pid = settings.active_province_id;
     let target_is_sea = map.definition_of_id(target_pid)?.is_sea;
-    let bounds = brush_bounds(cx, cz, settings.radius_px, map.width, map.height)?;
-    let r_sq = settings.radius_px.clamp(1.0, 64.0).powi(2);
+    let bounds = brush_bounds(cx, cz, settings.radius_px * 1.25, map.width, map.height)?;
     let w = map.width as usize;
     let mut dirty: Option<DirtyRect> = None;
 
     for y in bounds.y0..bounds.y1 {
-        let dy = (y as f32 + 0.5) - cz;
         for x in bounds.x0..bounds.x1 {
-            let dx = (x as f32 + 0.5) - cx;
-            if dx * dx + dy * dy > r_sq {
+            let weight = sample_brush_weight(x, y, cx, cz, settings);
+            if weight < 0.35 {
                 continue;
             }
             let idx = (y as usize) * w + (x as usize);
@@ -1007,7 +1141,9 @@ mod tests {
         let orig_def_terrain = map.definition_of_id(2).unwrap().terrain.clone();
         let settings = MapBrushSettings {
             tool: PaintTool::Terrain,
+            shape: BrushShape::Circle,
             radius_px: 1.5,
+            hardness: 1.0,
             active_terrain: "swamp".to_string(),
             lock_sea_land: true,
             ..Default::default()
@@ -1015,7 +1151,7 @@ mod tests {
 
         let mut acc = StrokeAccumulator::new();
         // Paint right on sea/land border (x=4): sea pixels (x<4) must remain 0!
-        let dirty = apply_terrain_brush(&mut map, 4.2, 8.5, &settings, &mut acc);
+        let (dirty, _h_dirty) = apply_terrain_brush(&mut map, 4.2, 8.5, &settings, &mut acc);
         assert!(dirty.is_some());
         for y in 0..16 {
             for x in 0..4 {
@@ -1058,6 +1194,24 @@ mod tests {
             ..settings
         };
         let mut acc2 = StrokeAccumulator::new();
-        assert!(apply_terrain_brush(&mut map, 7.5, 7.5, &sea_settings, &mut acc2).is_none());
+        let (d2, h2) = apply_terrain_brush(&mut map, 7.5, 7.5, &sea_settings, &mut acc2);
+        assert!(d2.is_none() && h2.is_none());
+
+        // Painting with lock_sea_land=false raises seabed for land biomes on sea
+        // and lowers land below sea_level when painting "sea".
+        let unlock_island = MapBrushSettings {
+            shape: BrushShape::Circle,
+            radius_px: 2.0,
+            hardness: 1.0,
+            active_terrain: "plains".to_string(),
+            lock_sea_land: false,
+            ..settings.clone()
+        };
+        map.heights[8 * 16 + 1] = 10_000;
+        let mut acc3 = StrokeAccumulator::new();
+        let (d3, h3) = apply_terrain_brush(&mut map, 1.5, 8.5, &unlock_island, &mut acc3);
+        assert!(d3.is_some() && h3.is_some());
+        assert!(map.heights[8 * 16 + 1] > 10_000);
+        assert_eq!(map.biomes[8 * 16 + 1], vfs_parser::BIOME_PLAINS);
     }
 }

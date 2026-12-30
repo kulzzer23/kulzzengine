@@ -4,6 +4,7 @@ height = 512
 sea_level = 20000
 provinces_png = "provinces.png"
 heightmap_png = "heightmap.png"
+biomes_png = "biomes.png"
 
 [[provinces]]
 id = 1
@@ -964,7 +965,7 @@ rgb = [
 is_sea = false
 owner_id = 1
 name = "Провинция #54"
-terrain = "plains"
+terrain = "swamp"
 base_tax = 14000
 
 [[provinces]]
