@@ -19,6 +19,9 @@ run:
 run-release:
     cargo run --release -p render_client
 
+git-gui:
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File tools/git_gui.ps1 -RepoPath .
+
 bench:
     cargo bench -p core_sim --bench sim_tick -- --quick
 
