@@ -24,13 +24,13 @@ pub struct LookDevParams {
 impl Default for LookDevParams {
     fn default() -> Self {
         Self {
-            sun_azimuth_deg: 52.0,
-            sun_elevation_deg: 24.0,
-            sun_intensity: 1.35,
-            political_opacity: 0.58,
-            relief_contrast: 1.25,
-            ao_strength: 0.72,
-            fog_strength: 0.26,
+            sun_azimuth_deg: 54.0,
+            sun_elevation_deg: 22.0,
+            sun_intensity: 1.65,
+            political_opacity: 0.52,
+            relief_contrast: 1.35,
+            ao_strength: 0.68,
+            fog_strength: 0.22,
             paper_mode_override: -1.0,
             map_mode: 1,
             show_forests: true,
@@ -164,9 +164,36 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
             }
 
             ui.separator();
-            ui.collapsing("Визуал и свет", |ui| {
+            egui::CollapsingHeader::new("Визуал и свет")
+                .default_open(false)
+                .show(ui, |ui| {
                 let mut ld = snapshot.look_dev;
                 let mut changed = false;
+
+                ui.horizontal(|ui| {
+                    ui.label("Время:");
+                    if ui.button("Утро").clicked() {
+                        ld.sun_azimuth_deg = 28.0;
+                        ld.sun_elevation_deg = 17.0;
+                        ld.sun_intensity = 1.55;
+                        ld.fog_strength = 0.36;
+                        changed = true;
+                    }
+                    if ui.button("День").clicked() {
+                        ld.sun_azimuth_deg = 54.0;
+                        ld.sun_elevation_deg = 24.0;
+                        ld.sun_intensity = 1.65;
+                        ld.fog_strength = 0.22;
+                        changed = true;
+                    }
+                    if ui.button("Закат").clicked() {
+                        ld.sun_azimuth_deg = 232.0;
+                        ld.sun_elevation_deg = 13.0;
+                        ld.sun_intensity = 1.90;
+                        ld.fog_strength = 0.34;
+                        changed = true;
+                    }
+                });
 
                 ui.horizontal(|ui| {
                     ui.label("Режим карты:");
@@ -201,7 +228,7 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
                     .changed();
                 changed |= ui
                     .add(
-                        egui::Slider::new(&mut ld.sun_intensity, 0.4..=2.8)
+                        egui::Slider::new(&mut ld.sun_intensity, 0.4..=3.2)
                             .text("Интенсивность света"),
                     )
                     .changed();
@@ -213,12 +240,12 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
                     .changed();
                 changed |= ui
                     .add(
-                        egui::Slider::new(&mut ld.relief_contrast, 0.2..=2.2)
+                        egui::Slider::new(&mut ld.relief_contrast, 0.2..=2.8)
                             .text("Контраст рельефа"),
                     )
                     .changed();
                 changed |= ui
-                    .add(egui::Slider::new(&mut ld.ao_strength, 0.0..=1.0).text("Сила AO"))
+                    .add(egui::Slider::new(&mut ld.ao_strength, 0.0..=1.2).text("Сила AO"))
                     .changed();
                 changed |= ui
                     .add(

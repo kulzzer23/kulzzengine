@@ -385,11 +385,14 @@ mod tests {
         );
         let props = crate::map_props::generate_map_props(&session.map);
         println!(
-            "border_mesh stats: polylines={} raw_pts={} simp_pts={} segments={} vertices={} triangles={}",
+            "border_mesh stats: polylines={} raw_pts={} simp_pts={} total_seg={} (frontier={}, inner={}, coast={}) vertices={} triangles={}",
             mesh.polyline_count,
             mesh.raw_point_count,
             mesh.simplified_point_count,
             mesh.segment_count,
+            mesh.frontier_segments,
+            mesh.inner_segments,
+            mesh.coast_segments,
             mesh.vertices.len(),
             mesh.indices.len() / 3
         );

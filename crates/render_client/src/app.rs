@@ -269,8 +269,29 @@ impl App {
             );
             rpass.draw_indexed(0..6, 0, 0..1);
 
-            // 4. Процедурная природа (леса и камни, instanced draw calls).
+            // 4. Процедурная природа: сначала контактные тени под кронами/валунами, затем меши.
             if self.session.show_forests || self.session.show_rocks {
+                rpass.set_pipeline(&gpu.map_gpu.shadow_pipeline);
+                rpass.set_vertex_buffer(0, gpu.map_gpu.shadow_quad_vb.slice(..));
+                rpass.set_index_buffer(
+                    gpu.map_gpu.shadow_quad_ib.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                if self.session.show_forests {
+                    if gpu.map_gpu.conifers.instance_count > 0 {
+                        rpass.set_vertex_buffer(1, gpu.map_gpu.conifers.instance_buffer.slice(..));
+                        rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.conifers.instance_count);
+                    }
+                    if gpu.map_gpu.deciduous.instance_count > 0 {
+                        rpass.set_vertex_buffer(1, gpu.map_gpu.deciduous.instance_buffer.slice(..));
+                        rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.deciduous.instance_count);
+                    }
+                }
+                if self.session.show_rocks && gpu.map_gpu.boulders.instance_count > 0 {
+                    rpass.set_vertex_buffer(1, gpu.map_gpu.boulders.instance_buffer.slice(..));
+                    rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.boulders.instance_count);
+                }
+
                 rpass.set_pipeline(&gpu.map_gpu.prop_pipeline);
                 if self.session.show_forests {
                     if gpu.map_gpu.conifers.instance_count > 0 {

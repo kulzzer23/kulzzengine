@@ -46,7 +46,8 @@ struct PropVertexOut {
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) ao_factor: f32,
-    @location(4) local_rad: f32,
+    @location(4) local_uv: vec2<f32>,
+    @location(5) screen_uv: vec2<f32>,
 };
 
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
@@ -62,6 +63,21 @@ fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
     let d = 0.59;
     let e = 0.14;
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn split_tone(c: vec3<f32>) -> vec3<f32> {
+    let lum = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let shadow_tint = vec3<f32>(0.90, 0.96, 1.08);
+    let highlight_tint = vec3<f32>(1.06, 1.01, 0.92);
+    return c * mix(shadow_tint, highlight_tint, smoothstep(0.18, 0.78, lum));
+}
+
+fn cloud_shadow(p: vec2<f32>, t: f32) -> f32 {
+    let q = p * 0.0055 + vec2<f32>(t * 0.022, t * 0.011);
+    let c1 = sin(q.x * 1.3 + cos(q.y * 1.1) * 1.2) * cos(q.y * 1.4 - sin(q.x * 0.9) * 0.8);
+    let c2 = sin(q.x * 2.7 - q.y * 1.9 + t * 0.015) * 0.5;
+    let density = smoothstep(0.22, 0.92, c1 + c2);
+    return mix(1.0, 0.68, density);
 }
 
 fn sun_direction() -> vec3<f32> {
@@ -84,27 +100,39 @@ fn compute_paper_blend() -> f32 {
 @vertex
 fn vs_prop(in: PropVertexIn) -> PropVertexOut {
     let paper_t = compute_paper_blend();
-    // Плавное уменьшение и исчезновение деревьев/камней при переходе в бумажную карту.
     let vis_scale = clamp(1.0 - paper_t * 1.15, 0.0, 1.0);
     let s = in.inst_pos_scale.w * vis_scale;
 
     let ang = in.inst_color_rot.w;
     let ca = cos(ang);
     let sa = sin(ang);
-    let rx = in.pos.x * ca - in.pos.z * sa;
-    let rz = in.pos.x * sa + in.pos.z * ca;
+
+    // Лёгкий естественный наклон и живое покачивание крон на ветру.
+    let height_t = clamp(in.pos.y / 3.2, 0.0, 1.0);
+    let lean = sin(ang * 3.1) * 0.14 * height_t;
+    let wind = sin(u_cam.elapsed_secs * 1.25 + in.inst_pos_scale.x * 0.065 + in.inst_pos_scale.z * 0.055)
+        * 0.16
+        * height_t
+        * height_t;
+
+    let lx = in.pos.x + lean + wind;
+    let lz = in.pos.z + cos(ang * 2.7) * 0.10 * height_t + wind * 0.5;
+    let rx = lx * ca - lz * sa;
+    let rz = lx * sa + lz * ca;
     let nx = in.normal.x * ca - in.normal.z * sa;
     let nz = in.normal.x * sa + in.normal.z * ca;
 
     let world_pos = in.inst_pos_scale.xyz + vec3<f32>(rx * s, in.pos.y * s, rz * s);
+    let clip = u_cam.view_proj * vec4<f32>(world_pos, 1.0);
 
     var out: PropVertexOut;
-    out.clip_pos = u_cam.view_proj * vec4<f32>(world_pos, 1.0);
+    out.clip_pos = clip;
     out.world_pos = world_pos;
     out.normal = normalize(vec3<f32>(nx, in.normal.y, nz));
     out.color = in.inst_color_rot.rgb;
     out.ao_factor = in.ao_factor;
-    out.local_rad = length(in.pos.xz);
+    out.local_uv = in.pos.xz;
+    out.screen_uv = (clip.xy / max(clip.w, 0.0001)) * 0.5 + vec2<f32>(0.5);
     return out;
 }
 
@@ -116,30 +144,89 @@ fn fs_prop(in: PropVertexOut) -> @location(0) vec4<f32> {
     }
 
     let sun_dir = sun_direction();
+    let cloud = cloud_shadow(in.world_pos.xz, u_cam.elapsed_secs);
     let n = normalize(in.normal);
     let ndl = max(dot(n, sun_dir), 0.0);
-    let sun_col = vec3<f32>(1.00, 0.88, 0.72) * u_style.sun_intensity;
-    let sky_fill = vec3<f32>(0.24, 0.34, 0.50);
-    let ground_fill = vec3<f32>(0.10, 0.09, 0.08);
-    let hemi = mix(ground_fill, sky_fill, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * 0.62;
+    let sun_col = vec3<f32>(1.08, 0.85, 0.58) * u_style.sun_intensity;
+    let sky_fill = vec3<f32>(0.16, 0.25, 0.40);
+    let ground_fill = vec3<f32>(0.08, 0.10, 0.07);
+    let hemi = mix(ground_fill, sky_fill, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * 0.92;
 
-    var lit = in.color * (hemi + sun_col * ndl * 0.78) * mix(1.0, in.ao_factor, max(u_style.ao_strength, 0.35));
+    // Лёгкое просвечивание солнца (subsurface glow) через верхушки крон.
+    let view_dir = normalize(u_cam.camera_pos.xyz - in.world_pos);
+    let sss = pow(max(dot(view_dir, -sun_dir), 0.0), 3.0) * 0.22 * clamp(in.ao_factor - 0.5, 0.0, 1.0);
 
+    var lit = in.color
+        * (hemi + sun_col * (ndl * 0.92 * cloud + sss))
+        * mix(1.0, in.ao_factor, clamp(u_style.ao_strength, 0.45, 0.95));
+
+    // Высотный туман + воздушная дымка (синхронно с map.wgsl).
     let frag_dist = length(u_cam.camera_pos.xyz - in.world_pos);
     let fog_density = u_style.fog_strength * 0.0014;
-    let fog_factor = (1.0 - exp(-frag_dist * fog_density)) * (1.0 - paper_t * 0.75);
-    let haze_col = vec3<f32>(0.24, 0.31, 0.42);
-    lit = mix(lit, haze_col, clamp(fog_factor, 0.0, 0.58));
+    let dist_fog = 1.0 - exp(-frag_dist * fog_density);
+    let height_fog = (1.0 - smoothstep(18.0, 72.0, in.world_pos.y)) * (0.45 * u_style.fog_strength);
+    let fog_factor = clamp((dist_fog + height_fog * 0.65) * (1.0 - paper_t * 0.78), 0.0, 0.62);
+    let haze_col = vec3<f32>(0.16, 0.23, 0.34);
+    lit = mix(lit, haze_col, fog_factor);
 
-    let mapped = aces_filmic(lit);
+    var mapped = aces_filmic(lit * 1.12);
+    mapped = split_tone(mapped);
+    let vig = 1.0 - pow(length(in.screen_uv - vec2<f32>(0.5)) * 1.15, 2.2) * 0.22;
+    mapped *= clamp(vig, 0.68, 1.0);
+
     let final_col = select(linear_to_srgb(mapped), mapped, u_style.is_srgb_surface >= 0.5);
     return vec4<f32>(final_col, 1.0);
+}
+
+// Вытянутые направленные тени под деревьями и валунами (смещены от направления солнца).
+@vertex
+fn vs_contact_shadow(in: PropVertexIn) -> PropVertexOut {
+    let paper_t = compute_paper_blend();
+    let vis_scale = clamp(1.0 - paper_t * 1.25, 0.0, 1.0);
+    let s = in.inst_pos_scale.w * vis_scale;
+
+    let sun_dir = sun_direction();
+    let dir_xz = normalize(-sun_dir.xz + vec2<f32>(0.0001, 0.0001));
+    let perp_xz = vec2<f32>(-dir_xz.y, dir_xz.x);
+    let stretch = clamp(1.05 / max(sun_dir.y, 0.26), 1.35, 3.10);
+
+    // Ориентируем теневой эллипс вдоль направления солнечного луча.
+    let lx = in.pos.x;
+    let lz = in.pos.z;
+    let along = lz * stretch * s;
+    let across = lx * 0.88 * s;
+    let offset_xz = dir_xz * (0.95 * stretch * 0.42 * s);
+    let world_xz = in.inst_pos_scale.xz + offset_xz + dir_xz * along + perp_xz * across;
+    let world_pos = vec3<f32>(world_xz.x, in.inst_pos_scale.y + in.pos.y, world_xz.y);
+
+    var out: PropVertexOut;
+    out.clip_pos = u_cam.view_proj * vec4<f32>(world_pos, 1.0);
+    out.world_pos = world_pos;
+    out.normal = vec3<f32>(0.0, 1.0, 0.0);
+    out.color = vec3<f32>(0.008, 0.015, 0.028);
+    out.ao_factor = in.ao_factor;
+    out.local_uv = in.pos.xz / 2.05;
+    out.screen_uv = vec2<f32>(0.5);
+    return out;
+}
+
+@fragment
+fn fs_contact_shadow(in: PropVertexOut) -> @location(0) vec4<f32> {
+    let paper_t = compute_paper_blend();
+    if (paper_t > 0.88) {
+        discard;
+    }
+    let r = length(in.local_uv);
+    let a = (1.0 - smoothstep(0.15, 0.96, r)) * 0.56 * (1.0 - paper_t);
+    if (a < 0.01) {
+        discard;
+    }
+    return vec4<f32>(in.color, a);
 }
 
 @vertex
 fn vs_marker(in: PropVertexIn) -> PropVertexOut {
     let paper_t = compute_paper_blend();
-    // При сильном отдалении маркеры чуть сжимаются, но остаются читаемыми.
     let s = in.inst_pos_scale.w * mix(1.0, 0.78, paper_t);
     let world_pos = in.inst_pos_scale.xyz + vec3<f32>(in.pos.x * s, in.pos.y, in.pos.z * s);
 
@@ -149,27 +236,27 @@ fn vs_marker(in: PropVertexIn) -> PropVertexOut {
     out.normal = vec3<f32>(0.0, 1.0, 0.0);
     out.color = in.inst_color_rot.rgb;
     out.ao_factor = in.ao_factor;
-    out.local_rad = length(in.pos.xz);
+    out.local_uv = in.pos.xz;
+    out.screen_uv = vec2<f32>(0.5);
     return out;
 }
 
 @fragment
 fn fs_marker(in: PropVertexOut) -> @location(0) vec4<f32> {
-    let r = in.local_rad;
-    let aa = max(fwidth(r) * 1.2, 0.04);
+    let r = length(in.local_uv);
+    let aa = max(fwidth(r) * 1.25, 0.045);
     let outer_alpha = 1.0 - smoothstep(0.96 - aa, 0.96 + aa, r);
     if (outer_alpha < 0.02) {
         discard;
     }
 
-    // Тёмная обводка + светлая/латунная сердцевина.
-    let core_mix = 1.0 - smoothstep(0.56 - aa, 0.56 + aa, r);
-    let rim_col = vec3<f32>(0.02, 0.02, 0.025);
+    let core_mix = 1.0 - smoothstep(0.54 - aa, 0.54 + aa, r);
+    let rim_col = vec3<f32>(0.016, 0.016, 0.020);
     let core_col = in.color * 0.72;
     let col = mix(rim_col, core_col, core_mix);
 
     let paper_t = compute_paper_blend();
-    let alpha = outer_alpha * mix(0.92, 0.62, paper_t);
+    let alpha = outer_alpha * mix(0.88, 0.58, paper_t);
 
     let mapped = aces_filmic(col);
     let final_col = select(linear_to_srgb(mapped), mapped, u_style.is_srgb_surface >= 0.5);

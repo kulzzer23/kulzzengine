@@ -2,7 +2,7 @@ use crate::borders::{BorderMeshOptions, BorderVertex, build_border_mesh_for_map}
 use crate::height::{BASE_FLOOR_Y, HEIGHT_SCALE, sample_visual_height_y, sample_world_normal, sea_level_y};
 use crate::map_props::{
     PropInstance, PropVertex, build_boulder_mesh, build_conifer_mesh, build_deciduous_mesh,
-    build_marker_mesh, generate_map_props,
+    build_marker_mesh, build_shadow_quad_mesh, generate_map_props,
 };
 use crate::terrain_textures::{RenderStyleParams, TerrainTexturesGpu};
 use bytemuck::{Pod, Zeroable};
@@ -57,6 +57,7 @@ pub struct MapGpu {
     pub terrain_pipeline: wgpu::RenderPipeline,
     pub water_pipeline: wgpu::RenderPipeline,
     pub border_pipeline: wgpu::RenderPipeline,
+    pub shadow_pipeline: wgpu::RenderPipeline,
     pub prop_pipeline: wgpu::RenderPipeline,
     pub marker_pipeline: wgpu::RenderPipeline,
     pub bind_group: wgpu::BindGroup,
@@ -71,6 +72,8 @@ pub struct MapGpu {
     pub border_vertex_count: u32,
     pub border_segment_count: usize,
     pub border_dist_tex: wgpu::Texture,
+    pub shadow_quad_vb: wgpu::Buffer,
+    pub shadow_quad_ib: wgpu::Buffer,
     pub conifers: InstancedPropMesh,
     pub deciduous: InstancedPropMesh,
     pub boulders: InstancedPropMesh,
@@ -146,6 +149,18 @@ impl MapGpu {
             &border_dist_data,
         );
         let border_dist_view = border_dist_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let (sv, si) = build_shadow_quad_mesh();
+        let shadow_quad_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("contact_shadow_vb"),
+            contents: bytemuck::cast_slice(&sv),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let shadow_quad_ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("contact_shadow_ib"),
+            contents: bytemuck::cast_slice(&si),
+            usage: wgpu::BufferUsages::INDEX,
+        });
 
         let props_data = generate_map_props(map);
         let (cv, ci) = build_conifer_mesh();
@@ -420,7 +435,8 @@ impl MapGpu {
                 1 => Float32x2,
                 2 => Float32,
                 3 => Float32,
-                4 => Float32x4
+                4 => Float32,
+                5 => Float32x4
             ],
         };
 
@@ -551,6 +567,47 @@ impl MapGpu {
             cache: None,
         });
 
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("map_contact_shadow_pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &props_shader,
+                entry_point: Some("vs_contact_shadow"),
+                buffers: &[Some(prop_vertex_layout.clone()), Some(prop_instance_layout.clone())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &props_shader,
+                entry_point: Some("fs_contact_shadow"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: -2,
+                    slope_scale: -1.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let prop_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("map_prop_pipeline"),
             layout: Some(&pipeline_layout),
@@ -634,6 +691,7 @@ impl MapGpu {
             terrain_pipeline,
             water_pipeline,
             border_pipeline,
+            shadow_pipeline,
             prop_pipeline,
             marker_pipeline,
             bind_group,
@@ -648,6 +706,8 @@ impl MapGpu {
             border_vertex_count,
             border_segment_count,
             border_dist_tex,
+            shadow_quad_vb,
+            shadow_quad_ib,
             conifers,
             deciduous,
             boulders,
@@ -750,7 +810,8 @@ impl MapGpu {
     }
 }
 
-/// Строит `R8Unorm`-маску близости к внешней границе державы (`255` на границе → `0` в глубине).
+/// Строит `R8Unorm`-маску близости к **сухопутной внешней границе державы** (`255` на границе → `0` в глубине).
+/// Побережье (суша↔море) получает значительно более мягкую/узкую полосу, чтобы берега дышали.
 fn compute_owner_border_band_mask(
     map: &LoadedMap,
     owners_by_index: &[u16],
@@ -767,8 +828,10 @@ fn compute_owner_border_band_mask(
         }
     }
 
-    let mut dist = vec![u8::MAX; n_px];
-    let mut queue = VecDeque::new();
+    let mut frontier_dist = vec![u8::MAX; n_px];
+    let mut coast_dist = vec![u8::MAX; n_px];
+    let mut q_front = VecDeque::new();
+    let mut q_coast = VecDeque::new();
     for y in 0..h {
         for x in 0..w {
             let idx = y * w + x;
@@ -776,50 +839,73 @@ fn compute_owner_border_band_mask(
             if o == 0 {
                 continue;
             }
-            let is_border = (x > 0 && owner_by_id.get(map.province_ids[idx - 1] as usize).copied().unwrap_or(0) != o)
-                || (x + 1 < w && owner_by_id.get(map.province_ids[idx + 1] as usize).copied().unwrap_or(0) != o)
-                || (y > 0 && owner_by_id.get(map.province_ids[idx - w] as usize).copied().unwrap_or(0) != o)
-                || (y + 1 < h && owner_by_id.get(map.province_ids[idx + w] as usize).copied().unwrap_or(0) != o);
-            if is_border {
-                dist[idx] = 0;
-                queue.push_back(idx);
+            let nbs = [
+                if x > 0 { owner_by_id.get(map.province_ids[idx - 1] as usize).copied().unwrap_or(0) } else { o },
+                if x + 1 < w { owner_by_id.get(map.province_ids[idx + 1] as usize).copied().unwrap_or(0) } else { o },
+                if y > 0 { owner_by_id.get(map.province_ids[idx - w] as usize).copied().unwrap_or(0) } else { o },
+                if y + 1 < h { owner_by_id.get(map.province_ids[idx + w] as usize).copied().unwrap_or(0) } else { o },
+            ];
+            let touches_other_land = nbs.iter().any(|&no| no != 0 && no != o);
+            let touches_sea = nbs.contains(&0);
+            if touches_other_land {
+                frontier_dist[idx] = 0;
+                q_front.push_back(idx);
+            } else if touches_sea {
+                coast_dist[idx] = 0;
+                q_coast.push_back(idx);
             }
         }
     }
 
-    while let Some(idx) = queue.pop_front() {
-        let d = dist[idx];
-        if d >= max_dist {
-            continue;
-        }
-        let nd = d + 1;
-        let x = idx % w;
-        let y = idx / w;
-        let o = owner_by_id.get(map.province_ids[idx] as usize).copied().unwrap_or(0);
-        let nbs = [
-            if x > 0 { Some(idx - 1) } else { None },
-            if x + 1 < w { Some(idx + 1) } else { None },
-            if y > 0 { Some(idx - w) } else { None },
-            if y + 1 < h { Some(idx + w) } else { None },
-        ];
-        for n in nbs.into_iter().flatten() {
-            let no = owner_by_id.get(map.province_ids[n] as usize).copied().unwrap_or(0);
-            if no == o && dist[n] > nd {
-                dist[n] = nd;
-                queue.push_back(n);
+    let bfs = |dist: &mut [u8], queue: &mut VecDeque<usize>, limit: u8| {
+        while let Some(idx) = queue.pop_front() {
+            let d = dist[idx];
+            if d >= limit {
+                continue;
+            }
+            let nd = d + 1;
+            let x = idx % w;
+            let y = idx / w;
+            let o = owner_by_id.get(map.province_ids[idx] as usize).copied().unwrap_or(0);
+            let nbs = [
+                if x > 0 { Some(idx - 1) } else { None },
+                if x + 1 < w { Some(idx + 1) } else { None },
+                if y > 0 { Some(idx - w) } else { None },
+                if y + 1 < h { Some(idx + w) } else { None },
+            ];
+            for n in nbs.into_iter().flatten() {
+                let no = owner_by_id.get(map.province_ids[n] as usize).copied().unwrap_or(0);
+                if no == o && dist[n] > nd {
+                    dist[n] = nd;
+                    queue.push_back(n);
+                }
             }
         }
-    }
+    };
+
+    bfs(&mut frontier_dist, &mut q_front, max_dist);
+    let coast_limit = 9u8;
+    bfs(&mut coast_dist, &mut q_coast, coast_limit);
 
     let md = max_dist.max(1) as f32;
-    dist.into_iter()
-        .map(|d| {
-            if d == u8::MAX || d >= max_dist {
-                0
+    let cd = coast_limit.max(1) as f32;
+    (0..n_px)
+        .map(|i| {
+            let df = frontier_dist[i];
+            let dc = coast_dist[i];
+            let vf = if df == u8::MAX || df >= max_dist {
+                0.0
             } else {
-                let t = 1.0 - (d as f32 / md);
-                ((t * t).clamp(0.0, 1.0) * 255.0).round() as u8
-            }
+                let t = 1.0 - (df as f32 / md);
+                t * t
+            };
+            let vc = if dc == u8::MAX || dc >= coast_limit {
+                0.0
+            } else {
+                let t = 1.0 - (dc as f32 / cd);
+                t * t * 0.36
+            };
+            ((vf.max(vc)).clamp(0.0, 1.0) * 255.0).round() as u8
         })
         .collect()
 }
@@ -879,6 +965,7 @@ fn create_border_buffers(
                 side_dir: [1.0, 0.0],
                 across: 0.0,
                 base_half_width: 0.0,
+                kind: 0.0,
                 color: [0.0, 0.0, 0.0, 0.0],
             }],
             vec![0u32, 0, 0],
@@ -1060,13 +1147,13 @@ fn build_province_gpu_data(
 
 fn owner_palette_color(owner: u16) -> [f32; 4] {
     match owner {
-        // Приглушённая картографическая палитра для тестовых держав 1..=5.
-        1 => [0.27, 0.42, 0.56, 1.0], // сдержанный серо-синий
-        2 => [0.72, 0.56, 0.28, 1.0], // тёплый охристый
-        3 => [0.60, 0.27, 0.26, 1.0], // приглушённый терракотово-бордовый
-        4 => [0.34, 0.50, 0.36, 1.0], // спокойный шалфейно-зелёный
-        5 => [0.51, 0.35, 0.46, 1.0], // мягкий пурпурно-сливовый
-        _ => [0.48, 0.48, 0.48, 1.0],
+        // Благородная приглушённая картографическая палитра (без кислотно-пастельных тонов).
+        1 => [0.24, 0.37, 0.50, 1.0], // сдержанный берлинский серо-синий
+        2 => [0.58, 0.45, 0.26, 1.0], // старая бронза / спокойная охра
+        3 => [0.54, 0.24, 0.23, 1.0], // глубокий бордово-терракотовый
+        4 => [0.30, 0.44, 0.31, 1.0], // спокойный хвойно-шалфейный
+        5 => [0.43, 0.31, 0.40, 1.0], // приглушённый дымчато-сливовый
+        _ => [0.45, 0.45, 0.45, 1.0],
     }
 }
 

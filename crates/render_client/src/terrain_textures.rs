@@ -48,13 +48,13 @@ pub struct RenderStyleParams {
 impl Default for RenderStyleParams {
     fn default() -> Self {
         Self {
-            sun_azimuth: 52.0_f32.to_radians(),
-            sun_elevation: 24.0_f32.to_radians(),
-            sun_intensity: 1.35,
-            political_opacity: 0.58,
-            relief_contrast: 1.25,
-            ao_strength: 0.72,
-            fog_strength: 0.26,
+            sun_azimuth: 54.0_f32.to_radians(),
+            sun_elevation: 22.0_f32.to_radians(),
+            sun_intensity: 1.65,
+            political_opacity: 0.52,
+            relief_contrast: 1.35,
+            ao_strength: 0.68,
+            fog_strength: 0.22,
             paper_map_start_dist: 760.0,
             paper_map_full_dist: 1380.0,
             paper_map_blend_override: -1.0,
@@ -97,10 +97,10 @@ impl RenderStyleParams {
     pub fn apply_look_dev(&mut self, ld: editor_ui::LookDevParams) {
         self.sun_azimuth = ld.sun_azimuth_deg.clamp(0.0, 360.0).to_radians();
         self.sun_elevation = ld.sun_elevation_deg.clamp(8.0, 78.0).to_radians();
-        self.sun_intensity = ld.sun_intensity.clamp(0.4, 2.8);
+        self.sun_intensity = ld.sun_intensity.clamp(0.4, 3.2);
         self.political_opacity = ld.political_opacity.clamp(0.0, 1.0);
-        self.relief_contrast = ld.relief_contrast.clamp(0.2, 2.2);
-        self.ao_strength = ld.ao_strength.clamp(0.0, 1.0);
+        self.relief_contrast = ld.relief_contrast.clamp(0.2, 2.8);
+        self.ao_strength = ld.ao_strength.clamp(0.0, 1.2);
         self.fog_strength = ld.fog_strength.clamp(0.0, 1.0);
         self.paper_map_blend_override = ld.paper_mode_override;
         self.map_mode = (ld.map_mode.min(2)) as f32;

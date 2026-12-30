@@ -11,7 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use std::collections::BTreeMap;
 use vfs_parser::LoadedMap;
 
-/// Вершина ленты векторных границ (44 байта → кратно 4, выровнены поля для GPU).
+/// Вершина ленты векторных границ (48 байт = `12 * f32`, кратно 16).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct BorderVertex {
@@ -19,6 +19,8 @@ pub struct BorderVertex {
     pub side_dir: [f32; 2],
     pub across: f32,
     pub base_half_width: f32,
+    /// `1.0` = внутренняя граница провинций, `2.0` = берег, `3.0` = внешняя граница держав.
+    pub kind: f32,
     pub color: [f32; 4],
 }
 
@@ -28,6 +30,9 @@ pub struct BorderMesh {
     pub vertices: Vec<BorderVertex>,
     pub indices: Vec<u32>,
     pub segment_count: usize,
+    pub frontier_segments: usize,
+    pub inner_segments: usize,
+    pub coast_segments: usize,
     pub polyline_count: usize,
     pub raw_point_count: usize,
     pub simplified_point_count: usize,
@@ -36,9 +41,11 @@ pub struct BorderMesh {
 /// Настройки построения и сглаживания векторных границ.
 #[derive(Clone, Copy, Debug)]
 pub struct BorderMeshOptions {
-    /// Базовая полуширина сухопутной границы держав (в мировых единицах при базовом зуме).
+    /// Базовая полуширина внешней границы держав (суша↔суша, разные `owner_id`).
     pub land_half_width: f32,
-    /// Базовая полуширина береговой линии державы (земля↔море).
+    /// Базовая полуширина тонкой внутренней границы провинций одного владельца.
+    pub inner_half_width: f32,
+    /// Базовая полуширина деликатной картографической линии берега (суша↔море).
     pub coast_half_width: f32,
     /// Смещение по высоте `+eps` над рельефом для защиты от утопания в диагоналях склонов.
     pub y_offset: f32,
@@ -50,24 +57,28 @@ pub struct BorderMeshOptions {
     pub sea_level: u16,
     /// Мировая высота уровня моря.
     pub sea_y: f32,
-    /// Цвет межгосударственной сухопутной границы (sRGB).
+    /// Цвет внешней границы держав (sRGB).
     pub land_color: [f32; 4],
-    /// Цвет прибрежной линии державы (sRGB).
+    /// Цвет внутренней границы провинций одного владельца (sRGB).
+    pub inner_color: [f32; 4],
+    /// Цвет деликатной береговой линии (sRGB).
     pub coast_color: [f32; 4],
 }
 
 impl BorderMeshOptions {
     pub fn for_map(sea_level: u16, sea_y: f32) -> Self {
         Self {
-            land_half_width: 1.05,
-            coast_half_width: 0.62,
-            y_offset: 0.42,
+            land_half_width: 0.92,
+            inner_half_width: 0.40,
+            coast_half_width: 0.36,
+            y_offset: 0.48,
             rdp_epsilon: 0.45,
             chaikin_iters: 2,
             sea_level,
             sea_y,
-            land_color: [0.09, 0.08, 0.07, 0.96],
-            coast_color: [0.10, 0.16, 0.19, 0.72],
+            land_color: [0.07, 0.06, 0.06, 0.88],
+            inner_color: [0.16, 0.14, 0.12, 0.38],
+            coast_color: [0.12, 0.19, 0.22, 0.22],
         }
     }
 }
@@ -75,10 +86,12 @@ impl BorderMeshOptions {
 /// Тип ребра границы в `Marching Squares`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BorderKind {
-    /// Береговая граница: суша (владелец > 0) ↔ море.
-    Coast = 1,
-    /// Сухопутная межгосударственная граница: владелец A ≠ владелец B (оба на суше).
-    LandFrontier = 2,
+    /// Внутренняя граница между двумя сухопутными провинциями одного владельца.
+    InnerProvince = 1,
+    /// Деликатная береговая линия: суша (владелец > 0) ↔ море.
+    Coast = 2,
+    /// Внешняя сухопутная граница держав: владелец A ≠ владелец B (оба на суше).
+    LandFrontier = 3,
 }
 
 /// Сшитая полилиния в мировых координатах `(x, z)`.
@@ -151,15 +164,21 @@ pub fn build_border_mesh(
         ..Default::default()
     };
 
-    // Сначала береговая кромка, затем поверх — контрастные сухопутные границы держав.
-    for pass_kind in [BorderKind::Coast, BorderKind::LandFrontier] {
+    // Порядок слоёв: тонкие внутренние границы → деликатный берег → чёткие внешние границы держав.
+    for pass_kind in [
+        BorderKind::InnerProvince,
+        BorderKind::Coast,
+        BorderKind::LandFrontier,
+    ] {
         let (half_w, color) = match pass_kind {
+            BorderKind::InnerProvince => (opts.inner_half_width, opts.inner_color),
             BorderKind::Coast => (opts.coast_half_width, opts.coast_color),
             BorderKind::LandFrontier => (opts.land_half_width, opts.land_color),
         };
         if half_w <= 1e-4 {
             continue;
         }
+        let before = mesh.segment_count;
         for pl in &polylines {
             if pl.kind != pass_kind {
                 continue;
@@ -173,9 +192,16 @@ pub fn build_border_mesh(
                 half_w,
                 opts.y_offset,
                 opts.sea_y,
+                pass_kind as u32 as f32,
                 color,
                 &mut mesh,
             );
+        }
+        let added = mesh.segment_count - before;
+        match pass_kind {
+            BorderKind::InnerProvince => mesh.inner_segments += added,
+            BorderKind::Coast => mesh.coast_segments += added,
+            BorderKind::LandFrontier => mesh.frontier_segments += added,
         }
     }
 
@@ -202,30 +228,30 @@ pub fn extract_simplify_and_smooth_borders(
         return (Vec::new(), 0, 0);
     }
 
-    let lookup_cell = |x: usize, y: usize| -> (u16, bool) {
-        let pid = province_ids[y * w + x] as usize;
-        let is_sea = is_sea_by_id.get(pid).copied().unwrap_or(true);
+    let lookup_cell = |x: usize, y: usize| -> (u16, u16, bool) {
+        let pid = province_ids[y * w + x];
+        let is_sea = is_sea_by_id.get(pid as usize).copied().unwrap_or(true);
         let owner = if is_sea {
             0
         } else {
-            owner_by_id.get(pid).copied().unwrap_or(0)
+            owner_by_id.get(pid as usize).copied().unwrap_or(0)
         };
-        (owner, is_sea)
+        (pid, owner, is_sea)
     };
 
     let mut segments: BTreeMap<(QPoint, QPoint), BorderKind> = BTreeMap::new();
 
     for y in 0..(h - 1) {
         for x in 0..(w - 1) {
-            let (o0, s0) = lookup_cell(x, y); // TL
-            let (o1, s1) = lookup_cell(x + 1, y); // TR
-            let (o2, s2) = lookup_cell(x + 1, y + 1); // BR
-            let (o3, s3) = lookup_cell(x, y + 1); // BL
+            let (p0, o0, s0) = lookup_cell(x, y); // TL
+            let (p1, o1, s1) = lookup_cell(x + 1, y); // TR
+            let (p2, o2, s2) = lookup_cell(x + 1, y + 1); // BR
+            let (p3, o3, s3) = lookup_cell(x, y + 1); // BL
 
             if s0 && s1 && s2 && s3 {
                 continue;
             }
-            if !s0 && !s1 && !s2 && !s3 && o0 == o1 && o1 == o2 && o2 == o3 {
+            if !s0 && !s1 && !s2 && !s3 && p0 == p1 && p1 == p2 && p2 == p3 {
                 continue;
             }
 
@@ -235,12 +261,6 @@ pub fn extract_simplify_and_smooth_borders(
                 continue;
             }
 
-            let default_kind = if unique_land_owners.0 >= 2 {
-                BorderKind::LandFrontier
-            } else {
-                BorderKind::Coast
-            };
-
             let cx = (x as i32) * 2 + 1;
             let cy = (y as i32) * 2 + 1;
             let top = (cx + 1, cy);
@@ -248,41 +268,74 @@ pub fn extract_simplify_and_smooth_borders(
             let bottom = (cx + 1, cy + 2);
             let left = (cx, cy + 1);
 
-            for owner in unique_land_owners.1.into_iter().take(unique_land_owners.0) {
-                let mut mask = 0u8;
-                if !s0 && o0 == owner {
-                    mask |= 8;
-                }
-                if !s1 && o1 == owner {
-                    mask |= 4;
-                }
-                if !s2 && o2 == owner {
-                    mask |= 2;
-                }
-                if !s3 && o3 == owner {
-                    mask |= 1;
-                }
-
-                let edge_kind = if has_sea && unique_land_owners.0 >= 2 {
-                    classify_cell_kind_for_owner(mask, [s0, s1, s2, s3])
-                } else {
-                    default_kind
-                };
-
-                let pairs = marching_squares_segments(mask, top, right, bottom, left);
-                for (a, b) in pairs {
-                    if a == b {
-                        continue;
+            // 1. Внешние границы держав (разные owner_id) и береговая кромка (суша↔море).
+            let default_kind = if unique_land_owners.0 >= 2 {
+                BorderKind::LandFrontier
+            } else {
+                BorderKind::Coast
+            };
+            if unique_land_owners.0 >= 2 || has_sea {
+                for owner in unique_land_owners.1.into_iter().take(unique_land_owners.0) {
+                    let mut mask = 0u8;
+                    if !s0 && o0 == owner {
+                        mask |= 8;
                     }
-                    let key = canonical_edge(a, b);
-                    segments
-                        .entry(key)
-                        .and_modify(|k| {
-                            if edge_kind > *k {
-                                *k = edge_kind;
-                            }
-                        })
-                        .or_insert(edge_kind);
+                    if !s1 && o1 == owner {
+                        mask |= 4;
+                    }
+                    if !s2 && o2 == owner {
+                        mask |= 2;
+                    }
+                    if !s3 && o3 == owner {
+                        mask |= 1;
+                    }
+                    let edge_kind = if has_sea && unique_land_owners.0 >= 2 {
+                        classify_cell_kind_for_owner(mask, [s0, s1, s2, s3])
+                    } else {
+                        default_kind
+                    };
+                    for (a, b) in marching_squares_segments(mask, top, right, bottom, left) {
+                        if a == b {
+                            continue;
+                        }
+                        let key = canonical_edge(a, b);
+                        segments
+                            .entry(key)
+                            .and_modify(|k| {
+                                if edge_kind > *k {
+                                    *k = edge_kind;
+                                }
+                            })
+                            .or_insert(edge_kind);
+                    }
+                }
+            }
+
+            // 2. Внутренние границы провинций (обе суша, один владелец, разные province_id).
+            let unique_land_provs = collect_unique_provs([p0, p1, p2, p3], [s0, s1, s2, s3]);
+            if unique_land_provs.0 >= 2 {
+                for prov in unique_land_provs.1.into_iter().take(unique_land_provs.0) {
+                    let mut mask = 0u8;
+                    if !s0 && p0 == prov {
+                        mask |= 8;
+                    }
+                    if !s1 && p1 == prov {
+                        mask |= 4;
+                    }
+                    if !s2 && p2 == prov {
+                        mask |= 2;
+                    }
+                    if !s3 && p3 == prov {
+                        mask |= 1;
+                    }
+                    for (a, b) in marching_squares_segments(mask, top, right, bottom, left) {
+                        if a == b {
+                            continue;
+                        }
+                        let key = canonical_edge(a, b);
+                        // Не понижаем уже записанное внешнее ребро или берег.
+                        segments.entry(key).or_insert(BorderKind::InnerProvince);
+                    }
                 }
             }
         }
@@ -292,7 +345,11 @@ pub fn extract_simplify_and_smooth_borders(
     let mut raw_points_total = 0usize;
     let mut simplified_points_total = 0usize;
 
-    for target_kind in [BorderKind::Coast, BorderKind::LandFrontier] {
+    for target_kind in [
+        BorderKind::InnerProvince,
+        BorderKind::Coast,
+        BorderKind::LandFrontier,
+    ] {
         let mut adj: BTreeMap<QPoint, Vec<QPoint>> = BTreeMap::new();
         let mut edges: BTreeMap<(QPoint, QPoint), bool> = BTreeMap::new();
 
@@ -379,6 +436,22 @@ pub fn extract_simplify_and_smooth_borders(
 #[inline]
 fn canonical_edge(a: QPoint, b: QPoint) -> (QPoint, QPoint) {
     if a < b { (a, b) } else { (b, a) }
+}
+
+fn collect_unique_provs(provs: [u16; 4], is_sea: [bool; 4]) -> (usize, [u16; 4]) {
+    let mut out = [0u16; 4];
+    let mut count = 0usize;
+    for i in 0..4 {
+        if is_sea[i] || provs[i] == 0 {
+            continue;
+        }
+        let pid = provs[i];
+        if !out[..count].contains(&pid) {
+            out[count] = pid;
+            count += 1;
+        }
+    }
+    (count, out)
 }
 
 fn collect_unique_owners(owners: [u16; 4], is_sea: [bool; 4]) -> (usize, [u16; 4]) {
@@ -646,6 +719,7 @@ fn extrude_polyline_centerline(
     base_half_width: f32,
     y_offset: f32,
     sea_y: f32,
+    kind_f: f32,
     color: [f32; 4],
     mesh: &mut BorderMesh,
 ) {
@@ -714,6 +788,7 @@ fn extrude_polyline_centerline(
             side_dir: [sx, sz],
             across: -1.0,
             base_half_width,
+            kind: kind_f,
             color,
         });
         mesh.vertices.push(BorderVertex {
@@ -721,6 +796,7 @@ fn extrude_polyline_centerline(
             side_dir: [-sx, -sz],
             across: 1.0,
             base_half_width,
+            kind: kind_f,
             color,
         });
         emitted += 1;
@@ -860,13 +936,70 @@ mod tests {
             &is_sea,
             BorderMeshOptions::for_map(20_000, 22.0),
         );
-        assert!(polylines_unified.is_empty());
-        assert_ne!(mesh_split.segment_count, mesh_unified.segment_count);
+        // После объединения владельца внешняя граница исчезает и превращается во внутреннюю.
+        assert!(
+            polylines_unified.iter().all(|p| p.kind != BorderKind::LandFrontier),
+            "unified island must have no LandFrontier borders"
+        );
+        assert!(
+            polylines_unified.iter().any(|p| p.kind == BorderKind::InnerProvince),
+            "unified island should keep InnerProvince border between prov 1 and 2"
+        );
+        assert_ne!(mesh_split.frontier_segments, mesh_unified.frontier_segments);
+        assert_eq!(mesh_unified.frontier_segments, 0);
+        assert!(mesh_unified.inner_segments > 0);
     }
 
     #[test]
-    fn border_vertex_size_is_44_bytes_and_align_4() {
-        assert_eq!(std::mem::size_of::<BorderVertex>(), 44);
+    fn border_vertex_size_is_48_bytes_and_16_byte_aligned() {
+        assert_eq!(std::mem::size_of::<BorderVertex>(), 48);
+        assert_eq!(std::mem::size_of::<BorderVertex>() % 16, 0);
         assert_eq!(std::mem::align_of::<BorderVertex>(), 4);
+    }
+
+    #[test]
+    fn builds_both_frontier_and_inner_borders_without_overlap_or_sea_sea() {
+        let w = 8usize;
+        let h = 8usize;
+        // Левая половина (x < 4): owner 1, разделена горизонтально на prov 1 (верх) и prov 2 (низ).
+        // Правая половина (x >= 4): owner 2 (prov 3).
+        // Полоска моря (y == 7): prov 4 (is_sea = true) и prov 5 (is_sea = true).
+        let mut ids = vec![0u16; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                ids[y * w + x] = if y == 7 {
+                    if x < 4 { 4 } else { 5 }
+                } else if x >= 4 {
+                    3
+                } else if y < 3 {
+                    1
+                } else {
+                    2
+                };
+            }
+        }
+        let heights = vec![30_000u16; w * h];
+        let owners = vec![0u16, 1, 1, 2, 0, 0];
+        let is_sea = vec![true, false, false, false, true, true];
+        let opts = BorderMeshOptions::for_map(20_000, 22.0);
+        let mesh = build_border_mesh(&ids, &heights, 8, 8, &owners, &is_sea, opts);
+
+        assert!(mesh.frontier_segments > 0, "expected country frontier segments");
+        assert!(mesh.inner_segments > 0, "expected internal province segments");
+        assert!(mesh.coast_segments > 0, "expected coastline segments");
+        // Сумма классов должна точно равняться общему числу сегментов (без дублирования).
+        assert_eq!(
+            mesh.frontier_segments + mesh.inner_segments + mesh.coast_segments,
+            mesh.segment_count
+        );
+
+        // Проверяем, что ни один внутренний или внешний сегмент не заходит в sea↔sea зону (z > 7.0).
+        for v in &mesh.vertices {
+            if v.kind == BorderKind::InnerProvince as u32 as f32
+                || v.kind == BorderKind::LandFrontier as u32 as f32
+            {
+                assert!(v.pos[2] <= 7.01, "land border leaked into sea↔sea zone: {:?}", v.pos);
+            }
+        }
     }
 }

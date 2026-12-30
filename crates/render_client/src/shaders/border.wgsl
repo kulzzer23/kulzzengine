@@ -29,6 +29,9 @@ struct RenderStyleParams {
 @group(0) @binding(0)
 var<uniform> u_cam: CameraUniform;
 
+@group(0) @binding(3)
+var t_height: texture_2d<u32>;
+
 @group(0) @binding(4)
 var<uniform> u_style: RenderStyleParams;
 
@@ -37,14 +40,16 @@ struct BorderVertexIn {
     @location(1) side_dir: vec2<f32>,
     @location(2) across: f32,
     @location(3) base_half_width: f32,
-    @location(4) color: vec4<f32>,
+    @location(4) kind: f32,
+    @location(5) color: vec4<f32>,
 };
 
 struct BorderVertexOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) across: f32,
-    @location(2) color: vec4<f32>,
+    @location(2) kind: f32,
+    @location(3) color: vec4<f32>,
 };
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -79,11 +84,30 @@ fn compute_paper_blend() -> f32 {
     );
 }
 
+fn sample_height_raw_bilinear(uv: vec2<f32>) -> f32 {
+    let wf = f32(u_cam.map_width);
+    let hf = f32(u_cam.map_height);
+    let max_x = i32(u_cam.map_width) - 1;
+    let max_y = i32(u_cam.map_height) - 1;
+    let fx = clamp(uv.x * wf - 0.5, 0.0, f32(max_x));
+    let fy = clamp(uv.y * hf - 0.5, 0.0, f32(max_y));
+    let x0 = i32(floor(fx));
+    let y0 = i32(floor(fy));
+    let x1 = min(x0 + 1, max_x);
+    let y1 = min(y0 + 1, max_y);
+    let tx = fx - floor(fx);
+    let ty = fy - floor(fy);
+    let h00 = f32(textureLoad(t_height, vec2<i32>(x0, y0), 0).r);
+    let h10 = f32(textureLoad(t_height, vec2<i32>(x1, y0), 0).r);
+    let h01 = f32(textureLoad(t_height, vec2<i32>(x0, y1), 0).r);
+    let h11 = f32(textureLoad(t_height, vec2<i32>(x1, y1), 0).r);
+    return mix(mix(h00, h10, tx), mix(h01, h11, tx), ty);
+}
+
 @vertex
 fn vs_border(in: BorderVertexIn) -> BorderVertexOut {
-    // Компенсация ширины по дистанции камеры: стабильно ~2.2..3.5 экранных px.
     let cam_dist = length(u_cam.camera_pos.xyz - in.pos);
-    let dist_scale = clamp(cam_dist * 0.0028, 0.52, 2.95);
+    let dist_scale = clamp(cam_dist * 0.0026, 0.48, 2.75);
     let half_w = in.base_half_width * dist_scale;
 
     let world_pos = vec3<f32>(
@@ -96,37 +120,66 @@ fn vs_border(in: BorderVertexIn) -> BorderVertexOut {
     out.clip_pos = u_cam.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_pos = world_pos;
     out.across = in.across;
+    out.kind = in.kind;
     out.color = in.color;
     return out;
 }
 
 @fragment
 fn fs_border(in: BorderVertexOut) -> @location(0) vec4<f32> {
-    // В режиме «Ландшафт» (map_mode < 0.5) внешние политические границы почти полностью скрываем.
-    let mode_alpha = select(1.0, 0.14, u_style.map_mode < 0.5);
+    let paper_t = compute_paper_blend();
+    let kind_id = i32(round(in.kind));
+    let cam_dist = u_cam.camera_pos.w;
+
+    let uv = vec2<f32>(
+        in.world_pos.x / max(f32(u_cam.map_width), 1.0),
+        in.world_pos.z / max(f32(u_cam.map_height), 1.0),
+    );
+    let h_raw = sample_height_raw_bilinear(uv);
+    let sea_f = f32(u_cam.sea_level);
+
+    // Плавный обрез концов сухопутных границ ровно по урезу воды (убирает «рожки» в море!).
+    var shore_clip = 1.0;
+    if (kind_id == 3 || kind_id == 1) {
+        shore_clip = smoothstep(sea_f - 10.0, sea_f + 160.0, h_raw);
+    }
+
+    var mode_alpha = 1.0;
+    if (kind_id == 1) {
+        let zoom_fade = 1.0 - smoothstep(680.0, 1380.0, cam_dist);
+        mode_alpha = zoom_fade * select(1.0, 0.45, u_style.map_mode < 0.5);
+    } else if (kind_id == 2) {
+        // Едва заметный берег в 3D (работает натуральная пена), чуть отчётливее в бумажной карте.
+        mode_alpha = mix(0.20, 1.15, paper_t) * select(1.0, 0.30, u_style.map_mode < 0.5);
+    } else {
+        mode_alpha = select(1.0, 0.14, u_style.map_mode < 0.5);
+    }
 
     let d = abs(in.across);
     let aa = max(fwidth(in.across) * 1.15, 0.03);
 
-    // Мягкий двойной штрих: тёмно-угольная сердцевина + тонкий полупрозрачный ореол.
-    let core_mask = 1.0 - smoothstep(0.36 - aa, 0.36 + aa, d);
-    let halo_mask = 1.0 - smoothstep(0.96 - aa, 0.96 + aa, d);
+    var core_mask = 1.0 - smoothstep(0.38 - aa, 0.38 + aa, d);
+    var halo_mask = 0.0;
+    if (kind_id == 3) {
+        halo_mask = (1.0 - smoothstep(0.95 - aa, 0.95 + aa, d)) * 0.22;
+    } else {
+        core_mask = 1.0 - smoothstep(0.60 - aa, 0.60 + aa, d);
+    }
 
     let core_col = srgb_to_linear(in.color.rgb);
-    let halo_col = vec3<f32>(0.015, 0.018, 0.022);
+    let halo_col = vec3<f32>(0.012, 0.015, 0.020);
     let mixed_lin = mix(halo_col, core_col, core_mask);
 
-    let alpha = clamp((core_mask * 0.95 + halo_mask * 0.28) * in.color.a * mode_alpha, 0.0, 1.0);
+    let alpha = clamp((core_mask + halo_mask) * in.color.a * mode_alpha * shore_clip, 0.0, 0.94);
     if (alpha < 0.01) {
         discard;
     }
 
     let frag_dist = length(u_cam.camera_pos.xyz - in.world_pos);
-    let paper_t = compute_paper_blend();
     let fog_density = u_style.fog_strength * 0.0014;
     let fog_factor = (1.0 - exp(-frag_dist * fog_density)) * (1.0 - paper_t * 0.78);
-    let haze_col = vec3<f32>(0.24, 0.31, 0.42);
-    let lit = mix(mixed_lin, haze_col, clamp(fog_factor * 0.45, 0.0, 0.35));
+    let haze_col = vec3<f32>(0.16, 0.23, 0.34);
+    let lit = mix(mixed_lin, haze_col, clamp(fog_factor * 0.42, 0.0, 0.32));
 
     let mapped = aces_filmic(lit);
     let final_col = select(linear_to_srgb(mapped), mapped, u_style.is_srgb_surface >= 0.5);
