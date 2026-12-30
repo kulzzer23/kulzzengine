@@ -29,6 +29,7 @@ pub struct VfsChecksums {
 pub struct VfsRoot {
     pub project_root: PathBuf,
     pub manifest: ProjectManifest,
+    layer_order: Vec<String>,
     entries: BTreeMap<String, VfsEntry>,
 }
 
@@ -45,6 +46,7 @@ impl VfsRoot {
         let mut root = Self {
             project_root: project_root.to_path_buf(),
             manifest: manifest.clone(),
+            layer_order: vec!["base".to_string()],
             entries: BTreeMap::new(),
         };
 
@@ -83,6 +85,7 @@ impl VfsRoot {
                         );
                     }
                 }
+                root.layer_order.push(mod_manifest.id.clone());
                 root.mount_dir(&mod_dir, &mod_manifest.id, report);
             }
         }
@@ -138,6 +141,16 @@ impl VfsRoot {
     /// Returns the winning layer name (`"base"` or mod id) for `rel_path`.
     pub fn layer_of(&self, rel_path: &str) -> Option<&str> {
         self.resolve(rel_path).map(|e| e.layer.as_str())
+    }
+
+    /// Returns the priority rank of a mounted layer (`0` = `"base"`, higher overrides lower).
+    pub fn layer_rank(&self, layer: &str) -> Option<usize> {
+        self.layer_order.iter().position(|l| l == layer)
+    }
+
+    /// Returns the ordered list of mounted layers (`"base"` followed by active mods).
+    pub fn layer_order(&self) -> &[String] {
+        &self.layer_order
     }
 
     /// Total number of mounted files.

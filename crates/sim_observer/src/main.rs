@@ -5,7 +5,10 @@ use clap::Parser;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use vfs_parser::{DiagnosticReport, VfsChecksums, VfsRoot, load_map_from_vfs};
+use vfs_parser::{
+    DiagnosticReport, SchemaRegistry, VfsChecksums, VfsRoot, compile_catalog_from_vfs,
+    load_map_from_vfs,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "sim_observer", about = "Headless simulation observer and validator")]
@@ -14,6 +17,8 @@ struct Cli {
     validate: bool,
     #[arg(long)]
     soak: bool,
+    #[arg(long = "dump-schema")]
+    dump_schema: bool,
     #[arg(long = "gen-starter-map")]
     gen_starter_map: Option<PathBuf>,
     #[arg(long = "gen-terrain-textures")]
@@ -36,12 +41,48 @@ struct ValidateOutput {
     land_provinces: usize,
     sea_provinces: usize,
     edges: usize,
+    countries: usize,
+    goods: usize,
+    pop_types: usize,
+    modifiers: usize,
+    mechanics: usize,
+    catalog_rev: String,
     checksums: VfsChecksums,
     diagnostics: DiagnosticReport,
 }
 
+#[derive(Default)]
+struct ValidateSummary {
+    files: usize,
+    provinces: usize,
+    land_provinces: usize,
+    sea_provinces: usize,
+    edges: usize,
+    countries: usize,
+    goods: usize,
+    pop_types: usize,
+    modifiers: usize,
+    mechanics: usize,
+    catalog_rev: u64,
+    checksums: VfsChecksums,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if cli.dump_schema {
+        let schema = SchemaRegistry::builtin();
+        return match serde_json::to_string_pretty(&schema) {
+            Ok(json) => {
+                println!("{}", json);
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("sim_observer: failed to serialize schema: {}", err);
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     if let Some(out_dir) = cli.gen_starter_map {
         return match map_gen::generate_starter_map(&out_dir) {
             Ok(summary) => {
@@ -71,11 +112,12 @@ fn main() -> ExitCode {
     if cli.validate {
         let mut report = DiagnosticReport::new();
         let vfs = VfsRoot::from_project_dir(&cli.project, &cli.mods, &mut report);
-        let (files, checksums, provinces, land_provinces, sea_provinces, edges) = match vfs {
+        let summary = match vfs {
             Some(root) => {
                 let entry_map = root.manifest.simulation.entry_map.clone();
                 let loaded_map = load_map_from_vfs(&root, &entry_map, &mut report);
-                let (p, lp, sp, e) = match loaded_map {
+                let catalog = compile_catalog_from_vfs(&root, loaded_map.as_ref(), &mut report);
+                let (provinces, land_provinces, sea_provinces, edges) = match loaded_map {
                     Some(m) => (
                         m.definitions.len(),
                         m.land_province_count(),
@@ -84,9 +126,23 @@ fn main() -> ExitCode {
                     ),
                     None => (0, 0, 0, 0),
                 };
-                (root.len(), root.checksums(&mut report), p, lp, sp, e)
+                let checksums = root.checksums(&mut report);
+                ValidateSummary {
+                    files: root.len(),
+                    provinces,
+                    land_provinces,
+                    sea_provinces,
+                    edges,
+                    countries: catalog.countries.len(),
+                    goods: catalog.goods.len(),
+                    pop_types: catalog.pop_types.len(),
+                    modifiers: catalog.modifiers.len(),
+                    mechanics: catalog.mechanics.len(),
+                    catalog_rev: catalog.revision.0,
+                    checksums,
+                }
             }
-            None => (0, VfsChecksums::default(), 0, 0, 0, 0),
+            None => ValidateSummary::default(),
         };
 
         let ok = if cli.strict {
@@ -98,12 +154,18 @@ fn main() -> ExitCode {
         if cli.json {
             let out = ValidateOutput {
                 ok,
-                files,
-                provinces,
-                land_provinces,
-                sea_provinces,
-                edges,
-                checksums,
+                files: summary.files,
+                provinces: summary.provinces,
+                land_provinces: summary.land_provinces,
+                sea_provinces: summary.sea_provinces,
+                edges: summary.edges,
+                countries: summary.countries,
+                goods: summary.goods,
+                pop_types: summary.pop_types,
+                modifiers: summary.modifiers,
+                mechanics: summary.mechanics,
+                catalog_rev: format!("{:#018x}", summary.catalog_rev),
+                checksums: summary.checksums,
                 diagnostics: report,
             };
             if let Ok(json) = serde_json::to_string_pretty(&out) {
@@ -111,14 +173,20 @@ fn main() -> ExitCode {
             }
         } else {
             println!(
-                "sim_observer: files={} provinces={} (land={}, sea={}) edges={} simulation_checksum={:#018x} client_assets_checksum={:#018x}",
-                files,
-                provinces,
-                land_provinces,
-                sea_provinces,
-                edges,
-                checksums.simulation,
-                checksums.client_assets
+                "sim_observer: files={} provinces={} (land={}, sea={}) edges={} countries={} goods={} pop_types={} modifiers={} mechanics={} catalog_rev={:#018x} simulation_checksum={:#018x} client_assets_checksum={:#018x}",
+                summary.files,
+                summary.provinces,
+                summary.land_provinces,
+                summary.sea_provinces,
+                summary.edges,
+                summary.countries,
+                summary.goods,
+                summary.pop_types,
+                summary.modifiers,
+                summary.mechanics,
+                summary.catalog_rev,
+                summary.checksums.simulation,
+                summary.checksums.client_assets
             );
             for d in &report.items {
                 println!("  {}", d);

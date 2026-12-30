@@ -1,8 +1,11 @@
 use crate::terrain_textures::RenderStyleParams;
-use core_sim::{CsrGraph, Fixed64, WorldState};
+use core_sim::{Command, CommandOutcome, CsrGraph, Fixed64, WorldState};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use vfs_parser::{DiagnosticReport, LoadedMap, VfsChecksums, VfsRoot, load_map_from_vfs};
+use vfs_parser::{
+    CompiledCatalog, DiagnosticReport, LoadedMap, VfsChecksums, VfsRoot, compile_catalog_from_vfs,
+    load_map_from_vfs,
+};
 
 #[cfg(feature = "editor")]
 use editor_ui::{InspectorActions, InspectorSnapshot, ProvinceSnapshot};
@@ -26,6 +29,7 @@ pub struct EngineSession {
     pub vfs: VfsRoot,
     pub checksums: VfsChecksums,
     pub diagnostics: DiagnosticReport,
+    pub catalog: CompiledCatalog,
     pub map: LoadedMap,
     pub world: WorldState,
     pub paused: bool,
@@ -64,6 +68,13 @@ impl EngineSession {
             return Err(diagnostics);
         }
 
+        let catalog = compile_catalog_from_vfs(&vfs, Some(&map), &mut diagnostics);
+        if diagnostics.has_errors() {
+            for item in &diagnostics.items {
+                eprintln!("[catalog] {}", item);
+            }
+        }
+
         let edges: Vec<(u32, u32, Fixed64, u32)> = map
             .adjacency_edges
             .iter()
@@ -98,6 +109,7 @@ impl EngineSession {
             vfs,
             checksums,
             diagnostics,
+            catalog,
             map,
             world,
             paused: true,
@@ -199,9 +211,24 @@ impl EngineSession {
         } else {
             ((cur as usize) % nation_count + 1) as u16
         };
-        self.world.owners[idx] = next;
-        self.province_dirty = true;
-        self.borders_dirty = true;
+        let cmd = Command::SetProvinceOwner {
+            province_id: idx as u32,
+            new_owner: next,
+        };
+        match self.world.apply_command(&cmd) {
+            Ok(CommandOutcome::Applied) => {
+                self.province_dirty = true;
+                self.borders_dirty = true;
+            }
+            Ok(CommandOutcome::NoOp) => {}
+            Err(err) => {
+                self.diagnostics.push_error(
+                    "COMMAND_FAILED",
+                    format!("SetProvinceOwner failed: {}", err),
+                    None,
+                );
+            }
+        }
     }
 
     #[cfg(feature = "editor")]
@@ -241,13 +268,19 @@ impl EngineSession {
             .map(|t| t.raw())
             .unwrap_or(0);
 
+        let owner_name = self
+            .catalog
+            .country_by_owner_id(owner)
+            .map(|c| c.name_ru.clone())
+            .unwrap_or_else(|| country_name(owner).to_string());
+
         Some(ProvinceSnapshot {
             id,
             name: def.name.clone(),
             terrain: def.terrain.clone(),
             is_sea: def.is_sea,
             owner,
-            owner_name: country_name(owner).to_string(),
+            owner_name,
             tax_raw,
             country_treasury_raw,
         })

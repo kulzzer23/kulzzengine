@@ -1,4 +1,7 @@
-use crate::{CsrGraph, EconLedger, Fixed64, ProvinceId, ReasonCode, SimRng};
+use crate::{
+    Command, CommandError, CommandOutcome, CsrGraph, EconLedger, Fixed64, ProvinceId, ReasonCode,
+    SimRng,
+};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
@@ -22,6 +25,8 @@ pub struct WorldState {
     pub tax_income: Vec<Fixed64>,
     pub treasury: Vec<Fixed64>,
     pub country_treasuries: Vec<Fixed64>,
+    pub country_tax_rates: Vec<Fixed64>,
+    pub command_seq: u64,
     pub ledger: EconLedger,
 }
 
@@ -40,6 +45,7 @@ impl WorldState {
         }
 
         let country_treasuries = vec![Fixed64::ZERO; COUNTRY_COUNT];
+        let country_tax_rates = vec![Fixed64::ONE; COUNTRY_COUNT];
         let ledger = EconLedger::from_treasuries(&country_treasuries);
 
         Self {
@@ -50,6 +56,8 @@ impl WorldState {
             tax_income,
             treasury,
             country_treasuries,
+            country_tax_rates,
+            command_seq: 0,
             ledger,
         }
     }
@@ -74,6 +82,7 @@ impl WorldState {
         tax_income.resize(province_count, Fixed64::ZERO);
         let treasury = vec![Fixed64::ZERO; province_count];
         let country_treasuries = vec![Fixed64::ZERO; safe_countries];
+        let country_tax_rates = vec![Fixed64::ONE; safe_countries];
         let ledger = EconLedger::from_treasuries(&country_treasuries);
 
         Self {
@@ -84,7 +93,104 @@ impl WorldState {
             tax_income,
             treasury,
             country_treasuries,
+            country_tax_rates,
+            command_seq: 0,
             ledger,
+        }
+    }
+
+    /// Атомарно применяет типизированную команду к `WorldState`.
+    ///
+    /// Индексация стран: плотный диапазон `0..self.country_treasuries.len()`.
+    /// Владелец `0` разрешён (в картовых сессиях обозначает нейтральную/морскую провинцию,
+    /// в `WorldState::new_grid` — страну с индексом `0`).
+    /// При возврате `Err(...)` ни одно поле `WorldState`, включая `command_seq` и `EconLedger`,
+    /// не изменяется. При `NoOp` (совпадающее значение или `delta == 0`) `command_seq` не растёт.
+    pub fn apply_command(&mut self, cmd: &Command) -> Result<CommandOutcome, CommandError> {
+        match *cmd {
+            Command::SetProvinceOwner {
+                province_id,
+                new_owner,
+            } => {
+                let idx = province_id as usize;
+                let Some(owner_slot) = self.owners.get_mut(idx) else {
+                    return Err(CommandError::InvalidProvince);
+                };
+                if (new_owner as usize) >= self.country_treasuries.len() {
+                    return Err(CommandError::InvalidCountry);
+                }
+                if *owner_slot == new_owner {
+                    return Ok(CommandOutcome::NoOp);
+                }
+                *owner_slot = new_owner;
+                self.command_seq = self.command_seq.wrapping_add(1);
+                Ok(CommandOutcome::Applied)
+            }
+            Command::SetProvinceTaxBase {
+                province_id,
+                new_tax_base,
+            } => {
+                if new_tax_base.raw() < 0 {
+                    return Err(CommandError::NegativeTaxBase);
+                }
+                let idx = province_id as usize;
+                let Some(tax_slot) = self.tax_income.get_mut(idx) else {
+                    return Err(CommandError::InvalidProvince);
+                };
+                if *tax_slot == new_tax_base {
+                    return Ok(CommandOutcome::NoOp);
+                }
+                *tax_slot = new_tax_base;
+                self.command_seq = self.command_seq.wrapping_add(1);
+                Ok(CommandOutcome::Applied)
+            }
+            Command::SetCountryTaxRate { country_id, rate } => {
+                let cid = country_id as usize;
+                let Some(rate_slot) = self.country_tax_rates.get_mut(cid) else {
+                    return Err(CommandError::InvalidCountry);
+                };
+                if rate.raw() < 0 || rate.raw() > Fixed64::SCALE {
+                    return Err(CommandError::TaxRateOutOfRange);
+                }
+                if *rate_slot == rate {
+                    return Ok(CommandOutcome::NoOp);
+                }
+                *rate_slot = rate;
+                self.command_seq = self.command_seq.wrapping_add(1);
+                Ok(CommandOutcome::Applied)
+            }
+            Command::AdjustCountryTreasury {
+                country_id,
+                delta,
+                reason,
+            } => {
+                let cid = country_id as usize;
+                if cid >= self.country_treasuries.len() {
+                    return Err(CommandError::InvalidCountry);
+                }
+                if delta.raw() == 0 {
+                    return Ok(CommandOutcome::NoOp);
+                }
+                if delta.raw() > 0 {
+                    self.ledger
+                        .apply_source(&mut self.country_treasuries, cid, delta, reason)
+                        .map_err(CommandError::Econ)?;
+                } else {
+                    let Some(abs_raw) = delta.raw().checked_neg() else {
+                        return Err(CommandError::Overflow);
+                    };
+                    self.ledger
+                        .apply_sink(
+                            &mut self.country_treasuries,
+                            cid,
+                            Fixed64::from_raw(abs_raw),
+                            reason,
+                        )
+                        .map_err(CommandError::Econ)?;
+                }
+                self.command_seq = self.command_seq.wrapping_add(1);
+                Ok(CommandOutcome::Applied)
+            }
         }
     }
 
@@ -147,7 +253,10 @@ impl WorldState {
             .collect();
 
         for (cid, raw_tax) in country_taxes.into_iter().enumerate() {
-            let amount = Fixed64::from_raw(raw_tax.clamp(i64::MIN as i128, i64::MAX as i128) as i64);
+            let base_amount =
+                Fixed64::from_raw(raw_tax.clamp(i64::MIN as i128, i64::MAX as i128) as i64);
+            let rate = self.country_tax_rates.get(cid).copied().unwrap_or(Fixed64::ONE);
+            let amount = base_amount * rate;
             let _ = self.ledger.apply_source(
                 &mut self.country_treasuries,
                 cid,
@@ -168,6 +277,10 @@ impl WorldState {
         for ct in &self.country_treasuries {
             econ.update(&ct.raw().to_le_bytes());
         }
+        for rate in &self.country_tax_rates {
+            econ.update(&rate.raw().to_le_bytes());
+        }
+        econ.update(&self.command_seq.to_le_bytes());
         econ.update(&self.ledger.period_start_total.to_le_bytes());
         econ.update(&self.ledger.period_sources.to_le_bytes());
         econ.update(&self.ledger.period_sinks.to_le_bytes());

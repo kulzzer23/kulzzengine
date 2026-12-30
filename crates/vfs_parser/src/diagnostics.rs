@@ -117,6 +117,26 @@ impl DiagnosticReport {
         });
     }
 
+    pub fn push_warning_at(
+        &mut self,
+        code: &'static str,
+        message: impl Into<String>,
+        path: Option<PathBuf>,
+        line: Option<usize>,
+        column: Option<usize>,
+        user_hint: Option<String>,
+    ) {
+        self.items.push(Diagnostic {
+            severity: Severity::Warning,
+            code,
+            message: message.into(),
+            user_hint,
+            path,
+            line,
+            column,
+        });
+    }
+
     pub fn push_info(
         &mut self,
         code: &'static str,
@@ -131,6 +151,26 @@ impl DiagnosticReport {
             path,
             line: None,
             column: None,
+        });
+    }
+
+    pub fn push_info_at(
+        &mut self,
+        code: &'static str,
+        message: impl Into<String>,
+        path: Option<PathBuf>,
+        line: Option<usize>,
+        column: Option<usize>,
+        user_hint: Option<String>,
+    ) {
+        self.items.push(Diagnostic {
+            severity: Severity::Info,
+            code,
+            message: message.into(),
+            user_hint,
+            path,
+            line,
+            column,
         });
     }
 

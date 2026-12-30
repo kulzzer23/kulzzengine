@@ -1,25 +1,19 @@
-# Активная задача: Этап 2.3 + 2.4 — Геометрия карты, нейтральные плейсхолдеры и Visual Look-Dev
+# Активная задача: Задача #7 (Этап 3.1) — Фундамент контента и мутаций
 
-**Цель:** Очистить видимые тексты от временного лора (`4X Sandbox`), улучшить тестовую карту (`1024×512`, domain-warped Voronoi, закрытые борта без торчащей воды, векторные границы `Marching Squares + Chaikin`) и настроить универсальную графику карты (свет, ACES, массив PBR-lite текстур `texture_2d_array`, живая вода `water.wgsl`, дымка, переход 3D ↔ бумажная карта и слайдеры Look-Dev в `editor_ui`).
+**Цель:** Внедрить типизированные Lockstep-ready команды `Command` в `core_sim` с атомарным `apply_command` и страновыми налоговыми ставками, собственный Zero-Panic `.dsl`-парсер и форматтер (без `float`, со спанами и комментариями) в `vfs_parser`, декларативную `SchemaRegistry`, `CompiledCatalog` (`countries`, `goods`, `pop_types`, `modifiers`, `mechanics` `Gauge` + `ButtonSet`), `CatalogRevision` и перекрёстную валидацию с `LoadedMap`.
 
 ## Чек-лист
-- [x] Cold-Start: аудит правил, `STATUS.md`, `DECISIONS.md`, раздела 6 `DESIGN_DOC_FULL.md`, `vfs.rs`, `editor_ui`, `render_client` (`meta` уже зафиксировано в `crates/render_client/AGENTS.md`).
-- [x] Вычистить старые сеттинговые названия → нейтральные плейсхолдеры (`4X Sandbox`, `Держава 1..5`, `Провинция #N`, `Море #N`) в `project.toml`, `editor_ui`, `render_client`, `sim_observer`, `net_lockstep`, `vfs_parser`.
-- [x] Генератор карты `1024×512` (domain-warped Voronoi, сглаживание 3×3, очистка осколков `< 64 px`, 8 провинций у державы 2), перегенерация и фиксация эталонного `simulation_checksum = 0x5ae2fb721d26827d`.
-- [x] Новый флаг `sim_observer --gen-terrain-textures <out_dir>`: 5 пар бесшовных `256×256` PNG (`0_plains`, `1_swamp`, `2_hills`, `3_rock`, `4_shore`) в `game/gfx/terrain/`; подтверждено, что `simulation_checksum` не изменился.
-- [x] 4-сторонняя террейновая юбка (`BASE_FLOOR_Y = -2.0`) + отступ `water_quad` + `discard` воды при `h >= sea_level - 8.0`.
-- [x] `crates/render_client/src/borders.rs`: `Marching Squares` + сшивание + `Chaikin` + ленточные меши, отдельный render pass, пересборка только буферов границ по `borders_dirty`.
-- [x] `crates/render_client/src/terrain_textures.rs`: `texture_2d_array` (`layers = 5`, 4×4 fallback) и `RenderStyleParams` (48 байт, приглушённая картографическая палитра, учёт `is_srgb_surface`).
-- [x] Переработанные шейдеры `shaders/map.wgsl` (height-based blending, triplanar rock, anti-tiling, curvature AO, Blinn-Phong, дымка, 3D ↔ бумажная карта, ACES) и отдельный `shaders/water.wgsl` (глубина, 2 волны, Fresnel, блик, пена, clip, ACES).
-- [x] Сворачиваемая секция `Визуал и свет` со слайдерами Look-Dev, переключателем режима и кнопкой `Сбросить стиль` в `editor_ui`.
-- [x] Юнит-тесты (`borders`, `map_gpu`, `camera`, `session`, `terrain_textures`, `vfs_parser/tests/map_tests.rs`).
-- [x] ADR-009 и ADR-010 в `docs/DECISIONS.md`.
-- [x] Проверки `just verify`, `just validate`, `just validate-mod`, `cargo tree -d -p render_client`, `cargo check -p render_client --no-default-features`, `cargo build -p render_client`, GPU smoke-тест (`STDERR` пуст).
-- [x] Обновить `docs/STATUS.md` и `docs/tasks/active_task.md`.
+- [x] Шаг 0: Cold-Start, проверка `STATUS.md`, `DECISIONS.md`, `git log`, `core_sim`, `vfs_parser`, `sim_observer`, `session.rs`.
+- [x] Шаг 1: Обновить `docs/tasks/active_task.md` без добавления новых внешних зависимостей.
+- [x] Шаг 2 (`core_sim`): `src/ids.rs` (`GoodId`, `PopTypeId`, `ModifierId`, `MechanicId`, `VarKeyId`, `CountryId`), `src/command.rs` (`Command`, `CommandEnvelope`, `CommandError`, `CommandOutcome`), поля `country_tax_rates` и `command_seq` в `WorldState`, хук налогов в `step_month`, атомарный `apply_command`.
+- [x] Шаг 3 (`vfs_parser`): `layer_order` в `VfsRoot`, `src/dsl.rs` (`parse_fixed64`, парсер и lossless-форматтер со спанами и комментариями), `src/schema.rs` (`SchemaRegistry`, `EffectTemplateSpec`, валидатор полей), `src/catalog.rs` (`CompiledCatalog`, разрешение слоёв/дублей, `CategoryChecksums`, `CatalogRevision`, перекрёстная валидация ссылок и `LoadedMap`).
+- [x] Шаг 4: Нейтральный стартовый DSL-контент в `game/common/` (`1 сущность = 1 файл`: `defines`, `c01..c05`, 3 товара, 3 типа Попов, 3 модификатора, 1 `Gauge`, 1 `ButtonSet`) и расширение `mods/test_mod/` (новый товар + переопределение модификатора через другой путь).
+- [x] Шаг 5: Интеграция в `sim_observer` (`--validate` + `--dump-schema`) и `render_client/src/session.rs` (`cycle_selected_owner` через `Command::SetProvinceOwner`, загрузка `CompiledCatalog`).
+- [x] Шаг 6: Тесты `core_sim/tests/command_tests.rs`, `vfs_parser/tests/dsl_catalog_tests.rs`, проверки `just verify`, `just validate`, `just validate-mod`, `cargo check -p render_client --no-default-features`, `cargo build -p render_client`, `sim_tick` бенчмарк, аудит инвариантов.
+- [x] Обновить `docs/DECISIONS.md`, `docs/STATUS.md`, `docs/tasks/active_task.md`.
 
 ## Критерии приёмки
-1. `crates/core_sim` не тронут.
-2. `crates/vfs_parser` без `wgpu`/`winit`/`egui`, Zero-Panic, `BTreeMap`/`BTreeSet`.
-3. Ноль старых сеттинговых строк в `crates/` и `project.toml`.
-4. `simulation_checksum` (`0x5ae2fb721d26827d`) не изменился после добавления `game/gfx/terrain/`; изменился только `client_assets_checksum`.
-5. Все 42 теста, валидаторы, `--no-default-features`, сборка и GPU smoke-тест (`map.wgsl` + `water.wgsl` + бордеры через `naga 30`) зелёные.
+1. В `core_sim`: ноль `f32`/`f64`, `HashMap`/`HashSet`, FS, сети, окна, `wgpu`, `.unwrap()`/`.expect()`/`panic!()` вне тестов, `#[allow(clippy::...)]`, `String` в `WorldState`/`Command`, `#[cfg(debug_assertions)]` в полях `WorldState`/`EconLedger`.
+2. В `vfs_parser`: строго Zero-Panic, `BTreeMap`/`BTreeSet`/отсортированные `Vec`, ноль `wgpu`/`winit`/`egui`, ноль `f32`/`f64` в `parse_fixed64`.
+3. Графика, шейдеры, `game/gfx/terrain/` и PNG/TOML в `game/map/mirror_basin/` не изменены (`client_assets_checksum = 0xb9994b92f1ed3a86` неизменен).
+4. Все новые и существующие тесты (61/61), валидаторы, `--dump-schema`, `--no-default-features` и сборка `render_client` проходят без ошибок.

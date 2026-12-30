@@ -1,21 +1,33 @@
 # STATUS.md — Текущее состояние движка
 
-**Обновлено:** 2026-12-30 | **Этап Roadmap:** Этап 2.3 + 2.4 (полировка диорамы, природа, raymarch-тени, AA-границы) — завершён
+**Обновлено:** 2026-12-30 | **Этап Roadmap:** Этап 3.1 (Задача #7 — Фундамент контента и мутаций) — завершён
 
 ## Работает и покрыто тестами
-- Развёрнут 6-крейтовый Cargo workspace (`core_sim`, `vfs_parser`, `net_lockstep`, `editor_ui`, `render_client`, `sim_observer`) с MSRV `1.95` и единой связкой `wgpu 30.0.2` + `egui 0.38.1` + `winit 0.30.13` + `glam 0.34.4` (без дублей мажорных версий `wgpu`/`naga`/`winit`/`egui`/`glam`).
-- Нейтральные плейсхолдеры **`4X Sandbox`** (`project.toml`, заголовок окна, инспектор `editor_ui`, `Держава 1..5`, `Провинция #N`, `Море #N`).
-- Карта `game/map/mirror_basin`: **`1024×512`**, **124 провинции** (`104` суши / `20` моря), **328 рёбер**, `min_px = 1038`, `max_px = 11586`, держава `2` = **8** провинций; **`simulation_checksum = 0x5ae2fb721d26827d`**, **`client_assets_checksum = 0xb9994b92f1ed3a86`** (`game/gfx/terrain/` изолирован в `client_assets`).
-- Единая функция высоты `render_client::height::visual_height_norm` (`HEIGHT_SCALE = 96.0`, `BASE_FLOOR_Y = -5.0`, `t * 0.65 + t^2.25 * 1.15`) используется синхронно в меше террейна, юбках, raymarch-тенях, `borders.rs`, `map_props.rs` (без летающих/утонувших пропов).
-- **Графика и Look-Dev (`render_client` + `editor_ui`):**
-  - `shaders/backdrop.wgsl`: атмосферный градиент с мягкой виньеткой (fullscreen triangle).
-  - `shaders/map.wgsl`: точный IEC `sRGB -> linear`, честные мировые нормали, 14-шаговые directional raymarch-тени, **плывущие тени от облаков**, **высотный туман (Height Fog)** в низинах, **тёмный подлесок** под рощами, высокочастотное **микро-зерно почвы**, сочные острова с узкой песчаной кромкой, тёмный гранит со `strata`, снег с маской наклона и **микро-искрами**, rim-light по хребтам, **сглаженное 2×2 билинейное выделение/hover с дышащей золотой каймой**, 4-таповый бленд политического цвета, ACES + S-curve + **split-toning** + виньетка + анти-бандинг grain.
-  - `shaders/water.wgsl`: мягкий **бесшовный берег по `smoothstep` альфы** (без жёсткого `discard`), убраны пятна «горошка», спокойная анизотропная рябь, **каустики на мелководье**, двухслойная рваная пена, **2×2 билинейное выделение/hover** морских провинций, облачные тени, высотный туман, split-toning, виньетка и grain.
-  - `borders.rs` + `shaders/border.wgsl`: 3 класса через `Marching Squares → RDP → Chaikin → AA-лента` с `kind: f32` (48 байт): внешние границы (`1 259` сегм. / `2 518` треуг., **мягкий обрез по `t_height` у берега** без «рожек»), тонкие внутренние (`9 089` / `18 178`), деликатный берег (`2 298` / `4 596`).
-  - `map_props.rs` + `shaders/props.wgsl`: **3 выраженных силуэта деревьев** (**узкие 3-ярусные ели** `1 544`, **широкие сосны** `1 203`, **лиственные с дубами/берёзами/осенними клёнами** `717` = `3 464` дерева) с разбросом масштаба, наклоном, **живым покачиванием на ветру**, SSS-свечением верхушек и **вытянутыми направленными тенями** (эллипс ориентирован против `sun_dir.xz`, поднят на `y = 0.36`, `depth_bias -8/-4`, `alpha = 0.56`); валуны (`260`), изящные маркеры (`104`, размер `1.78`).
-  - Секция **`Визуал и свет`** в `editor_ui`: свёрнута по умолчанию (не перекрывает горы), добавлены пресеты **`Утро / День / Закат`**, режим `Ландшафт / Смешанный / Политика`, нормализованная `Дымка` (`0.00..1.00`), чекбоксы `Леса / Камни / Маркеры`.
-- Тесты (`just verify`): **47 passed, 0 failed** (`core_sim`: 14, `vfs_parser`: 13, `render_client`: 20).
-- GPU smoke-тест (`target\debug\render_client.exe --project .`): `ALIVE=True`, `RESPONDING=True`, `STDERR` пуст (все 5 WGSL-шейдеров прошли `naga 30`).
+- Развёрнут 6-крейтовый Cargo workspace (`core_sim`, `vfs_parser`, `net_lockstep`, `editor_ui`, `render_client`, `sim_observer`) с MSRV `1.95` и единой связкой `wgpu 30.0.2` + `egui 0.38.1` + `winit 0.30.13` + `glam 0.34.4`.
+- Нейтральные плейсхолдеры **`4X Sandbox`** (`project.toml`, заголовок окна, инспектор `editor_ui`, `Держава 1..5`, `Провинция #N`, `Море #N`, `good_*`, `pop_*`, `mod_*`, `mech_*`).
+- **`core_sim` (мутации и ID):**
+  - `src/ids.rs`: `#[repr(transparent)]` ID (`CountryId`, `GoodId`, `PopTypeId`, `ModifierId`, `MechanicId`, `VarKeyId`).
+  - `src/command.rs`: Lockstep-ready `Command` (`SetProvinceOwner`, `SetProvinceTaxBase`, `SetCountryTaxRate`, `AdjustCountryTreasury`), `CommandEnvelope`, `CommandError`, `CommandOutcome` (без `String`).
+  - `WorldState`: `country_tax_rates` (применяется 1 раз на страну в `step_month`, по умолчанию `1.0000`), `command_seq`, атомарный `apply_command`. Оба поля включены в `SubsystemHashes`.
+  - Бенчмарк `sim_3650_days_10k_provinces`: **`201.72 ms`** (`[200.35 ms 201.72 ms 202.06 ms]`, без значимой регрессии: `p = 0.07`).
+- **`vfs_parser` (DSL, Schema, Catalog):**
+  - `src/vfs.rs`: добавлены `layer_order` и `layer_rank` для разрешения переопределений сущностей по слоям модов.
+  - `src/dsl.rs`: Zero-Panic рекурсивный парсер и форматтер `.dsl` с `leading_comments`, `trailing_comments`, `Span { line, column }` и строгим строковым `parse_fixed64` / `format_fixed64` (без `f32`/`f64`).
+  - `src/schema.rs`: `SchemaRegistry` (`Single Source of Truth`), `EffectTemplateSpec` (`add_treasury`, `add_mechanic_value`, `add_modifier`) с `display_template_ru`, валидатор полей и выгрузка JSON через `sim_observer --dump-schema`.
+  - `src/catalog.rs`: `CompiledCatalog` (`DefinesDef`, `CountryDef`, `GoodDef`, `PopTypeDef`, `ModifierDef`, `MechanicDef` с `Gauge` и `ButtonSet`), `CategoryChecksums`, `CatalogChanged`, `CatalogRevision`, разрешение дублей (`DSL_DUPLICATE_ID` / `DSL_ID_OVERRIDDEN`), строгая перекрёстная валидация ссылок и покрытия `LoadedMap.owner_id ↔ CountryDef.map_owner_id`, хелпер `to_country_init_arrays`.
+- **Стартовый DSL-контент (`1 сущность = 1 файл`):**
+  - `game/common/`: `defines.dsl`, `countries/c01..c05.dsl`, `goods/` (3), `pop_types/` (3), `modifiers/` (3), `mechanics/` (`mech_stability` `Gauge`, `mech_policy_decrees` `ButtonSet`).
+  - `mods/test_mod/common/`: `defines.dsl` (перекрытие по пути), `goods/test_commodity.dsl` (новый товар), `modifiers/test_override_stability.dsl` (переопределение `mod_stability_high` через другой файл).
+- **Валидация (`sim_observer`):**
+  - `--validate`: `files=30 provinces=124 (land=104, sea=20) edges=328 countries=5 goods=3 pop_types=3 modifiers=3 mechanics=2 catalog_rev=0x61dd3d1d066be6cb simulation_checksum=0x634764bbc4fbb979 client_assets_checksum=0xb9994b92f1ed3a86`.
+  - `--validate --strict --mod test_mod`: `files=32 ... countries=5 goods=4 pop_types=3 modifiers=3 mechanics=2 catalog_rev=0xc74e844bc4a37355 simulation_checksum=0x2c289d962a61aa66 client_assets_checksum=0xb9994b92f1ed3a86` (`[INFO][DSL_ID_OVERRIDDEN]`).
+- **Интеграция `render_client` (`session.rs`):**
+  - `EngineSession` загружает `CompiledCatalog` (без паники при ошибках каталога) и берёт имена держав из каталога с fallback на `country_name`.
+  - `cycle_selected_owner` переведён на `self.world.apply_command(&Command::SetProvinceOwner { ... })`.
+- **Графика и Look-Dev (Этап 2.3 + 2.4, без изменений в Задаче #7):**
+  - `game/map/mirror_basin` (`1024×512`, 124 пров., 328 рёбер) и `game/gfx/terrain/` не тронуты (`client_assets_checksum = 0xb9994b92f1ed3a86` неизменен).
+  - `shaders/backdrop.wgsl`, `map.wgsl`, `water.wgsl`, `border.wgsl`, `props.wgsl` + секция `Визуал и свет` в `editor_ui`.
+- **Тесты (`just verify`):** **61 passed, 0 failed** (`core_sim`: 19, `vfs_parser`: 21, `render_client`: 21).
 
 ## В работе прямо сейчас
 - Нет активного незавершённого кода.
@@ -25,6 +37,6 @@
 - Manifest-предупреждения Cargo о заранее добавленных в workspace/крейты неиспользуемых зависимостях (`slotmap`, `zstd`, `cosmic-text`, `taffy`, `notify`, `net_lockstep` и др.).
 
 ## Последний Handoff
-- Выполнена финальная визуальная доводка диорамы (по скриншоту): единая `visual_height` (`HEIGHT_SCALE = 72.0`), raymarch-тени, IEC `sRGB -> linear`, RDP+AA границы, 5-волновая вода без сетки, атмосферный фон, процедурные хвойные/лиственные рощи, валуны, проверенные маркеры, нормализованная дымка и режим `Смешанный` с `R8Unorm`-маской границ.
-- `crates/core_sim`, `crates/vfs_parser` и `game/map/mirror_basin/` не затронуты (`simulation_checksum = 0x5ae2fb721d26827d` неизменен).
-- Команда запуска: `run_game.bat` или `cargo run -p render_client -- --project .`.
+- Завершена Задача #7 (Этап 3.1): типизированные `Command` и `country_tax_rates` в `core_sim`, Zero-Panic `.dsl`-парсер/форматтер без `float`, `SchemaRegistry`, `CompiledCatalog` с `CatalogRevision` и перекрёстной валидацией с `LoadedMap`, стартовый нейтральный DSL-контент (`1 сущность = 1 файл`), расширенный `mods/test_mod`, интеграция в `sim_observer` (`--validate` / `--dump-schema`) и `render_client/src/session.rs`.
+- Графика, шейдеры, `game/gfx/terrain/` и файлы `game/map/mirror_basin/` не затронуты (`client_assets_checksum = 0xb9994b92f1ed3a86` сохранён).
+- Следующий логичный шаг: Этап 3.2 (Задача #8 — рантайм `ActiveMechanics` / модификаторов / команд действий механик).
