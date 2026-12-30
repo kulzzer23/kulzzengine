@@ -1,0 +1,43 @@
+[package]
+name = "render_client"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["editor"]
+editor = [
+    "dep:editor_ui",
+    "dep:egui",
+    "dep:egui-wgpu",
+    "dep:egui-winit",
+    "dep:egui_extras",
+    "dep:egui_dock",
+]
+
+[dependencies]
+core_sim.workspace = true
+vfs_parser.workspace = true
+net_lockstep.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+notify.workspace = true
+taffy.workspace = true
+cosmic-text.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+editor_ui = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+egui-wgpu = { workspace = true, optional = true }
+egui-winit = { workspace = true, optional = true }
+egui_extras = { workspace = true, optional = true }
+egui_dock = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,7 @@
+/target
+/.cache
+/.autosave
+*.rec
+*.sav
+.editor_state.json
+builds/

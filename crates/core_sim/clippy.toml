@@ -1,0 +1,11 @@
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "Use BTreeMap or SoA arrays for determinism" },
+    { path = "std::collections::HashSet", reason = "Use BTreeSet or bitsets for determinism" },
+    { path = "std::time::SystemTime", reason = "Non-deterministic wall clock is forbidden in core_sim" },
+    { path = "std::time::Instant", reason = "Non-deterministic monotonic clock is forbidden in core_sim" },
+]
+
+disallowed-methods = [
+    { path = "std::env::var", reason = "Environment variables are forbidden in core_sim" },
+    { path = "std::env::var_os", reason = "Environment variables are forbidden in core_sim" },
+]

@@ -1,0 +1,5 @@
+id = "test_mod"
+name = "Test Control Mod"
+version = "0.1.0"
+dependencies = []
+replace_path = []

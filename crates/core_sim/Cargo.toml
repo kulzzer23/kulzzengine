@@ -1,0 +1,27 @@
+[package]
+name = "core_sim"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+
+[dependencies]
+rayon = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+xxhash-rust = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+postcard = { workspace = true }
+
+[[bench]]
+name = "sim_tick"
+harness = false
+
+[lints]
+workspace = true

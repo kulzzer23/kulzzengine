@@ -1,0 +1,26 @@
+[project]
+id = "iron_ruins"
+name = "Железные руины"
+version = "0.1.0"
+engine_version = "0.1"
+
+[paths]
+base_game = "game"
+raw_assets = "assets_raw"
+mods_dir = "mods"
+
+[simulation]
+entry_map = "map/mirror_basin"
+start_date = "0382-01-01"
+default_ruleset = "common/defines.dsl"
+
+[export]
+executable_name = "IronRuins"
+icon = "assets_raw/app_icon.png"
+mod_friendly = true
+
+[repository]
+github_repo = "owner/iron-ruins-game"
+default_branch = "main"
+content_branch_prefix = "content/"
+use_lfs_locks = true

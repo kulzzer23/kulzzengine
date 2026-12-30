@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core_sim",
+    "crates/vfs_parser",
+    "crates/net_lockstep",
+    "crates/editor_ui",
+    "crates/render_client",
+    "crates/sim_observer",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+core_sim = { path = "crates/core_sim" }
+vfs_parser = { path = "crates/vfs_parser" }
+net_lockstep = { path = "crates/net_lockstep" }
+editor_ui = { path = "crates/editor_ui" }
+
+wgpu = "30"
+egui = { version = "0.38.1", features = ["default_fonts"] }
+egui-wgpu = "0.38.1"
+egui-winit = "0.38.1"
+egui_extras = "0.38.1"
+egui_dock = "0.23.0"
+winit = "0.30.13"
+taffy = "0.17.0"
+cosmic-text = "0.19.0"
+
+glam = "0.34.4"
+bytemuck = "1.25.2"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+notify = "9.0.1"
+clap = { version = "4.6.10", features = ["derive"] }
+criterion = "0.8.2"
+postcard = { version = "1.2.0", features = ["use-std"] }
+zstd = "0.14.6"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+rayon = "1.12.0"
+slotmap = { version = "1.1.1", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.27"
+toml = "1.2.3"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
