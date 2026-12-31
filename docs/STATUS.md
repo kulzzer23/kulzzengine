@@ -41,6 +41,29 @@
 - Manifest-предупреждения Cargo о заранее добавленных в workspace/крейты неиспользуемых зависимостях (`slotmap`, `zstd`, `cosmic-text`, `taffy`, `notify`, `net_lockstep` и др.).
 
 ## Последний Handoff
+
+### Стол главного картографа
+
+В render_client добавлены стол и GLB-слоты, общие для Editor и Player. Карта Mirror Basin занимает X=0…1024, Z=0…512. Море при sea_level=20000 находится на Y=29,30, плоскость стола — на Y=−6.
+В game/gfx/table подготовлены семь RGBA PNG и шесть карт нормалей Sobel. Конвертация воспроизводится через tools/prepare_table.py с Pillow, NumPy и SciPy.
+Загрузчик читает статические треугольники GLB 2.0 из VFS, включая embedded PNG, материалы и позиционные morph targets. Тест собирает контейнер в памяти и проверяет каждое его усечение.
+
+Проверки на Windows прошли для 32 тестов render_client, Clippy render_client и workspace, проверки Player без default features. Cargo 1.101 сообщает о прежних неиспользуемых зависимостях в манифестах. В just verify упал real_workspace_game_and_test_mod_compile_cleanly в crates/vfs_parser/tests/dsl_catalog_tests.rs:398 — четыре товара в каталоге при ожидаемых трёх.
+Релизный ZIP занимает 92 943 473 байта. В нём 13 подготовленных PNG стола. Под Windows архив собирается встроенным tar.exe.
+
+| Текстура | Размер PNG | Проверка |
+|---|---:|---|
+| table_surface | 1536×1536 | Совпадают оба стыка |
+| frame_rail | 1536×384 | Совпадает горизонтальный стык |
+| table_skirt | 1536×384 | Совпадает горизонтальный стык |
+| frame_corner | 1417×1540 | Альфа 0…255 |
+| compass_rose | 1540×1540 | Альфа 0…255 |
+| cartouche_relief | 1472×590 | Альфа 0…255 |
+| parchment_chart | 1536×1024 | Одиночный лист |
+
+Все слои на GPU имеют размер 512×512 и полную цепочку из 10 mip-уровней. Для карты 1024×512 координаты (X, Z) фонаря — (−70, 43.52), розы — (−99, 97.28), армиллярной сферы — (−70, 215.04), пергамента — (307.2, 590). Линейка и циркуль привязаны к листу. Центры фолиантов, свитков, чернильницы и печати — (808.96, 571), (655.36, 577), (409.6, 595) и (424.6, 595). Картуши лежат в (512, −146) и (512, 559).
+
+### Предыдущий handoff
 - Реализован **новый data-driven игровой UI (`crates/game_ui`) на `taffy 0.17.0` + `cosmic-text 0.19.0` + прямом `wgpu 30.0.2` рендерере (`ui_gpu.rs` + `shaders/ui.wgsl`)** и **портативный релизный упаковщик `build_release.bat`**:
   - `crates/game_ui` (модули `style.rs`, `scale.rs`, `dsl.rs`, `snapshot.rs`, `draw_list.rs`, `text.rs`, `input.rs`, `layout.rs`): ноль зависимостей от `wgpu`, `winit`, `egui*`, `notify`; декларативные шаблоны `game/gui/*.gui` (`styles.gui`, `hud_topbar.gui`, `hud_alerts.gui`, `hud_outliner.gui`, `hud_mapmodes.gui`, `drawer.gui`, `province_card.gui`, `tooltips.gui`), отступ/масштаб по разрешению и DPI (`Ctrl+=`/`Ctrl+-`/`Ctrl+0`), dirty-пересчёт `taffy`, `cosmic-text` с системной антиквой/гротеском и кэшем глифов, кэш `UiSnapshot` по ревизиям и лимит/перелив `> 6` товаров (`+N`).
   - `crates/render_client`: `ui_gpu.rs` + `shaders/ui.wgsl` (SDF-панели/фаска/тени, тайлинг `bg_slate.png` 1024×1024, 3-slice `header_banner`/`divider_ornate` и угловые накладки, полные mipmap'ы + трилинейная фильтрация для всех 27 UI-текстур, глифы и гербы держав; без слова `meta` в WGSL); `UiMode::Player` (`F10` / `--player`) рисует `game_ui` на 100% вьюпорта (пропуская `egui`) и доступен в том числе при `--no-default-features`; `hot_reload.rs` перезагружает `game/gui/` и `game/gfx/ui/` без потери рабочего UI при ошибке; `main.rs` автоопределяет `game/` относительно `current_exe().parent()`, затем `current_dir()`.

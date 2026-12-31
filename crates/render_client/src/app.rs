@@ -39,6 +39,7 @@ pub struct App {
     pan_left: bool,
     pan_right: bool,
     last_frame_instant: Instant,
+    displayed_paper: Option<f32>,
     start_instant: Instant,
     /// Активный прямоугольник 3D-вьюпорта в **физических** пикселях surface.
     viewport_px: Option<ViewportRect>,
@@ -104,6 +105,7 @@ impl App {
             pan_left: false,
             pan_right: false,
             last_frame_instant: now,
+            displayed_paper: None,
             start_instant: now,
             viewport_px: None,
             is_player_mode,
@@ -468,8 +470,22 @@ impl App {
             gpu.map_gpu.rebuild_props(&gpu.device, &self.session.map);
             self.session.props_dirty = false;
         }
-        if self.session.style_dirty {
-            gpu.map_gpu.update_style_buffer(&gpu.queue, self.session.style);
+        let mut style = self.session.style;
+        let target = if style.paper_map_blend_override >= 0.0 {
+            style.paper_map_blend_override
+        } else {
+            let t = ((self.camera.distance - style.paper_map_start_dist)
+                / (style.paper_map_full_dist - style.paper_map_start_dist).max(0.001)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let current = self.displayed_paper.unwrap_or(target);
+        let next = if (current-target).abs() < 0.001 { target } else {
+            current + (target-current) * (1.0 - (-8.0*dt).exp())
+        };
+        if self.session.style_dirty || self.displayed_paper != Some(next) {
+            style.paper_map_blend_override = next;
+            gpu.map_gpu.update_style_buffer(&gpu.queue, style);
+            self.displayed_paper = Some(next);
             self.session.style_dirty = false;
         }
         #[cfg(feature = "editor")]
@@ -582,12 +598,17 @@ impl App {
                 rpass.set_bind_group(0, &gpu.map_gpu.bind_group, &[]);
                 rpass.set_pipeline(&gpu.map_gpu.backdrop_pipeline);
                 rpass.draw(0..3, 0..1);
+                gpu.map_gpu.table.draw(&mut rpass);
+                rpass.set_bind_group(0, &gpu.map_gpu.bind_group, &[]);
 
                 // 2. Рельеф + матовая юбка диорамы.
                 rpass.set_pipeline(&gpu.map_gpu.terrain_pipeline);
                 rpass.set_vertex_buffer(0, gpu.map_gpu.vertex_buffer.slice(..));
                 rpass.set_index_buffer(gpu.map_gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 rpass.draw_indexed(0..gpu.map_gpu.index_count, 0, 0..1);
+                if self.session.style.night_factor + self.session.style.twilight_factor > 0.01 {
+                    gpu.map_gpu.table.light_terrain(&mut rpass, &gpu.map_gpu.vertex_buffer);
+                }
 
                 // 3. Живая вода без сетки.
                 rpass.set_pipeline(&gpu.map_gpu.water_pipeline);

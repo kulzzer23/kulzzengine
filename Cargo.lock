@@ -2877,6 +2877,7 @@ dependencies = [
  "image",
  "net_lockstep",
  "notify",
+ "serde_json",
  "taffy",
  "thiserror 2.0.27",
  "tracing",

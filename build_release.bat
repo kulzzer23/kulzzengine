@@ -13,21 +13,21 @@ for %%A in (%*) do (
 
 where cargo >nul 2>nul
 if errorlevel 1 (
-    echo [РћРЁРР‘РљРђ] РќРµ РЅР°Р№РґРµРЅ cargo РІ PATH. РЈСЃС‚Р°РЅРѕРІРёС‚Рµ Rust toolchain ^(rustup^) Рё РїРѕРІС‚РѕСЂРёС‚Рµ РїРѕРїС‹С‚РєСѓ.
+    echo [ОШИБКА] Не найден cargo в PATH. Установите Rust toolchain ^(rustup^) и повторите попытку.
     if "%NO_PAUSE%"=="0" pause
     exit /b 1
 )
 
-echo === РЎР±РѕСЂРєР° СЂРµР»РёР·РЅРѕР№ РІРµСЂСЃРёРё KulzzEngine ===
+echo === Сборка релизной версии KulzzEngine ===
 if "%BUILD_PLAYER_ONLY%"=="1" (
-    echo Р РµР¶РёРј СЃР±РѕСЂРєРё: С‚РѕР»СЊРєРѕ Р РµР¶РёРј РёРіСЂРѕРєР° ^(--no-default-features^)
+    echo Режим сборки: только Режим игрока ^(--no-default-features^)
     cargo build --release -p render_client --no-default-features
 ) else (
-    echo Р РµР¶РёРј СЃР±РѕСЂРєРё: РїРѕР»РЅС‹Р№ Р±РёР»Рґ ^(Р РµР¶РёРј РёРіСЂРѕРєР° + Р РµРґР°РєС‚РѕСЂ F10^)
+    echo Режим сборки: полный билд ^(Режим игрока + Редактор F10^)
     cargo build --release -p render_client
 )
 if errorlevel 1 (
-    echo [РћРЁРР‘РљРђ] РЎР±РѕСЂРєР° cargo build --release Р·Р°РІРµСЂС€РёР»Р°СЃСЊ СЃ РѕС€РёР±РєРѕР№.
+    echo [ОШИБКА] Сборка cargo build --release завершилась с ошибкой.
     if "%NO_PAUSE%"=="0" pause
     exit /b 1
 )
@@ -38,32 +38,32 @@ set "ZIP_PATH=dist\KulzzEngine-win64.zip"
 if exist "%DIST_ROOT%" rmdir /s /q "%DIST_ROOT%"
 mkdir "%DIST_ROOT%"
 if errorlevel 1 (
-    echo [РћРЁРР‘РљРђ] РќРµ СѓРґР°Р»РѕСЃСЊ СЃРѕР·РґР°С‚СЊ РєР°С‚Р°Р»РѕРі %DIST_ROOT%.
+    echo [ОШИБКА] Не удалось создать каталог %DIST_ROOT%.
     if "%NO_PAUSE%"=="0" pause
     exit /b 1
 )
 
 copy /Y "target\release\render_client.exe" "%DIST_ROOT%\KulzzEngine.exe" >nul
 if errorlevel 1 (
-    echo [РћРЁРР‘РљРђ] РќРµ СѓРґР°Р»РѕСЃСЊ СЃРєРѕРїРёСЂРѕРІР°С‚СЊ target\release\render_client.exe.
+    echo [ОШИБКА] Не удалось скопировать target\release\render_client.exe.
     if "%NO_PAUSE%"=="0" pause
     exit /b 1
 )
 if exist "project.toml" copy /Y "project.toml" "%DIST_ROOT%\project.toml" >nul
 
-echo РљРѕРїРёСЂРѕРІР°РЅРёРµ game\ ...
+echo Копирование game\ ...
 robocopy "game" "%DIST_ROOT%\game" /E /XD raw /NFL /NDL /NJH /NJS /NC /NS /NP >nul
 if errorlevel 8 (
-    echo [РћРЁРР‘РљРђ] РћС€РёР±РєР° robocopy РїСЂРё РєРѕРїРёСЂРѕРІР°РЅРёРё game\.
+    echo [ОШИБКА] Ошибка robocopy при копировании game\.
     if "%NO_PAUSE%"=="0" pause
     exit /b 1
 )
 
 if exist "mods" (
-    echo РљРѕРїРёСЂРѕРІР°РЅРёРµ mods\ ...
+    echo Копирование mods\ ...
     robocopy "mods" "%DIST_ROOT%\mods" /E /NFL /NDL /NJH /NJS /NC /NS /NP >nul
     if errorlevel 8 (
-        echo [РћРЁРР‘РљРђ] РћС€РёР±РєР° robocopy РїСЂРё РєРѕРїРёСЂРѕРІР°РЅРёРё mods\.
+        echo [ОШИБКА] Ошибка robocopy при копировании mods\.
         if "%NO_PAUSE%"=="0" pause
         exit /b 1
     )
@@ -78,38 +78,38 @@ if exist "mods" (
     echo start "" "%%~dp0KulzzEngine.exe"
 )
 > "%DIST_ROOT%\README.txt" (
-    echo KulzzEngine ^(4X Sandbox^) вЂ” РџРѕСЂС‚Р°С‚РёРІРЅР°СЏ СЃР±РѕСЂРєР°
+    echo KulzzEngine ^(4X Sandbox^) — Портативная сборка
     echo ============================================
-    echo Р—Р°РїСѓСЃРє:
-    echo   Play.bat   вЂ” Р·Р°РїСѓСЃРє СЃСЂР°Р·Сѓ РІ Р РµР¶РёРјРµ РёРіСЂРѕРєР°
-    echo   Editor.bat вЂ” Р·Р°РїСѓСЃРє РІ Р РµР¶РёРјРµ СЂРµРґР°РєС‚РѕСЂР°
+    echo Запуск:
+    echo   Play.bat   — запуск сразу в Режиме игрока
+    echo   Editor.bat — запуск в Режиме редактора
     echo.
-    echo РЈРїСЂР°РІР»РµРЅРёРµ:
-    echo   WASD / РЎС‚СЂРµР»РєРё / РЎРљРњ / РџРљРњ вЂ” РїРµСЂРµРјРµС‰РµРЅРёРµ РєР°РјРµСЂС‹
-    echo   РљРѕР»РµСЃРѕ РјС‹С€Рё                вЂ” РјР°СЃС€С‚Р°Р± РєР°СЂС‚С‹
-    echo   Р›РљРњ                        вЂ” РІС‹Р±РѕСЂ РїСЂРѕРІРёРЅС†РёРё
-    echo   Space                      вЂ” РїР°СѓР·Р° / РїСѓСЃРє
-    echo   1..5                       вЂ” СЃРєРѕСЂРѕСЃС‚СЊ СЃРёРјСѓР»СЏС†РёРё
-    echo   F10                        вЂ” РїРµСЂРµРєР»СЋС‡РµРЅРёРµ Р РµРґР°РєС‚РѕСЂ / РРіСЂРѕРє
-    echo   Ctrl+= / Ctrl+- / Ctrl+0   вЂ” РјР°СЃС€С‚Р°Р± РёРЅС‚РµСЂС„РµР№СЃР° HUD
+    echo Управление:
+    echo   WASD / Стрелки / СКМ / ПКМ — перемещение камеры
+    echo   Колесо мыши                — масштаб карты
+    echo   ЛКМ                        — выбор провинции
+    echo   Space                      — пауза / пуск
+    echo   1..5                       — скорость симуляции
+    echo   F10                        — переключение Редактор / Игрок
+    echo   Ctrl+= / Ctrl+- / Ctrl+0   — масштаб интерфейса HUD
     echo.
-    echo РџСЂРёРјРµС‡Р°РЅРёРµ: РЅР° С‡РёСЃС‚РѕР№ Windows РїСЂРё РѕС‚СЃСѓС‚СЃС‚РІРёРё vcruntime140.dll
-    echo СѓСЃС‚Р°РЅРѕРІРёС‚Рµ Microsoft Visual C++ Redistributable ^(x64^).
+    echo Примечание: на чистой Windows при отсутствии vcruntime140.dll
+    echo установите Microsoft Visual C++ Redistributable ^(x64^).
 )
 
-echo РЈРїР°РєРѕРІРєР° %ZIP_PATH% ...
+echo Упаковка %ZIP_PATH% ...
 if exist "%ZIP_PATH%" del /f /q "%ZIP_PATH%"
-powershell -NoLogo -NoProfile -Command "Compress-Archive -Path '%DIST_ROOT%\*' -DestinationPath '%ZIP_PATH%' -Force"
+tar.exe -a -cf "%ZIP_PATH%" -C "%DIST_ROOT%" .
 if errorlevel 1 (
-    echo [РћРЁРР‘РљРђ] РќРµ СѓРґР°Р»РѕСЃСЊ СЃРѕР·РґР°С‚СЊ Р°СЂС…РёРІ %ZIP_PATH%.
+    echo [ОШИБКА] Не удалось создать архив %ZIP_PATH%.
     if "%NO_PAUSE%"=="0" pause
     exit /b 1
 )
 
 echo.
-echo === Р“РѕС‚РѕРІРѕ ===
-for %%F in ("%DIST_ROOT%\KulzzEngine.exe") do echo EXE: %%~fF ^(%%~zF Р±Р°Р№С‚^)
-for %%F in ("%ZIP_PATH%") do echo ZIP: %%~fF ^(%%~zF Р±Р°Р№С‚^)
+echo === Готово ===
+for %%F in ("%DIST_ROOT%\KulzzEngine.exe") do echo EXE: %%~fF ^(%%~zF байт^)
+for %%F in ("%ZIP_PATH%") do echo ZIP: %%~fF ^(%%~zF байт^)
 
 if "%NO_PAUSE%"=="0" pause
 exit /b 0

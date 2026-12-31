@@ -80,6 +80,7 @@ struct BrushRingKey {
 }
 
 pub struct MapGpu {
+    pub table: crate::table_scene::TableScene,
     pub backdrop_pipeline: wgpu::RenderPipeline,
     pub terrain_pipeline: wgpu::RenderPipeline,
     pub water_pipeline: wgpu::RenderPipeline,
@@ -853,6 +854,7 @@ impl MapGpu {
         let textures_used_fallback = terrain_textures.used_fallback;
 
         Self {
+            table: crate::table_scene::TableScene::new(device, queue, surface_format, vfs, map, &smoothed_heights, &bind_group_layout),
             backdrop_pipeline,
             terrain_pipeline,
             water_pipeline,

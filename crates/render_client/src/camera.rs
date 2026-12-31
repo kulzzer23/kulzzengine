@@ -47,7 +47,7 @@ impl StrategyCamera {
     pub fn new(aspect: f32, map_width: u32, map_height: u32) -> Self {
         let mw = (map_width.max(1)) as f32;
         let mh = (map_height.max(1)) as f32;
-        let dist = mw.max(mh) * 0.72;
+        let dist = mw.max(mh) * 0.86;
         Self {
             target: Vec3::new(mw * 0.5, 0.0, mh * 0.5),
             distance: dist,
@@ -90,8 +90,8 @@ impl StrategyCamera {
 
     pub fn pan(&mut self, dx: f32, dz: f32) {
         let scale = (self.distance * 0.015).max(0.15);
-        self.target.x = (self.target.x + dx * scale).clamp(0.0, self.map_width);
-        self.target.z = (self.target.z + dz * scale).clamp(0.0, self.map_height);
+        self.target.x = (self.target.x + dx * scale).clamp(-24.0, self.map_width + 24.0);
+        self.target.z = (self.target.z + dz * scale).clamp(-112.0, self.map_height + 56.0);
     }
 
     /// Прямой сдвиг цели камеры на величину в пикселях экрана (СКМ / ПКМ),
@@ -102,8 +102,8 @@ impl StrategyCamera {
         let world_span_y = 2.0 * self.distance * (45.0_f32.to_radians() * 0.5).tan();
         let px_to_world = (world_span_y / vh).max(0.02);
         let world_delta = Vec2::new(-delta_px.x * px_to_world, -delta_px.y * px_to_world * 1.18);
-        self.target.x = (self.target.x + world_delta.x).clamp(0.0, self.map_width);
-        self.target.z = (self.target.z + world_delta.y).clamp(0.0, self.map_height);
+        self.target.x = (self.target.x + world_delta.x).clamp(-24.0, self.map_width + 24.0);
+        self.target.z = (self.target.z + world_delta.y).clamp(-112.0, self.map_height + 56.0);
 
         // Запоминаем сглаженную скорость для лёгкой инерции при отпускании СКМ.
         if dt > 0.0005 {
@@ -146,16 +146,16 @@ impl StrategyCamera {
             }
 
             if self.pan_velocity != Vec2::ZERO {
-                let next_x = (self.target.x + self.pan_velocity.x * dt).clamp(0.0, self.map_width);
-                let next_z = (self.target.z + self.pan_velocity.y * dt).clamp(0.0, self.map_height);
+                let next_x = (self.target.x + self.pan_velocity.x * dt).clamp(-24.0, self.map_width + 24.0);
+                let next_z = (self.target.z + self.pan_velocity.y * dt).clamp(-112.0, self.map_height + 56.0);
                 // Обнуляем компоненту скорости при упоре в край карты, чтобы не «залипала».
-                if (next_x == 0.0 && self.pan_velocity.x < 0.0)
-                    || (next_x == self.map_width && self.pan_velocity.x > 0.0)
+                if (next_x == -24.0 && self.pan_velocity.x < 0.0)
+                    || (next_x == self.map_width + 24.0 && self.pan_velocity.x > 0.0)
                 {
                     self.pan_velocity.x = 0.0;
                 }
-                if (next_z == 0.0 && self.pan_velocity.y < 0.0)
-                    || (next_z == self.map_height && self.pan_velocity.y > 0.0)
+                if (next_z == -112.0 && self.pan_velocity.y < 0.0)
+                    || (next_z == self.map_height + 56.0 && self.pan_velocity.y > 0.0)
                 {
                     self.pan_velocity.y = 0.0;
                 }

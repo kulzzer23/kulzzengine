@@ -38,3 +38,6 @@ pub fn run_with_options(project_dir: PathBuf, start_in_player_mode: bool) -> Res
         .run_app(&mut app)
         .map_err(|e| format!("EventLoop::run_app failed: {e}"))
 }
+
+mod table_scene;
+pub mod gltf_loader;
