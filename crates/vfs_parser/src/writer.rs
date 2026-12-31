@@ -75,6 +75,7 @@ pub const fn entity_default_folder(kind: EntityKind) -> &'static str {
         EntityKind::PopType => "common/pop_types",
         EntityKind::Modifier => "common/modifiers",
         EntityKind::Mechanic => "common/mechanics",
+        EntityKind::Building => "common/buildings",
     }
 }
 
@@ -307,6 +308,22 @@ pub fn default_fields_for_entity(
                 DslValue::String("country.mechanics_tab".to_string()),
             );
             m.insert("actions".to_string(), DslValue::List(Vec::new()));
+        }
+        EntityKind::Building => {
+            m.insert("name_ru".to_string(), DslValue::String(id.to_string()));
+            m.insert(
+                "category".to_string(),
+                DslValue::String("extraction".to_string()),
+            );
+            m.insert(
+                "build_cost_treasury".to_string(),
+                DslValue::Fixed(Fixed64::from_int(20)),
+            );
+            m.insert("build_cost_goods".to_string(), DslValue::Block(Vec::new()));
+            m.insert("inputs".to_string(), DslValue::Block(Vec::new()));
+            m.insert("outputs".to_string(), DslValue::Block(Vec::new()));
+            m.insert("upkeep_treasury".to_string(), DslValue::Fixed(Fixed64::ZERO));
+            m.insert("max_level".to_string(), DslValue::Int(5));
         }
     }
     m

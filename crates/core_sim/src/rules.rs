@@ -1,4 +1,4 @@
-use crate::{Fixed64, GoodId, MechanicId, ModifierId, PopTypeId};
+use crate::{BuildingId, Fixed64, GoodId, MechanicId, ModifierId, PopTypeId};
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
 
@@ -91,13 +91,30 @@ pub struct GoodRule {
 }
 
 /// Числовое правило типа населения (Попа).
-#[derive(Copy, Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub struct PopTypeRule {
     pub id: PopTypeId,
     pub political_weight: Fixed64,
     pub literacy_base: Fixed64,
     pub tax_efficiency: Fixed64,
     pub modifier_when_happy: Option<ModifierId>,
+    /// Месячные потребности на 1000 человек населения, отсортировано по `GoodId`.
+    pub needs: Vec<(GoodId, Fixed64)>,
+}
+
+/// Числовое правило здания.
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+pub struct BuildingRule {
+    pub id: BuildingId,
+    pub build_cost_treasury: Fixed64,
+    /// Отсортировано по `GoodId`.
+    pub build_cost_goods: Vec<(GoodId, Fixed64)>,
+    /// Отсортировано по `GoodId`.
+    pub inputs: Vec<(GoodId, Fixed64)>,
+    /// Отсортировано по `GoodId`.
+    pub outputs: Vec<(GoodId, Fixed64)>,
+    pub upkeep_treasury: Fixed64,
+    pub max_level: u16,
 }
 
 /// Числовое правило модификатора.
@@ -203,6 +220,7 @@ pub struct SimRules {
     pub pop_types: Vec<PopTypeRule>,
     pub modifiers: Vec<ModifierRule>,
     pub mechanics: Vec<MechanicRule>,
+    pub buildings: Vec<BuildingRule>,
 }
 
 impl SimRules {
@@ -233,6 +251,18 @@ impl SimRules {
             return Some(idx);
         }
         self.goods.iter().position(|r| r.id == id)
+    }
+
+    /// Находит правило здания по `BuildingId`.
+    #[inline]
+    pub fn building_rule(&self, id: BuildingId) -> Option<&BuildingRule> {
+        let idx = id.0 as usize;
+        if let Some(rule) = self.buildings.get(idx)
+            && rule.id == id
+        {
+            return Some(rule);
+        }
+        self.buildings.iter().find(|r| r.id == id)
     }
 
     /// Находит правило типа Попа по `PopTypeId`.
@@ -312,6 +342,11 @@ impl SimRules {
                 }
                 None => h.update(&[0]),
             }
+            h.update(&(p.needs.len() as u64).to_le_bytes());
+            for &(gid, rate) in &p.needs {
+                h.update(&gid.0.to_le_bytes());
+                h.update(&rate.raw().to_le_bytes());
+            }
         }
 
         h.update(&(self.modifiers.len() as u64).to_le_bytes());
@@ -363,6 +398,29 @@ impl SimRules {
                     hash_actions(&mut h, actions);
                 }
             }
+        }
+
+        h.update(&(self.buildings.len() as u64).to_le_bytes());
+        for b in &self.buildings {
+            h.update(&b.id.0.to_le_bytes());
+            h.update(&b.build_cost_treasury.raw().to_le_bytes());
+            h.update(&(b.build_cost_goods.len() as u64).to_le_bytes());
+            for &(gid, amt) in &b.build_cost_goods {
+                h.update(&gid.0.to_le_bytes());
+                h.update(&amt.raw().to_le_bytes());
+            }
+            h.update(&(b.inputs.len() as u64).to_le_bytes());
+            for &(gid, amt) in &b.inputs {
+                h.update(&gid.0.to_le_bytes());
+                h.update(&amt.raw().to_le_bytes());
+            }
+            h.update(&(b.outputs.len() as u64).to_le_bytes());
+            for &(gid, amt) in &b.outputs {
+                h.update(&gid.0.to_le_bytes());
+                h.update(&amt.raw().to_le_bytes());
+            }
+            h.update(&b.upkeep_treasury.raw().to_le_bytes());
+            h.update(&b.max_level.to_le_bytes());
         }
 
         h.digest()

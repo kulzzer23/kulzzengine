@@ -49,6 +49,7 @@ struct ValidateOutput {
     pop_types: usize,
     modifiers: usize,
     mechanics: usize,
+    buildings: usize,
     catalog_rev: String,
     rules_hash: String,
     checksums: VfsChecksums,
@@ -67,6 +68,7 @@ struct ValidateSummary {
     pop_types: usize,
     modifiers: usize,
     mechanics: usize,
+    buildings: usize,
     catalog_rev: u64,
     rules_hash: u64,
     checksums: VfsChecksums,
@@ -217,6 +219,24 @@ fn run_smoke_sim(cli: &Cli, months: u64) -> ExitCode {
         );
     }
 
+    let mut total_rgo: i128 = 0;
+    let mut total_bld_out: i128 = 0;
+    let mut total_bld_in: i128 = 0;
+    let mut total_pop_in: i128 = 0;
+    for entry in &world.good_flows.entries {
+        total_rgo += entry.from_rgo.raw() as i128;
+        total_bld_out += entry.from_buildings.raw() as i128;
+        total_bld_in += entry.to_buildings.raw() as i128;
+        total_pop_in += entry.to_pops.raw() as i128;
+    }
+    println!(
+        "  goods_flow_last_month: rgo={} bld_out={} bld_in={} pop_in={}",
+        fmt_fixed(total_rgo.clamp(i64::MIN as i128, i64::MAX as i128) as i64),
+        fmt_fixed(total_bld_out.clamp(i64::MIN as i128, i64::MAX as i128) as i64),
+        fmt_fixed(total_bld_in.clamp(i64::MIN as i128, i64::MAX as i128) as i64),
+        fmt_fixed(total_pop_in.clamp(i64::MIN as i128, i64::MAX as i128) as i64),
+    );
+
     let ledger_ok = world.ledger.last_mismatch.is_none()
         && world.pops.wealth_ledger.last_mismatch.is_none()
         && world.pops.last_cross_ledger_mismatch.is_none();
@@ -311,6 +331,7 @@ fn main() -> ExitCode {
                     pop_types: catalog.pop_types.len(),
                     modifiers: catalog.modifiers.len(),
                     mechanics: catalog.mechanics.len(),
+                    buildings: catalog.buildings.len(),
                     catalog_rev: catalog.revision.0,
                     rules_hash,
                     checksums,
@@ -338,6 +359,7 @@ fn main() -> ExitCode {
                 pop_types: summary.pop_types,
                 modifiers: summary.modifiers,
                 mechanics: summary.mechanics,
+                buildings: summary.buildings,
                 catalog_rev: format!("{:#018x}", summary.catalog_rev),
                 rules_hash: format!("{:#018x}", summary.rules_hash),
                 checksums: summary.checksums,
@@ -348,7 +370,7 @@ fn main() -> ExitCode {
             }
         } else {
             println!(
-                "sim_observer: files={} provinces={} (land={}, sea={}) edges={} countries={} goods={} pop_types={} modifiers={} mechanics={} catalog_rev={:#018x} rules_hash={:#018x} simulation_checksum={:#018x} client_assets_checksum={:#018x}",
+                "sim_observer: files={} provinces={} (land={}, sea={}) edges={} countries={} goods={} pop_types={} modifiers={} mechanics={} buildings={} catalog_rev={:#018x} rules_hash={:#018x} simulation_checksum={:#018x} client_assets_checksum={:#018x}",
                 summary.files,
                 summary.provinces,
                 summary.land_provinces,
@@ -359,6 +381,7 @@ fn main() -> ExitCode {
                 summary.pop_types,
                 summary.modifiers,
                 summary.mechanics,
+                summary.buildings,
                 summary.catalog_rev,
                 summary.rules_hash,
                 summary.checksums.simulation,

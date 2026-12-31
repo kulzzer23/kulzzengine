@@ -1,17 +1,14 @@
 use crate::{
-    ActiveMechanics, BASE_MONTHLY_POP_GROWTH_RATE, Command, CommandError, CommandOutcome,
-    CsrGraph, EconLedger, EffectRule, Fixed64, HAPPY_POP_THRESHOLD, MechanicId, MechanicKindRule,
-    ModifierBundle, PopStore, ProvinceId, ReasonCode, SimRng, SimRules,
-    allocate_largest_remainder_with_scratch,
+    ActiveMechanics, BASE_MONTHLY_POP_GROWTH_RATE, BuildingId, BuildingStallReason, BuildingStore,
+    Command, CommandError, CommandOutcome, CsrGraph, EconLedger, EffectRule, Fixed64,
+    GoodFlowTable, GoodId, HAPPY_POP_THRESHOLD, MechanicId, MechanicKindRule, ModifierBundle,
+    PopStore, ProvinceId, ReasonCode, SimRng, SimRules, allocate_largest_remainder_with_scratch,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
 
 pub const COUNTRY_COUNT: usize = 16;
-
-/// Базовое ежемесячное производство каждого товара на одну населённую провинцию (`0.1000`).
-const BASE_GOOD_OUTPUT_PER_PROVINCE_RAW: i64 = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubsystemHashes {
@@ -38,6 +35,10 @@ pub struct WorldState {
     pub rules: SimRules,
     pub pops: PopStore,
     pub mechanics: ActiveMechanics,
+    pub buildings: BuildingStore,
+    pub province_rgo_good: Vec<Option<GoodId>>,
+    pub province_rgo_output: Vec<Fixed64>,
+    pub good_flows: GoodFlowTable,
 }
 
 /// Локальный результат расчёта одной провинции в 3-фазном месячном тике.
@@ -82,6 +83,10 @@ impl WorldState {
             rules: SimRules::empty(),
             pops: PopStore::default(),
             mechanics: ActiveMechanics::default(),
+            buildings: BuildingStore::default(),
+            province_rgo_good: vec![None; n],
+            province_rgo_output: vec![Fixed64::ZERO; n],
+            good_flows: GoodFlowTable::default(),
         }
     }
 
@@ -122,19 +127,43 @@ impl WorldState {
             rules: SimRules::empty(),
             pops: PopStore::default(),
             mechanics: ActiveMechanics::default(),
+            buildings: BuildingStore::default(),
+            province_rgo_good: vec![None; province_count],
+            province_rgo_output: vec![Fixed64::ZERO; province_count],
+            good_flows: GoodFlowTable::default(),
         }
+    }
+
+    /// Устанавливает RGO-ресурсы и их месячную выработку для всех провинций.
+    pub fn set_province_rgos(
+        &mut self,
+        mut rgo_good: Vec<Option<GoodId>>,
+        mut rgo_output: Vec<Fixed64>,
+    ) {
+        let n = self.owners.len();
+        rgo_good.resize(n, None);
+        rgo_output.resize(n, Fixed64::ZERO);
+        for out in &mut rgo_output {
+            if out.raw() < 0 {
+                *out = Fixed64::ZERO;
+            }
+        }
+        self.province_rgo_good = rgo_good;
+        self.province_rgo_output = rgo_output;
     }
 
     /// Подключает скомпилированные правила `SimRules` и CSR-хранилище `PopStore`,
     /// пересоздавая `ActiveMechanics` (без изменения старых `country_tax_rates`).
     pub fn configure_simulation(&mut self, rules: SimRules, pops: PopStore) {
         let country_count = self.country_treasuries.len();
+        let good_count = rules.goods.len();
         let mut mechanics = ActiveMechanics::from_rules(country_count, &rules);
         self.rules = rules;
         self.pops = pops;
         let happy_flags = self.compute_happy_pop_flags();
         mechanics.recompute_modifiers(&self.rules, &happy_flags);
         self.mechanics = mechanics;
+        self.good_flows.reset_month(country_count, good_count);
     }
 
     /// Вычисляет плоскую матрицу `country_count * pop_type_count`: истинно, если взвешенная
@@ -237,6 +266,134 @@ impl WorldState {
                     return Ok(CommandOutcome::NoOp);
                 }
                 *rate_slot = rate;
+                self.command_seq = self.command_seq.wrapping_add(1);
+                Ok(CommandOutcome::Applied)
+            }
+            Command::BuildOrUpgradeBuilding {
+                country_id,
+                province_id,
+                building_id,
+            } => {
+                let cid = country_id as usize;
+                let pid = province_id as usize;
+                if cid == 0 || cid >= self.country_treasuries.len() {
+                    return Err(CommandError::InvalidCountry);
+                }
+                let Some(&owner) = self.owners.get(pid) else {
+                    return Err(CommandError::InvalidProvince);
+                };
+                if owner != country_id {
+                    return Err(CommandError::NotProvinceOwner);
+                }
+                let bid = BuildingId(building_id);
+                let Some(rule) = self.rules.building_rule(bid) else {
+                    return Err(CommandError::InvalidBuilding);
+                };
+                let cur_level = self.buildings.level_of(province_id, bid);
+                if cur_level >= rule.max_level {
+                    return Err(CommandError::BuildingMaxLevel);
+                }
+                let treasury_cost = rule.build_cost_treasury;
+                if self.country_treasuries[cid].raw() < treasury_cost.raw() {
+                    return Err(CommandError::InsufficientFunds);
+                }
+                for &(gid, cost) in &rule.build_cost_goods {
+                    let Some(g_idx) = self.rules.good_index(gid) else {
+                        return Err(CommandError::InvalidGood);
+                    };
+                    if self.mechanics.good_amount(cid, g_idx).raw() < cost.raw() {
+                        return Err(CommandError::InsufficientGoods);
+                    }
+                }
+                // Все проверки пройдены — атомарное применение.
+                if treasury_cost.raw() > 0 {
+                    self.ledger
+                        .apply_sink(
+                            &mut self.country_treasuries,
+                            cid,
+                            treasury_cost,
+                            ReasonCode::BuildingConstruction,
+                        )
+                        .map_err(CommandError::Econ)?;
+                }
+                for &(gid, cost) in &rule.build_cost_goods {
+                    if let Some(g_idx) = self.rules.good_index(gid)
+                        && let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx)
+                    {
+                        *slot = Fixed64::from_raw(slot.raw().saturating_sub(cost.raw()).max(0));
+                    }
+                }
+                self.buildings.set_level(province_id, bid, cur_level + 1);
+                self.command_seq = self.command_seq.wrapping_add(1);
+                Ok(CommandOutcome::Applied)
+            }
+            Command::DemolishBuilding {
+                country_id,
+                province_id,
+                building_id,
+            } => {
+                let cid = country_id as usize;
+                let pid = province_id as usize;
+                if cid == 0 || cid >= self.country_treasuries.len() {
+                    return Err(CommandError::InvalidCountry);
+                }
+                let Some(&owner) = self.owners.get(pid) else {
+                    return Err(CommandError::InvalidProvince);
+                };
+                if owner != country_id {
+                    return Err(CommandError::NotProvinceOwner);
+                }
+                let bid = BuildingId(building_id);
+                if self.rules.building_rule(bid).is_none() {
+                    return Err(CommandError::InvalidBuilding);
+                }
+                if !self.buildings.remove_one(province_id, bid) {
+                    return Err(CommandError::BuildingNotFound);
+                }
+                self.command_seq = self.command_seq.wrapping_add(1);
+                Ok(CommandOutcome::Applied)
+            }
+            Command::SetProvinceRgo {
+                province_id,
+                good_id,
+                output,
+            } => {
+                let pid = province_id as usize;
+                if pid >= self.owners.len() {
+                    return Err(CommandError::InvalidProvince);
+                }
+                if output.raw() < 0 {
+                    return Err(CommandError::NegativeAmount);
+                }
+                let mapped_good = match good_id {
+                    Some(raw_id) => {
+                        let gid = GoodId(raw_id);
+                        if self.rules.good_index(gid).is_none() {
+                            return Err(CommandError::InvalidGood);
+                        }
+                        Some(gid)
+                    }
+                    None => None,
+                };
+                if self.province_rgo_good.len() != self.owners.len() {
+                    self.province_rgo_good.resize(self.owners.len(), None);
+                }
+                if self.province_rgo_output.len() != self.owners.len() {
+                    self.province_rgo_output
+                        .resize(self.owners.len(), Fixed64::ZERO);
+                }
+                let eff_output = if mapped_good.is_some() {
+                    output
+                } else {
+                    Fixed64::ZERO
+                };
+                if self.province_rgo_good[pid] == mapped_good
+                    && self.province_rgo_output[pid] == eff_output
+                {
+                    return Ok(CommandOutcome::NoOp);
+                }
+                self.province_rgo_good[pid] = mapped_good;
+                self.province_rgo_output[pid] = eff_output;
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
@@ -738,20 +895,225 @@ impl WorldState {
             Some(sum_pop_tax_out - sum_treasury_tax_in)
         };
 
-        // 4. Простое детерминированное производство товаров по числу населённых провинций.
+        // 4. Источники и баланс товаров: RGO → Здания → Потребление Попов.
         let good_count = self.mechanics.good_count;
+        self.good_flows.reset_month(country_count, good_count);
         if good_count > 0 {
-            for (cid, &prov_count) in inhabited_by_country.iter().enumerate() {
-                if prov_count <= 0 {
+            // Шаг A — Добыча RGO на провинциях владельца (> 0).
+            let rgo_len = self
+                .owners
+                .len()
+                .min(self.province_rgo_good.len())
+                .min(self.province_rgo_output.len());
+            for p_idx in 0..rgo_len {
+                let owner = self.owners[p_idx];
+                if owner == 0 || (owner as usize) >= country_count {
                     continue;
                 }
-                let output_raw = prov_count.saturating_mul(BASE_GOOD_OUTPUT_PER_PROVINCE_RAW);
-                for g_idx in 0..good_count {
-                    if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
-                        *slot = Fixed64::from_raw(slot.raw().saturating_add(output_raw));
+                let Some(gid) = self.province_rgo_good[p_idx] else {
+                    continue;
+                };
+                let out = self.province_rgo_output[p_idx];
+                if out.raw() <= 0 {
+                    continue;
+                }
+                let Some(g_idx) = self.rules.good_index(gid) else {
+                    continue;
+                };
+                let cid = owner as usize;
+                if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                    *slot = Fixed64::from_raw(slot.raw().saturating_add(out.raw()));
+                }
+                if let Some(flow) = self.good_flows.entry_mut(cid, g_idx) {
+                    flow.from_rgo =
+                        Fixed64::from_raw(flow.from_rgo.raw().saturating_add(out.raw()));
+                }
+            }
+
+            // Шаг B — Работа зданий (строго по порядку `(province_id, building_id)`).
+            for b_idx in 0..self.buildings.items.len() {
+                let b_prov = self.buildings.items[b_idx].province_id as usize;
+                let b_id = self.buildings.items[b_idx].building_id;
+                let level = self.buildings.items[b_idx].level;
+                if level == 0 {
+                    self.buildings.items[b_idx].active_last_month = false;
+                    self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
+                    continue;
+                }
+                let Some(&owner) = self.owners.get(b_prov) else {
+                    self.buildings.items[b_idx].active_last_month = false;
+                    self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
+                    continue;
+                };
+                if owner == 0 || (owner as usize) >= country_count {
+                    self.buildings.items[b_idx].active_last_month = false;
+                    self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
+                    continue;
+                }
+                let Some(rule) = self.rules.building_rule(b_id) else {
+                    self.buildings.items[b_idx].active_last_month = false;
+                    self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
+                    continue;
+                };
+                let cid = owner as usize;
+                let lvl = level as i128;
+
+                // Проверка содержания в казне.
+                let upkeep_raw = ((rule.upkeep_treasury.raw() as i128) * lvl)
+                    .clamp(0, i64::MAX as i128) as i64;
+                let upkeep = Fixed64::from_raw(upkeep_raw);
+                if upkeep.raw() > 0 && self.country_treasuries[cid].raw() < upkeep.raw() {
+                    self.buildings.items[b_idx].active_last_month = false;
+                    self.buildings.items[b_idx].stall_reason =
+                        BuildingStallReason::NoTreasuryUpkeep;
+                    continue;
+                }
+
+                // Проверка доступности всего сырья.
+                let mut missing_good: Option<u16> = None;
+                for &(gid, rate) in &rule.inputs {
+                    let req = ((rate.raw() as i128) * lvl).clamp(0, i64::MAX as i128) as i64;
+                    if req <= 0 {
+                        continue;
+                    }
+                    let avail = self
+                        .rules
+                        .good_index(gid)
+                        .map(|g_idx| self.mechanics.good_amount(cid, g_idx).raw())
+                        .unwrap_or(0);
+                    if avail < req {
+                        missing_good = Some(gid.0);
+                        break;
+                    }
+                }
+                if let Some(gid) = missing_good {
+                    self.buildings.items[b_idx].active_last_month = false;
+                    self.buildings.items[b_idx].stall_reason =
+                        BuildingStallReason::MissingInput { good_id: gid };
+                    continue;
+                }
+
+                // Списание содержания через EconLedger.
+                if upkeep.raw() > 0
+                    && self
+                        .ledger
+                        .apply_sink(
+                            &mut self.country_treasuries,
+                            cid,
+                            upkeep,
+                            ReasonCode::BuildingUpkeep,
+                        )
+                        .is_err()
+                {
+                    self.buildings.items[b_idx].active_last_month = false;
+                    self.buildings.items[b_idx].stall_reason =
+                        BuildingStallReason::NoTreasuryUpkeep;
+                    continue;
+                }
+
+                // Списание сырья.
+                for &(gid, rate) in &rule.inputs {
+                    let req = ((rate.raw() as i128) * lvl).clamp(0, i64::MAX as i128) as i64;
+                    if req <= 0 {
+                        continue;
+                    }
+                    if let Some(g_idx) = self.rules.good_index(gid) {
+                        if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                            *slot = Fixed64::from_raw(slot.raw().saturating_sub(req).max(0));
+                        }
+                        if let Some(flow) = self.good_flows.entry_mut(cid, g_idx) {
+                            flow.to_buildings =
+                                Fixed64::from_raw(flow.to_buildings.raw().saturating_add(req));
+                        }
+                    }
+                }
+
+                // Начисление выпуска.
+                for &(gid, rate) in &rule.outputs {
+                    let out = ((rate.raw() as i128) * lvl).clamp(0, i64::MAX as i128) as i64;
+                    if out <= 0 {
+                        continue;
+                    }
+                    if let Some(g_idx) = self.rules.good_index(gid) {
+                        if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                            *slot = Fixed64::from_raw(slot.raw().saturating_add(out));
+                        }
+                        if let Some(flow) = self.good_flows.entry_mut(cid, g_idx) {
+                            flow.from_buildings =
+                                Fixed64::from_raw(flow.from_buildings.raw().saturating_add(out));
+                        }
+                    }
+                }
+
+                self.buildings.items[b_idx].active_last_month = true;
+                self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
+            }
+
+            // Шаг C — Потребление Попов (`demand = size * rate / 10_000` в `i128`).
+            // Масштаб 1/10_000 населения даёт понятный месячный оборот для стартового населения ~245k.
+            let _ = &inhabited_by_country;
+            for p_idx in 0..self.owners.len() {
+                let owner = self.owners[p_idx];
+                if owner == 0 || (owner as usize) >= country_count {
+                    continue;
+                }
+                let cid = owner as usize;
+                let slice = self.pops.province_slice(p_idx);
+                for c_idx in slice {
+                    let sz = self.pops.size[c_idx].max(0) as i128;
+                    if sz == 0 {
+                        continue;
+                    }
+                    let pt_id = self.pops.type_id[c_idx];
+                    let Some(pt_rule) = self.rules.pop_type_rule(pt_id) else {
+                        continue;
+                    };
+                    if pt_rule.needs.is_empty() {
+                        continue;
+                    }
+                    let mut total_demand: i128 = 0;
+                    let mut total_filled: i128 = 0;
+                    for &(gid, rate) in &pt_rule.needs {
+                        let demand_raw = ((sz * (rate.raw().max(0) as i128)) / 10_000)
+                            .clamp(0, i64::MAX as i128) as i64;
+                        if demand_raw <= 0 {
+                            continue;
+                        }
+                        total_demand += demand_raw as i128;
+                        if let Some(g_idx) = self.rules.good_index(gid) {
+                            let avail = self.mechanics.good_amount(cid, g_idx).raw().max(0);
+                            let consumed = avail.min(demand_raw);
+                            if consumed > 0 {
+                                if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                                    *slot = Fixed64::from_raw(
+                                        slot.raw().saturating_sub(consumed).max(0),
+                                    );
+                                }
+                                if let Some(flow) = self.good_flows.entry_mut(cid, g_idx) {
+                                    flow.to_pops = Fixed64::from_raw(
+                                        flow.to_pops.raw().saturating_add(consumed),
+                                    );
+                                }
+                                total_filled += consumed as i128;
+                            }
+                        }
+                    }
+                    if total_demand > 0 {
+                        let cur_hap = self.pops.happiness[c_idx].raw();
+                        let delta_hap = if total_filled * 10 >= total_demand * 8 {
+                            100 // +0.0100 при удовлетворении >= 80%
+                        } else if total_filled * 10 >= total_demand * 4 {
+                            0
+                        } else {
+                            -100 // -0.0100 при дефиците (< 40%)
+                        };
+                        self.pops.happiness[c_idx] =
+                            Fixed64::from_raw(cur_hap.saturating_add(delta_hap).clamp(0, Fixed64::SCALE));
                     }
                 }
             }
+
+            self.good_flows.recompute_all_nets();
         }
 
         // 5. Аудит обоих журналов.
@@ -851,6 +1213,26 @@ impl WorldState {
         mech.update(&(self.mechanics.good_count as u64).to_le_bytes());
         for g in &self.mechanics.country_goods {
             mech.update(&g.raw().to_le_bytes());
+        }
+        mech.update(&(self.buildings.items.len() as u64).to_le_bytes());
+        for b in &self.buildings.items {
+            mech.update(&b.province_id.to_le_bytes());
+            mech.update(&b.building_id.0.to_le_bytes());
+            mech.update(&b.level.to_le_bytes());
+            mech.update(&[u8::from(b.active_last_month)]);
+        }
+        mech.update(&(self.province_rgo_good.len() as u64).to_le_bytes());
+        for g in &self.province_rgo_good {
+            match g {
+                Some(id) => {
+                    mech.update(&[1]);
+                    mech.update(&id.0.to_le_bytes());
+                }
+                None => mech.update(&[0]),
+            }
+        }
+        for out in &self.province_rgo_output {
+            mech.update(&out.raw().to_le_bytes());
         }
         let mechanics = mech.digest();
 

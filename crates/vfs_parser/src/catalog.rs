@@ -24,6 +24,7 @@ impl CatalogChanged {
     pub const POP_TYPES: u32 = 1 << 3;
     pub const MODIFIERS: u32 = 1 << 4;
     pub const MECHANICS: u32 = 1 << 5;
+    pub const BUILDINGS: u32 = 1 << 6;
 
     pub fn diff(prev: &CategoryChecksums, next: &CategoryChecksums) -> u32 {
         let mut mask = Self::NONE;
@@ -45,6 +46,9 @@ impl CatalogChanged {
         if prev.mechanics != next.mechanics {
             mask |= Self::MECHANICS;
         }
+        if prev.buildings != next.buildings {
+            mask |= Self::BUILDINGS;
+        }
         mask
     }
 }
@@ -58,6 +62,7 @@ pub struct CategoryChecksums {
     pub pop_types: u64,
     pub modifiers: u64,
     pub mechanics: u64,
+    pub buildings: u64,
 }
 
 /// Итоговая ревизия скомпилированного каталога (Канал B).
@@ -212,6 +217,23 @@ pub struct MechanicDef {
     pub archetype: MechanicArchetype,
 }
 
+/// Описание здания (`building "<id>" { ... }`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BuildingDef {
+    pub id: String,
+    pub source_layer: String,
+    pub source_path: String,
+    pub span: Span,
+    pub name_ru: String,
+    pub category: String,
+    pub build_cost_treasury: Fixed64,
+    pub build_cost_goods: BTreeMap<String, Fixed64>,
+    pub inputs: BTreeMap<String, Fixed64>,
+    pub outputs: BTreeMap<String, Fixed64>,
+    pub upkeep_treasury: Fixed64,
+    pub max_level: i64,
+}
+
 /// Подготовленные стартовые массивы стран, индексированные по `owner_id` (`0` = нейтраль/море).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogCountryInit {
@@ -231,11 +253,13 @@ pub struct CompiledCatalog {
     pub pop_types: Vec<PopTypeDef>,
     pub modifiers: Vec<ModifierDef>,
     pub mechanics: Vec<MechanicDef>,
+    pub buildings: Vec<BuildingDef>,
     pub country_index: BTreeMap<String, u16>,
     pub good_index: BTreeMap<String, u16>,
     pub pop_type_index: BTreeMap<String, u16>,
     pub modifier_index: BTreeMap<String, u16>,
     pub mechanic_index: BTreeMap<String, u16>,
+    pub building_index: BTreeMap<String, u16>,
     pub country_by_map_owner: BTreeMap<u16, u16>,
     pub category_checksums: CategoryChecksums,
     pub revision: CatalogRevision,
@@ -255,6 +279,7 @@ impl CompiledCatalog {
             + self.pop_types.len()
             + self.modifiers.len()
             + self.mechanics.len()
+            + self.buildings.len()
     }
 
     /// Возвращает минимальный неиспользованный `map_owner_id >= 1`
@@ -523,6 +548,11 @@ pub fn compile_catalog_from_vfs_with_overlay(
                     catalog.mechanics.push(def);
                 }
             }
+            EntityKind::Building => {
+                if let Some(def) = build_building(id, &item, p, report) {
+                    catalog.buildings.push(def);
+                }
+            }
         }
     }
 
@@ -532,6 +562,7 @@ pub fn compile_catalog_from_vfs_with_overlay(
     catalog.pop_types.sort_by(|a, b| a.id.cmp(&b.id));
     catalog.modifiers.sort_by(|a, b| a.id.cmp(&b.id));
     catalog.mechanics.sort_by(|a, b| a.id.cmp(&b.id));
+    catalog.buildings.sort_by(|a, b| a.id.cmp(&b.id));
 
     for (i, c) in catalog.countries.iter().enumerate() {
         catalog.country_index.insert(c.id.clone(), i as u16);
@@ -548,8 +579,12 @@ pub fn compile_catalog_from_vfs_with_overlay(
     for (i, m) in catalog.mechanics.iter().enumerate() {
         catalog.mechanic_index.insert(m.id.clone(), i as u16);
     }
+    for (i, b) in catalog.buildings.iter().enumerate() {
+        catalog.building_index.insert(b.id.clone(), i as u16);
+    }
 
     validate_map_owner_links(&mut catalog, map_opt, report);
+    validate_map_rgo_links(&catalog, map_opt, report);
     validate_cross_references(&catalog, report);
 
     catalog.category_checksums = compute_category_checksums(&catalog);
@@ -1399,6 +1434,141 @@ fn validate_cross_references(catalog: &CompiledCatalog, report: &mut DiagnosticR
             }
         }
     }
+
+    for bld in &catalog.buildings {
+        let path = Some(PathBuf::from(&bld.source_path));
+        for (field_name, map) in [
+            ("build_cost_goods", &bld.build_cost_goods),
+            ("inputs", &bld.inputs),
+            ("outputs", &bld.outputs),
+        ] {
+            for good_key in map.keys() {
+                if !catalog.good_index.contains_key(good_key) {
+                    report.push_error_at(
+                        "DSL_BROKEN_REF",
+                        format!(
+                            "building '{}': {} ссылается на неизвестный товар '{}'",
+                            bld.id, field_name, good_key
+                        ),
+                        path.clone(),
+                        Some(bld.span.line),
+                        Some(bld.span.column),
+                        Some("Проверьте ID товара в common/goods/.".to_string()),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn build_building(
+    id: String,
+    entry: &ResolvedEntry,
+    path: Option<&Path>,
+    report: &mut DiagnosticReport,
+) -> Option<BuildingDef> {
+    let fields = &entry.decl.fields;
+    let path_buf = path.map(Path::to_path_buf);
+    let name_ru = get_string(fields, "name_ru").unwrap_or_else(|| id.clone());
+    let category = get_string(fields, "category").unwrap_or_else(|| "extraction".to_string());
+    let build_cost_treasury = get_fixed(fields, "build_cost_treasury")
+        .unwrap_or(Fixed64::from_int(20));
+    let build_cost_goods = get_fixed_map(fields, "build_cost_goods");
+    let inputs = get_fixed_map(fields, "inputs");
+    let outputs = get_fixed_map(fields, "outputs");
+    let upkeep_treasury = get_fixed(fields, "upkeep_treasury").unwrap_or(Fixed64::ZERO);
+    let max_level = get_int(fields, "max_level").unwrap_or(5);
+
+    if build_cost_treasury.raw() < 0 {
+        report.push_error_at(
+            "DSL_VALUE_RANGE",
+            format!(
+                "building '{}': build_cost_treasury не может быть отрицательным",
+                id
+            ),
+            path_buf.clone(),
+            Some(entry.decl.span.line),
+            Some(entry.decl.span.column),
+            None,
+        );
+    }
+    if upkeep_treasury.raw() < 0 {
+        report.push_error_at(
+            "DSL_VALUE_RANGE",
+            format!(
+                "building '{}': upkeep_treasury не может быть отрицательным",
+                id
+            ),
+            path_buf.clone(),
+            Some(entry.decl.span.line),
+            Some(entry.decl.span.column),
+            None,
+        );
+    }
+    if !(1..=50).contains(&max_level) {
+        report.push_error_at(
+            "DSL_VALUE_RANGE",
+            format!(
+                "building '{}': max_level={} вне диапазона 1..=50",
+                id, max_level
+            ),
+            path_buf,
+            Some(entry.decl.span.line),
+            Some(entry.decl.span.column),
+            None,
+        );
+    }
+
+    Some(BuildingDef {
+        id,
+        source_layer: entry.layer.clone(),
+        source_path: entry.rel_path.clone(),
+        span: entry.decl.span,
+        name_ru,
+        category,
+        build_cost_treasury: Fixed64::from_raw(build_cost_treasury.raw().max(0)),
+        build_cost_goods,
+        inputs,
+        outputs,
+        upkeep_treasury: Fixed64::from_raw(upkeep_treasury.raw().max(0)),
+        max_level: max_level.clamp(1, 50),
+    })
+}
+
+fn validate_map_rgo_links(
+    catalog: &CompiledCatalog,
+    map_opt: Option<&LoadedMap>,
+    report: &mut DiagnosticReport,
+) {
+    let Some(map) = map_opt else {
+        return;
+    };
+    for prov in &map.definitions {
+        let Some(rgo_good) = prov.rgo_good.as_deref() else {
+            continue;
+        };
+        if prov.is_sea {
+            report.push_warning(
+                "MAP_SEA_RGO",
+                format!(
+                    "Морская провинция #{} ('{}') имеет rgo_good='{}'",
+                    prov.id, prov.name, rgo_good
+                ),
+                None,
+            );
+            continue;
+        }
+        if !catalog.good_index.contains_key(rgo_good) {
+            report.push_error(
+                "MAP_BROKEN_RGO_REF",
+                format!(
+                    "Провинция #{} ('{}') ссылается на несуществующий товар rgo_good='{}'",
+                    prov.id, prov.name, rgo_good
+                ),
+                None,
+            );
+        }
+    }
 }
 
 fn hash_str(h: &mut Xxh3, s: &str) {
@@ -1548,6 +1718,19 @@ fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryChecksums {
         }
     }
 
+    let mut h_bld = Xxh3::new();
+    for b in &catalog.buildings {
+        hash_str(&mut h_bld, &b.id);
+        hash_str(&mut h_bld, &b.name_ru);
+        hash_str(&mut h_bld, &b.category);
+        h_bld.update(&b.build_cost_treasury.raw().to_le_bytes());
+        hash_fixed_map(&mut h_bld, &b.build_cost_goods);
+        hash_fixed_map(&mut h_bld, &b.inputs);
+        hash_fixed_map(&mut h_bld, &b.outputs);
+        h_bld.update(&b.upkeep_treasury.raw().to_le_bytes());
+        h_bld.update(&b.max_level.to_le_bytes());
+    }
+
     CategoryChecksums {
         defines: h_def.digest(),
         countries: h_cnt.digest(),
@@ -1555,6 +1738,7 @@ fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryChecksums {
         pop_types: h_pop.digest(),
         modifiers: h_mod.digest(),
         mechanics: h_mech.digest(),
+        buildings: h_bld.digest(),
     }
 }
 
@@ -1566,5 +1750,6 @@ fn compute_catalog_revision(c: &CategoryChecksums) -> CatalogRevision {
     h.update(&c.pop_types.to_le_bytes());
     h.update(&c.modifiers.to_le_bytes());
     h.update(&c.mechanics.to_le_bytes());
+    h.update(&c.buildings.to_le_bytes());
     CatalogRevision(h.digest())
 }

@@ -20,6 +20,7 @@ pub enum EntityKind {
     PopType,
     Modifier,
     Mechanic,
+    Building,
 }
 
 impl EntityKind {
@@ -30,6 +31,7 @@ impl EntityKind {
         Self::PopType,
         Self::Modifier,
         Self::Mechanic,
+        Self::Building,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -40,6 +42,7 @@ impl EntityKind {
             Self::PopType => "pop_type",
             Self::Modifier => "modifier",
             Self::Mechanic => "mechanic",
+            Self::Building => "building",
         }
     }
 
@@ -51,6 +54,7 @@ impl EntityKind {
             "pop_type" => Some(Self::PopType),
             "modifier" => Some(Self::Modifier),
             "mechanic" => Some(Self::Mechanic),
+            "building" => Some(Self::Building),
             _ => None,
         }
     }
@@ -63,6 +67,7 @@ impl EntityKind {
             Self::PopType => "Тип населения",
             Self::Modifier => "Модификатор",
             Self::Mechanic => "Механика",
+            Self::Building => "Здание",
         }
     }
 
@@ -532,6 +537,101 @@ const ENTITY_SCHEMAS: &[EntitySchemaSpec] = &[
         singleton: false,
         fields: MECHANIC_FIELDS,
     },
+    EntitySchemaSpec {
+        kind: EntityKind::Building,
+        keyword: "building",
+        label_ru: "Здание",
+        description_ru: "Провинциальная постройка с затратами, сырьём и выпуском товаров.",
+        singleton: false,
+        fields: BUILDING_FIELDS,
+    },
+];
+
+const BUILDING_CATEGORIES: &[&str] = &["extraction", "industry", "civic", "military"];
+
+const BUILDING_FIELDS: &[FieldSpec] = &[
+    FieldSpec {
+        key: "name_ru",
+        label_ru: "Название (RU)",
+        description_ru: "Отображаемое название здания.",
+        kind: FieldKind::String,
+        required: true,
+        default_hint: "Новое здание",
+    },
+    FieldSpec {
+        key: "category",
+        label_ru: "Категория",
+        description_ru: "Назначение здания: extraction, industry, civic или military.",
+        kind: FieldKind::Enum(BUILDING_CATEGORIES),
+        required: true,
+        default_hint: "extraction",
+    },
+    FieldSpec {
+        key: "build_cost_treasury",
+        label_ru: "Стоимость (казна)",
+        description_ru: "Денежная стоимость постройки или улучшения одного уровня (>= 0).",
+        kind: FieldKind::Fixed {
+            min_raw: Some(0),
+            max_raw: None,
+        },
+        required: true,
+        default_hint: "20.0",
+    },
+    FieldSpec {
+        key: "build_cost_goods",
+        label_ru: "Стоимость (товары)",
+        description_ru: "Расход товаров на постройку/улучшение одного уровня.",
+        kind: FieldKind::MapRefToFixed {
+            target: EntityKind::Good,
+            allow_builtin: NO_BUILTINS,
+        },
+        required: false,
+        default_hint: "{}",
+    },
+    FieldSpec {
+        key: "inputs",
+        label_ru: "Сырьё (в месяц)",
+        description_ru: "Потребляемые товары на один уровень здания за месяц.",
+        kind: FieldKind::MapRefToFixed {
+            target: EntityKind::Good,
+            allow_builtin: NO_BUILTINS,
+        },
+        required: false,
+        default_hint: "{}",
+    },
+    FieldSpec {
+        key: "outputs",
+        label_ru: "Выпуск (в месяц)",
+        description_ru: "Производимые товары на один уровень здания за месяц.",
+        kind: FieldKind::MapRefToFixed {
+            target: EntityKind::Good,
+            allow_builtin: NO_BUILTINS,
+        },
+        required: false,
+        default_hint: "{}",
+    },
+    FieldSpec {
+        key: "upkeep_treasury",
+        label_ru: "Содержание (казна/мес)",
+        description_ru: "Ежемесячное денежное содержание одного уровня (>= 0).",
+        kind: FieldKind::Fixed {
+            min_raw: Some(0),
+            max_raw: None,
+        },
+        required: false,
+        default_hint: "0.0",
+    },
+    FieldSpec {
+        key: "max_level",
+        label_ru: "Макс. уровень",
+        description_ru: "Максимальный уровень здания в одной провинции (1..=50).",
+        kind: FieldKind::Int {
+            min: Some(1),
+            max: Some(50),
+        },
+        required: true,
+        default_hint: "5",
+    },
 ];
 
 const EFFECT_ADD_TREASURY_PARAMS: &[FieldSpec] = &[FieldSpec {
@@ -647,7 +747,7 @@ impl SchemaRegistry {
                 path_buf,
                 Some(decl.span.line),
                 Some(decl.span.column),
-                Some("Допустимы: defines, country, good, pop_type, modifier, mechanic.".to_string()),
+                Some("Допустимы: defines, country, good, pop_type, modifier, mechanic, building.".to_string()),
             );
             return None;
         };

@@ -28,6 +28,24 @@ pub enum Command {
         mechanic_id: u16,
         action_idx: u16,
     },
+    /// Строит (если нет) или улучшает на 1 уровень здание в провинции.
+    BuildOrUpgradeBuilding {
+        country_id: u16,
+        province_id: u32,
+        building_id: u16,
+    },
+    /// Сносит 1 уровень здания в провинции (удаляет запись, если уровень стал 0).
+    DemolishBuilding {
+        country_id: u16,
+        province_id: u32,
+        building_id: u16,
+    },
+    /// Задаёт или снимает RGO-ресурс провинции и его месячную выработку.
+    SetProvinceRgo {
+        province_id: u32,
+        good_id: Option<u16>,
+        output: Fixed64,
+    },
 }
 
 /// Конверт команды для будущего Lockstep-транспорта и `FlightRecorder`.
@@ -66,6 +84,12 @@ pub enum CommandError {
     InsufficientFunds,
     InsufficientGoods,
     InvalidEffectTarget,
+    InvalidBuilding,
+    InvalidGood,
+    BuildingMaxLevel,
+    BuildingNotFound,
+    NotProvinceOwner,
+    NegativeAmount,
 }
 
 impl fmt::Display for CommandError {
@@ -85,6 +109,12 @@ impl fmt::Display for CommandError {
             Self::InsufficientFunds => write!(f, "insufficient treasury funds for action"),
             Self::InsufficientGoods => write!(f, "insufficient goods stockpile for action"),
             Self::InvalidEffectTarget => write!(f, "mechanic effect target is invalid"),
+            Self::InvalidBuilding => write!(f, "building id not found"),
+            Self::InvalidGood => write!(f, "good id not found"),
+            Self::BuildingMaxLevel => write!(f, "building already at max level"),
+            Self::BuildingNotFound => write!(f, "building not found in province"),
+            Self::NotProvinceOwner => write!(f, "country does not own this province"),
+            Self::NegativeAmount => write!(f, "amount must be non-negative"),
         }
     }
 }

@@ -24,8 +24,8 @@ use {
         CountryChoice, DirtySummaryRow, EditorActions, EntityPatchRequest, GaugeSnapshot,
         GoodStockSnapshot, InspectorActions, InspectorSnapshot, MapBrushShapeKind,
         MapHeightModeKind, MapPaintToolKind, MapPainterParams, MapPainterSnapshot,
-        MechanicActionSnapshot, ModifierSummarySnapshot, PopRowSnapshot, ProvinceGridRow,
-        ProvinceSnapshot,
+        MechanicActionSnapshot, ModifierSummarySnapshot, PopRowSnapshot,
+        ProvinceBuildingSnapshot, ProvinceGridRow, ProvinceSnapshot,
     },
     std::collections::BTreeMap,
     vfs_parser::{
@@ -504,9 +504,15 @@ impl EngineSession {
             let cid = owner as usize;
             for (g_idx, g_def) in self.catalog.goods.iter().enumerate() {
                 let amount_raw = self.world.mechanics.good_amount(cid, g_idx).raw();
+                let flow = self.world.good_flows.get(cid, g_idx);
                 goods.push(GoodStockSnapshot {
                     name_ru: g_def.name_ru.clone(),
                     amount_raw,
+                    from_rgo_raw: flow.from_rgo.raw(),
+                    from_buildings_raw: flow.from_buildings.raw(),
+                    to_buildings_raw: flow.to_buildings.raw(),
+                    to_pops_raw: flow.to_pops.raw(),
+                    net_delta_raw: flow.net_delta.raw(),
                 });
             }
 
@@ -608,6 +614,94 @@ impl EngineSession {
             }
         }
 
+        let rgo_label = self
+            .world
+            .province_rgo_good
+            .get(idx)
+            .copied()
+            .flatten()
+            .and_then(|gid| {
+                let g_def = self.catalog.goods.get(gid.0 as usize)?;
+                let out = self
+                    .world
+                    .province_rgo_output
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(Fixed64::ZERO);
+                Some(format!(
+                    "{} ({}/мес)",
+                    g_def.name_ru,
+                    editor_ui::format_fixed(out.raw())
+                ))
+            });
+
+        let mut buildings = Vec::new();
+        if !def.is_sea && owner > 0 {
+            let cid = owner as usize;
+            let tr_raw = self
+                .world
+                .country_treasuries
+                .get(cid)
+                .map(|t| t.raw())
+                .unwrap_or(0);
+            for (b_idx, b_def) in self.catalog.buildings.iter().enumerate() {
+                let b_id = core_sim::BuildingId(b_idx as u16);
+                let pb = self.world.buildings.get(idx as u32, b_id);
+                let level = pb.map(|p| p.level).unwrap_or(0);
+                let active_last_month = pb.map(|p| p.active_last_month).unwrap_or(false);
+                let stall_label = pb.and_then(|p| match p.stall_reason {
+                    core_sim::BuildingStallReason::None => None,
+                    core_sim::BuildingStallReason::NoTreasuryUpkeep => {
+                        Some("нет денег".to_string())
+                    }
+                    core_sim::BuildingStallReason::MissingInput { good_id } => {
+                        let g_name = self
+                            .catalog
+                            .goods
+                            .get(good_id as usize)
+                            .map(|g| g.name_ru.as_str())
+                            .unwrap_or("товар");
+                        Some(format!("нет {}", g_name))
+                    }
+                });
+                let mut can_build = tr_raw >= b_def.build_cost_treasury.raw();
+                let mut cost_parts = vec![format!(
+                    "{} казны",
+                    editor_ui::format_fixed(b_def.build_cost_treasury.raw())
+                )];
+                for (g_key, &g_cost) in &b_def.build_cost_goods {
+                    if let Some(&g_idx) = self.catalog.good_index.get(g_key) {
+                        if self.world.mechanics.good_amount(cid, g_idx as usize).raw()
+                            < g_cost.raw()
+                        {
+                            can_build = false;
+                        }
+                        let g_name = self
+                            .catalog
+                            .goods
+                            .get(g_idx as usize)
+                            .map(|g| g.name_ru.as_str())
+                            .unwrap_or(g_key.as_str());
+                        cost_parts.push(format!(
+                            "{} {}",
+                            editor_ui::format_fixed(g_cost.raw()),
+                            g_name
+                        ));
+                    }
+                }
+                buildings.push(ProvinceBuildingSnapshot {
+                    building_id: b_idx as u16,
+                    name_ru: b_def.name_ru.clone(),
+                    level,
+                    max_level: b_def.max_level.clamp(1, 50) as u16,
+                    active_last_month,
+                    stall_label,
+                    cost_summary: cost_parts.join(", "),
+                    can_build,
+                });
+            }
+        }
+
         Some(ProvinceSnapshot {
             id,
             name: def.name.clone(),
@@ -619,6 +713,8 @@ impl EngineSession {
             country_treasury_raw,
             country_tax_rate_raw,
             total_population,
+            rgo_label,
+            buildings,
             pops,
             goods,
             gauges,
@@ -645,6 +741,56 @@ impl EngineSession {
             && let Some(pid) = self.selected_province
         {
             self.set_province_is_sea(pid, to_sea);
+        }
+        if let Some((country_id, prov_id, building_id)) = actions.build_building {
+            if let Some(dense_idx) = self.map.index_of_id(prov_id as u16) {
+                let cmd = Command::BuildOrUpgradeBuilding {
+                    country_id,
+                    province_id: dense_idx as u32,
+                    building_id,
+                };
+                match self.world.apply_command(&cmd) {
+                    Ok(CommandOutcome::Applied) => {
+                        self.province_dirty = true;
+                        let name = self
+                            .catalog
+                            .buildings
+                            .get(building_id as usize)
+                            .map(|b| b.name_ru.as_str())
+                            .unwrap_or("здание");
+                        self.last_action_status = Some(format!("Построено: {}", name));
+                    }
+                    Ok(CommandOutcome::NoOp) => {}
+                    Err(e) => {
+                        self.last_action_status = Some(format!("Ошибка стройки: {}", e));
+                    }
+                }
+            }
+        }
+        if let Some((country_id, prov_id, building_id)) = actions.demolish_building {
+            if let Some(dense_idx) = self.map.index_of_id(prov_id as u16) {
+                let cmd = Command::DemolishBuilding {
+                    country_id,
+                    province_id: dense_idx as u32,
+                    building_id,
+                };
+                match self.world.apply_command(&cmd) {
+                    Ok(CommandOutcome::Applied) => {
+                        self.province_dirty = true;
+                        let name = self
+                            .catalog
+                            .buildings
+                            .get(building_id as usize)
+                            .map(|b| b.name_ru.as_str())
+                            .unwrap_or("здание");
+                        self.last_action_status = Some(format!("Снесён 1 ур.: {}", name));
+                    }
+                    Ok(CommandOutcome::NoOp) => {}
+                    Err(e) => {
+                        self.last_action_status = Some(format!("Ошибка сноса: {}", e));
+                    }
+                }
+            }
         }
         if let Some((country_id, mechanic_id, action_idx)) = actions.trigger_action {
             let cmd = Command::TriggerMechanicAction {
@@ -1966,6 +2112,8 @@ impl EngineSession {
             name,
             terrain,
             base_tax,
+            rgo_good: None,
+            rgo_output: None,
         };
         self.map.definitions.push(def.clone());
         self.map.definitions.sort_by_key(|d| d.id);

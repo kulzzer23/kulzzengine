@@ -10,6 +10,7 @@
 
 pub mod command;
 pub mod distribution;
+pub mod economy;
 pub mod fixed;
 pub mod ids;
 pub mod ledger;
@@ -22,16 +23,17 @@ pub mod world;
 
 pub use command::{Command, CommandEnvelope, CommandError, CommandOutcome};
 pub use distribution::{allocate_largest_remainder, allocate_largest_remainder_with_scratch};
+pub use economy::{BuildingStallReason, BuildingStore, GoodFlowEntry, GoodFlowTable, ProvinceBuilding};
 pub use fixed::Fixed64;
-pub use ids::{CountryId, GoodId, MechanicId, ModifierId, PopTypeId, VarKeyId};
+pub use ids::{BuildingId, CountryId, GoodId, MechanicId, ModifierId, PopTypeId, VarKeyId};
 pub use ledger::{EconError, EconLedger, LedgerMismatch, MonthAudit, ReasonCode};
 pub use map_graph::{CsrGraph, ProvinceId};
 pub use mechanics::{ActionCooldown, ActiveMechanics, ActiveModifier, GaugeState};
 pub use pops::{PopCohortInit, PopStore};
 pub use rng::SimRng;
 pub use rules::{
-    BASE_MONTHLY_POP_GROWTH_RATE, DEFAULT_MODIFIER_DURATION_DAYS, EffectRule, GaugeThresholdRule,
-    GoodRule, HAPPY_POP_THRESHOLD, MechanicActionRule, MechanicKindRule, MechanicRule,
-    ModifierBundle, ModifierRule, PopTypeRule, SimDefines, SimRules,
+    BASE_MONTHLY_POP_GROWTH_RATE, BuildingRule, DEFAULT_MODIFIER_DURATION_DAYS, EffectRule,
+    GaugeThresholdRule, GoodRule, HAPPY_POP_THRESHOLD, MechanicActionRule, MechanicKindRule,
+    MechanicRule, ModifierBundle, ModifierRule, PopTypeRule, SimDefines, SimRules,
 };
 pub use world::{SubsystemHashes, WorldState};

@@ -38,6 +38,11 @@ pub fn draw_inspector_panel_contents(
         } else {
             ui.label(format!("Владелец: {} (#{})", sel.owner_name, sel.owner));
             ui.label(format!("Налог: {}", format_fixed(sel.tax_raw)));
+            if let Some(rgo) = &sel.rgo_label {
+                ui.label(format!("Ресурс (RGO): {}", rgo));
+            } else {
+                ui.label("Ресурс (RGO): не задан");
+            }
             ui.label(format!(
                 "Казна страны: {} (ставка {})",
                 format_fixed(sel.country_treasury_raw),
@@ -57,6 +62,66 @@ pub fn draw_inspector_panel_contents(
             });
 
             ui.separator();
+            egui::CollapsingHeader::new("Здания")
+                .default_open(true)
+                .show(ui, |ui| {
+                    if sel.buildings.is_empty() {
+                        ui.label("Нет доступных типов зданий в каталоге.");
+                    } else {
+                        for b in &sel.buildings {
+                            ui.group(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.strong(&b.name_ru);
+                                    ui.label(format!("ур. {}/{}", b.level, b.max_level));
+                                    if b.level > 0 {
+                                        if let Some(stall) = &b.stall_label {
+                                            ui.colored_label(
+                                                egui::Color32::from_rgb(235, 130, 110),
+                                                format!("простой: {}", stall),
+                                            );
+                                        } else if b.active_last_month {
+                                            ui.colored_label(
+                                                egui::Color32::from_rgb(120, 215, 140),
+                                                "работает",
+                                            );
+                                        }
+                                    }
+                                });
+                                ui.small(format!("Цена: {}", b.cost_summary));
+                                ui.horizontal(|ui| {
+                                    let btn_label = if b.level == 0 {
+                                        "+ Построить"
+                                    } else {
+                                        "Улучшить"
+                                    };
+                                    let can_up = b.can_build && b.level < b.max_level;
+                                    if ui
+                                        .add_enabled(can_up, egui::Button::new(btn_label))
+                                        .clicked()
+                                    {
+                                        actions.build_building = Some((
+                                            sel.owner,
+                                            sel.id as u32,
+                                            b.building_id,
+                                        ));
+                                    }
+                                    if ui
+                                        .add_enabled(b.level > 0, egui::Button::new("−1"))
+                                        .clicked()
+                                    {
+                                        actions.demolish_building = Some((
+                                            sel.owner,
+                                            sel.id as u32,
+                                            b.building_id,
+                                        ));
+                                    }
+                                });
+                            });
+                        }
+                    }
+                });
+
+            ui.separator();
             egui::CollapsingHeader::new("Население и механики")
                 .default_open(true)
                 .show(ui, |ui| {
@@ -67,9 +132,24 @@ pub fn draw_inspector_panel_contents(
 
                     if !sel.goods.is_empty() {
                         ui.separator();
-                        ui.label("Запасы товаров:");
+                        ui.label("Запасы и баланс товаров:");
                         for g in &sel.goods {
-                            ui.label(format!("  • {}: {}", g.name_ru, format_fixed(g.amount_raw)));
+                            let line = format!(
+                                "  • {}: {} ({}/мес)",
+                                g.name_ru,
+                                format_fixed(g.amount_raw),
+                                format_signed_fixed(g.net_delta_raw)
+                            );
+                            let resp = ui.label(line);
+                            resp.on_hover_text(format!(
+                                "{}\n+ от RGO: {}\n+ от зданий: {}\n− расход зданий: {}\n− потребление Попов: {}\nИтого: {}",
+                                g.name_ru,
+                                format_fixed(g.from_rgo_raw),
+                                format_fixed(g.from_buildings_raw),
+                                format_fixed(g.to_buildings_raw),
+                                format_fixed(g.to_pops_raw),
+                                format_signed_fixed(g.net_delta_raw),
+                            ));
                         }
                     }
 

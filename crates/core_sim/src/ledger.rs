@@ -16,10 +16,12 @@ pub enum ReasonCode {
     Subsidy = 7,
     WarReparations = 8,
     ScriptEffect = 9,
+    BuildingConstruction = 10,
+    BuildingUpkeep = 11,
 }
 
 impl ReasonCode {
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 12;
 
     #[inline]
     pub const fn as_index(self) -> usize {

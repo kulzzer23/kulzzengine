@@ -66,11 +66,29 @@ pub struct PopRowSnapshot {
     pub size: i64,
 }
 
-/// Запас товара на складе державы.
+/// Запас товара на складе державы и разбивка месячных потоков.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GoodStockSnapshot {
     pub name_ru: String,
     pub amount_raw: i64,
+    pub from_rgo_raw: i64,
+    pub from_buildings_raw: i64,
+    pub to_buildings_raw: i64,
+    pub to_pops_raw: i64,
+    pub net_delta_raw: i64,
+}
+
+/// Строка здания в выбранной провинции.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvinceBuildingSnapshot {
+    pub building_id: u16,
+    pub name_ru: String,
+    pub level: u16,
+    pub max_level: u16,
+    pub active_last_month: bool,
+    pub stall_label: Option<String>,
+    pub cost_summary: String,
+    pub can_build: bool,
 }
 
 /// Состояние шкалы `Gauge` державы.
@@ -115,6 +133,8 @@ pub struct ProvinceSnapshot {
     pub country_treasury_raw: i64,
     pub country_tax_rate_raw: i64,
     pub total_population: i64,
+    pub rgo_label: Option<String>,
+    pub buildings: Vec<ProvinceBuildingSnapshot>,
     pub pops: Vec<PopRowSnapshot>,
     pub goods: Vec<GoodStockSnapshot>,
     pub gauges: Vec<GaugeSnapshot>,
@@ -332,6 +352,8 @@ pub struct InspectorActions {
     pub cycle_selected_owner: bool,
     pub set_selected_is_sea: Option<bool>,
     pub trigger_action: Option<(u16, u16, u16)>,
+    pub build_building: Option<(u16, u32, u16)>,
+    pub demolish_building: Option<(u16, u32, u16)>,
     pub update_look_dev: Option<LookDevParams>,
     pub reset_look_dev: bool,
 }
@@ -371,7 +393,7 @@ pub struct EditorOutput {
     pub viewport_rect: Option<egui::Rect>,
 }
 
-pub(crate) fn format_fixed(raw: i64) -> String {
+pub fn format_fixed(raw: i64) -> String {
     let sign = if raw < 0 { "-" } else { "" };
     let abs = (raw as i128).abs();
     format!("{}{}.{:04}", sign, abs / 10_000, abs % 10_000)

@@ -121,6 +121,45 @@ impl EntityFormState {
                     format_fixed64(d.starting_treasury),
                 );
             }
+            EntityKind::Building => {
+                if let Some(b) = catalog.buildings.iter().find(|b| b.id == id) {
+                    s.rel_path = b.source_path.clone();
+                    s.source_layer = b.source_layer.clone();
+                    s.strings.insert("name_ru".to_string(), b.name_ru.clone());
+                    s.strings.insert("category".to_string(), b.category.clone());
+                    s.strings.insert(
+                        "build_cost_treasury".to_string(),
+                        format_fixed64(b.build_cost_treasury),
+                    );
+                    s.strings.insert(
+                        "upkeep_treasury".to_string(),
+                        format_fixed64(b.upkeep_treasury),
+                    );
+                    s.strings
+                        .insert("max_level".to_string(), b.max_level.to_string());
+                    s.maps.insert(
+                        "build_cost_goods".to_string(),
+                        b.build_cost_goods
+                            .iter()
+                            .map(|(k, v)| (k.clone(), format_fixed64(*v)))
+                            .collect(),
+                    );
+                    s.maps.insert(
+                        "inputs".to_string(),
+                        b.inputs
+                            .iter()
+                            .map(|(k, v)| (k.clone(), format_fixed64(*v)))
+                            .collect(),
+                    );
+                    s.maps.insert(
+                        "outputs".to_string(),
+                        b.outputs
+                            .iter()
+                            .map(|(k, v)| (k.clone(), format_fixed64(*v)))
+                            .collect(),
+                    );
+                }
+            }
             EntityKind::Country => {
                 if let Some(c) = catalog.countries.iter().find(|c| c.id == id) {
                     s.rel_path = c.source_path.clone();
@@ -1406,6 +1445,7 @@ fn catalog_ids(catalog: &CompiledCatalog, kind: EntityKind) -> Vec<String> {
         EntityKind::PopType => catalog.pop_types.iter().map(|p| p.id.clone()).collect(),
         EntityKind::Modifier => catalog.modifiers.iter().map(|m| m.id.clone()).collect(),
         EntityKind::Mechanic => catalog.mechanics.iter().map(|m| m.id.clone()).collect(),
+        EntityKind::Building => catalog.buildings.iter().map(|b| b.id.clone()).collect(),
     }
 }
 
@@ -1425,6 +1465,14 @@ fn find_incoming_references(kind: EntityKind, id: &str, catalog: &CompiledCatalo
                 };
                 if acts.iter().any(|a| a.cost.contains_key(id)) {
                     refs.push(format!("mechanic:{}", m.id));
+                }
+            }
+            for b in &catalog.buildings {
+                if b.build_cost_goods.contains_key(id)
+                    || b.inputs.contains_key(id)
+                    || b.outputs.contains_key(id)
+                {
+                    refs.push(format!("building:{}", b.id));
                 }
             }
         }

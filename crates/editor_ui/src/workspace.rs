@@ -475,6 +475,14 @@ impl EditorWorkspace {
                     .collect();
                 self.draw_browser_group(ui, "Механики", EntityKind::Mechanic, &mechs, &q, data);
 
+                // Здания
+                let buildings: Vec<_> = catalog
+                    .buildings
+                    .iter()
+                    .map(|b| (b.id.clone(), b.name_ru.clone(), b.source_layer.clone(), b.source_path.clone()))
+                    .collect();
+                self.draw_browser_group(ui, "Здания", EntityKind::Building, &buildings, &q, data);
+
                 // Показываем также созданные в DirtyQueue, которых ещё нет в скомпилированном каталоге.
                 let new_drafts: Vec<_> = data
                     .dirty_entries

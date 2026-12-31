@@ -278,6 +278,8 @@ owner_id = 2
 name = "Провинция #1"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 22
@@ -291,6 +293,8 @@ owner_id = 2
 name = "Провинция #2"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 23
@@ -304,6 +308,8 @@ owner_id = 2
 name = "Провинция #3"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 24
@@ -317,6 +323,8 @@ owner_id = 2
 name = "Провинция #4"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 25
@@ -330,6 +338,8 @@ owner_id = 2
 name = "Провинция #5"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 26
@@ -343,6 +353,8 @@ owner_id = 2
 name = "Провинция #6"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 27
@@ -356,6 +368,8 @@ owner_id = 2
 name = "Провинция #7"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 28
@@ -369,6 +383,8 @@ owner_id = 2
 name = "Провинция #8"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_tools"
+rgo_output = "0.8000"
 
 [[provinces]]
 id = 29
@@ -382,6 +398,8 @@ owner_id = 5
 name = "Провинция #9"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 30
@@ -395,6 +413,8 @@ owner_id = 5
 name = "Провинция #10"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 31
@@ -408,6 +428,8 @@ owner_id = 4
 name = "Провинция #11"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 32
@@ -421,6 +443,8 @@ owner_id = 4
 name = "Провинция #12"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 33
@@ -434,6 +458,8 @@ owner_id = 3
 name = "Провинция #13"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 34
@@ -447,6 +473,8 @@ owner_id = 4
 name = "Провинция #14"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 35
@@ -460,6 +488,8 @@ owner_id = 4
 name = "Провинция #15"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 36
@@ -473,6 +503,8 @@ owner_id = 3
 name = "Провинция #16"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 37
@@ -486,6 +518,8 @@ owner_id = 4
 name = "Провинция #17"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 38
@@ -499,6 +533,8 @@ owner_id = 5
 name = "Провинция #18"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 39
@@ -512,6 +548,8 @@ owner_id = 3
 name = "Провинция #19"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 40
@@ -525,6 +563,8 @@ owner_id = 4
 name = "Провинция #20"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 41
@@ -538,6 +578,8 @@ owner_id = 4
 name = "Провинция #21"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 42
@@ -551,6 +593,8 @@ owner_id = 3
 name = "Провинция #22"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 43
@@ -564,6 +608,8 @@ owner_id = 1
 name = "Провинция #23"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 44
@@ -577,6 +623,8 @@ owner_id = 3
 name = "Провинция #24"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 45
@@ -590,6 +638,8 @@ owner_id = 3
 name = "Провинция #25"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 46
@@ -603,6 +653,8 @@ owner_id = 4
 name = "Провинция #26"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 47
@@ -616,6 +668,8 @@ owner_id = 4
 name = "Провинция #27"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 48
@@ -629,6 +683,8 @@ owner_id = 4
 name = "Провинция #28"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 49
@@ -642,6 +698,8 @@ owner_id = 1
 name = "Провинция #29"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 50
@@ -655,6 +713,8 @@ owner_id = 3
 name = "Провинция #30"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 51
@@ -668,6 +728,8 @@ owner_id = 5
 name = "Провинция #31"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 52
@@ -681,6 +743,8 @@ owner_id = 4
 name = "Провинция #32"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 53
@@ -694,6 +758,8 @@ owner_id = 4
 name = "Провинция #33"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 54
@@ -707,6 +773,8 @@ owner_id = 3
 name = "Провинция #34"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 55
@@ -720,6 +788,8 @@ owner_id = 4
 name = "Провинция #35"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 56
@@ -733,6 +803,8 @@ owner_id = 3
 name = "Провинция #36"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 57
@@ -746,6 +818,8 @@ owner_id = 5
 name = "Провинция #37"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 58
@@ -759,6 +833,8 @@ owner_id = 1
 name = "Провинция #38"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 59
@@ -772,6 +848,8 @@ owner_id = 3
 name = "Провинция #39"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 60
@@ -785,6 +863,8 @@ owner_id = 4
 name = "Провинция #40"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 61
@@ -798,6 +878,8 @@ owner_id = 1
 name = "Провинция #41"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 62
@@ -811,6 +893,8 @@ owner_id = 1
 name = "Провинция #42"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 63
@@ -824,6 +908,8 @@ owner_id = 1
 name = "Провинция #43"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_tools"
+rgo_output = "0.8000"
 
 [[provinces]]
 id = 64
@@ -837,6 +923,8 @@ owner_id = 1
 name = "Провинция #44"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 65
@@ -850,6 +938,8 @@ owner_id = 4
 name = "Провинция #45"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 66
@@ -863,6 +953,8 @@ owner_id = 5
 name = "Провинция #46"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 67
@@ -876,6 +968,8 @@ owner_id = 5
 name = "Провинция #47"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 68
@@ -889,6 +983,8 @@ owner_id = 3
 name = "Провинция #48"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 69
@@ -902,6 +998,8 @@ owner_id = 3
 name = "Провинция #49"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 70
@@ -915,6 +1013,8 @@ owner_id = 3
 name = "Провинция #50"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 71
@@ -928,6 +1028,8 @@ owner_id = 3
 name = "Провинция #51"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 72
@@ -941,6 +1043,8 @@ owner_id = 3
 name = "Провинция #52"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 73
@@ -954,6 +1058,8 @@ owner_id = 1
 name = "Провинция #53"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 74
@@ -967,6 +1073,8 @@ owner_id = 1
 name = "Провинция #54"
 terrain = "swamp"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 75
@@ -980,6 +1088,8 @@ owner_id = 5
 name = "Провинция #55"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 76
@@ -993,6 +1103,8 @@ owner_id = 1
 name = "Провинция #56"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 77
@@ -1006,6 +1118,8 @@ owner_id = 5
 name = "Провинция #57"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 78
@@ -1019,6 +1133,8 @@ owner_id = 3
 name = "Провинция #58"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 79
@@ -1032,6 +1148,8 @@ owner_id = 3
 name = "Провинция #59"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 80
@@ -1045,6 +1163,8 @@ owner_id = 3
 name = "Провинция #60"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 81
@@ -1058,6 +1178,8 @@ owner_id = 5
 name = "Провинция #61"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 82
@@ -1071,6 +1193,8 @@ owner_id = 5
 name = "Провинция #62"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 83
@@ -1084,6 +1208,8 @@ owner_id = 3
 name = "Провинция #63"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 84
@@ -1097,6 +1223,8 @@ owner_id = 4
 name = "Провинция #64"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 85
@@ -1110,6 +1238,8 @@ owner_id = 3
 name = "Провинция #65"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 86
@@ -1123,6 +1253,8 @@ owner_id = 3
 name = "Провинция #66"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 87
@@ -1136,6 +1268,8 @@ owner_id = 3
 name = "Провинция #67"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 88
@@ -1149,6 +1283,8 @@ owner_id = 5
 name = "Провинция #68"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 89
@@ -1162,6 +1298,8 @@ owner_id = 4
 name = "Провинция #69"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 90
@@ -1175,6 +1313,8 @@ owner_id = 3
 name = "Провинция #70"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 91
@@ -1188,6 +1328,8 @@ owner_id = 4
 name = "Провинция #71"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_tools"
+rgo_output = "0.8000"
 
 [[provinces]]
 id = 92
@@ -1201,6 +1343,8 @@ owner_id = 4
 name = "Провинция #72"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 93
@@ -1214,6 +1358,8 @@ owner_id = 5
 name = "Провинция #73"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 94
@@ -1227,6 +1373,8 @@ owner_id = 1
 name = "Провинция #74"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 95
@@ -1240,6 +1388,8 @@ owner_id = 3
 name = "Провинция #75"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 96
@@ -1253,6 +1403,8 @@ owner_id = 5
 name = "Провинция #76"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 97
@@ -1266,6 +1418,8 @@ owner_id = 3
 name = "Провинция #77"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 98
@@ -1279,6 +1433,8 @@ owner_id = 4
 name = "Провинция #78"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 99
@@ -1292,6 +1448,8 @@ owner_id = 4
 name = "Провинция #79"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 100
@@ -1305,6 +1463,8 @@ owner_id = 5
 name = "Провинция #80"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 101
@@ -1318,6 +1478,8 @@ owner_id = 1
 name = "Провинция #81"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 102
@@ -1331,6 +1493,8 @@ owner_id = 3
 name = "Провинция #82"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 103
@@ -1344,6 +1508,8 @@ owner_id = 3
 name = "Провинция #83"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 104
@@ -1357,6 +1523,8 @@ owner_id = 5
 name = "Провинция #84"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 105
@@ -1370,6 +1538,8 @@ owner_id = 4
 name = "Провинция #85"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_tools"
+rgo_output = "0.8000"
 
 [[provinces]]
 id = 106
@@ -1383,6 +1553,8 @@ owner_id = 4
 name = "Провинция #86"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 107
@@ -1396,6 +1568,8 @@ owner_id = 3
 name = "Провинция #87"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 108
@@ -1409,6 +1583,8 @@ owner_id = 3
 name = "Провинция #88"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 109
@@ -1422,6 +1598,8 @@ owner_id = 4
 name = "Провинция #89"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 110
@@ -1435,6 +1613,8 @@ owner_id = 4
 name = "Провинция #90"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 111
@@ -1448,6 +1628,8 @@ owner_id = 4
 name = "Провинция #91"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 112
@@ -1461,6 +1643,8 @@ owner_id = 3
 name = "Провинция #92"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 113
@@ -1474,6 +1658,8 @@ owner_id = 3
 name = "Провинция #93"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 114
@@ -1487,6 +1673,8 @@ owner_id = 4
 name = "Провинция #94"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 115
@@ -1500,6 +1688,8 @@ owner_id = 4
 name = "Провинция #95"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 116
@@ -1513,6 +1703,8 @@ owner_id = 4
 name = "Провинция #96"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 117
@@ -1526,6 +1718,8 @@ owner_id = 3
 name = "Провинция #97"
 terrain = "mountains"
 base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 118
@@ -1539,6 +1733,8 @@ owner_id = 4
 name = "Провинция #98"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 119
@@ -1552,6 +1748,8 @@ owner_id = 1
 name = "Провинция #99"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
 
 [[provinces]]
 id = 120
@@ -1565,6 +1763,8 @@ owner_id = 1
 name = "Провинция #100"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
 
 [[provinces]]
 id = 121
@@ -1578,6 +1778,8 @@ owner_id = 1
 name = "Провинция #101"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 122
@@ -1591,6 +1793,8 @@ owner_id = 5
 name = "Провинция #102"
 terrain = "swamp"
 base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
 
 [[provinces]]
 id = 123
@@ -1604,6 +1808,8 @@ owner_id = 4
 name = "Провинция #103"
 terrain = "plains"
 base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
 
 [[provinces]]
 id = 124
@@ -1617,3 +1823,5 @@ owner_id = 4
 name = "Провинция #104"
 terrain = "hills"
 base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"

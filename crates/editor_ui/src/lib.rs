@@ -18,6 +18,6 @@ pub use types::{
     EntityPatchRequest, GaugeSnapshot, GoodStockSnapshot, InspectorActions, InspectorSnapshot,
     LookDevParams, MapBrushShapeKind, MapHeightModeKind, MapPaintToolKind, MapPainterParams,
     MapPainterSnapshot, MechanicActionSnapshot, ModifierSummarySnapshot, PopRowSnapshot,
-    ProvinceGridRow, ProvinceSnapshot,
+    ProvinceBuildingSnapshot, ProvinceGridRow, ProvinceSnapshot, format_fixed,
 };
 pub use workspace::{EditorTab, EditorWorkspace};

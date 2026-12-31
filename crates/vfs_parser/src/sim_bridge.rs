@@ -7,12 +7,13 @@ use crate::catalog::{
     MechanicArchetype,
 };
 use crate::diagnostics::DiagnosticReport;
+use crate::dsl::parse_fixed64;
 use crate::map_data::LoadedMap;
 use core_sim::{
-    DEFAULT_MODIFIER_DURATION_DAYS, EconError, EconLedger, EffectRule, Fixed64,
-    GaugeThresholdRule, GoodId, GoodRule, MechanicActionRule, MechanicId, MechanicKindRule,
-    MechanicRule, ModifierBundle, ModifierId, ModifierRule, PopCohortInit, PopStore, PopTypeId,
-    PopTypeRule, SimDefines, SimRules, WorldState,
+    BuildingId, BuildingRule, DEFAULT_MODIFIER_DURATION_DAYS, EconError, EconLedger, EffectRule,
+    Fixed64, GaugeThresholdRule, GoodId, GoodRule, MechanicActionRule, MechanicId,
+    MechanicKindRule, MechanicRule, ModifierBundle, ModifierId, ModifierRule, PopCohortInit,
+    PopStore, PopTypeId, PopTypeRule, SimDefines, SimRules, WorldState,
 };
 
 /// Стартовый запас каждого товара для активной державы (`6.0000`).
@@ -130,12 +131,22 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
             },
             None => None,
         };
+        let mut needs = Vec::with_capacity(p.needs.len());
+        for (good_key, &rate) in &p.needs {
+            if let Some(&gid) = catalog.good_index.get(good_key)
+                && rate.raw() > 0
+            {
+                needs.push((GoodId(gid), rate));
+            }
+        }
+        needs.sort_by_key(|(gid, _)| *gid);
         pop_types.push(PopTypeRule {
             id: PopTypeId(idx as u16),
             political_weight: p.political_weight,
             literacy_base: p.literacy_base,
             tax_efficiency: p.tax_efficiency,
             modifier_when_happy,
+            needs,
         });
     }
 
@@ -200,6 +211,49 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
         });
     }
 
+    let mut buildings = Vec::with_capacity(catalog.buildings.len());
+    for (idx, b) in catalog.buildings.iter().enumerate() {
+        let mut build_cost_goods = Vec::with_capacity(b.build_cost_goods.len());
+        for (good_key, &amt) in &b.build_cost_goods {
+            if let Some(&gid) = catalog.good_index.get(good_key)
+                && amt.raw() > 0
+            {
+                build_cost_goods.push((GoodId(gid), amt));
+            }
+        }
+        build_cost_goods.sort_by_key(|(gid, _)| *gid);
+
+        let mut inputs = Vec::with_capacity(b.inputs.len());
+        for (good_key, &amt) in &b.inputs {
+            if let Some(&gid) = catalog.good_index.get(good_key)
+                && amt.raw() > 0
+            {
+                inputs.push((GoodId(gid), amt));
+            }
+        }
+        inputs.sort_by_key(|(gid, _)| *gid);
+
+        let mut outputs = Vec::with_capacity(b.outputs.len());
+        for (good_key, &amt) in &b.outputs {
+            if let Some(&gid) = catalog.good_index.get(good_key)
+                && amt.raw() > 0
+            {
+                outputs.push((GoodId(gid), amt));
+            }
+        }
+        outputs.sort_by_key(|(gid, _)| *gid);
+
+        buildings.push(BuildingRule {
+            id: BuildingId(idx as u16),
+            build_cost_treasury: Fixed64::from_raw(b.build_cost_treasury.raw().max(0)),
+            build_cost_goods,
+            inputs,
+            outputs,
+            upkeep_treasury: Fixed64::from_raw(b.upkeep_treasury.raw().max(0)),
+            max_level: b.max_level.clamp(1, 50) as u16,
+        });
+    }
+
     SimRules {
         catalog_rev: catalog.revision.0,
         defines,
@@ -207,6 +261,7 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
         pop_types,
         modifiers,
         mechanics,
+        buildings,
     }
 }
 
@@ -400,10 +455,48 @@ pub fn build_initial_pops(
     PopStore::from_cohorts_grouped(province_count, cohorts)
 }
 
+/// Мапит `ProvinceDef.rgo_good` и `ProvinceDef.rgo_output` в плотные массивы для `WorldState`.
+pub fn build_province_rgos(
+    map: &LoadedMap,
+    catalog: &CompiledCatalog,
+) -> (Vec<Option<GoodId>>, Vec<Fixed64>) {
+    let n = map.definitions.len();
+    let mut rgo_good = Vec::with_capacity(n);
+    let mut rgo_output = Vec::with_capacity(n);
+    for prov in &map.definitions {
+        if prov.is_sea {
+            rgo_good.push(None);
+            rgo_output.push(Fixed64::ZERO);
+            continue;
+        }
+        match prov.rgo_good.as_deref() {
+            Some(key) => {
+                if let Some(&gid) = catalog.good_index.get(key) {
+                    let out = prov
+                        .rgo_output
+                        .as_deref()
+                        .and_then(|s| parse_fixed64(s).ok())
+                        .unwrap_or(Fixed64::ONE);
+                    rgo_good.push(Some(GoodId(gid)));
+                    rgo_output.push(Fixed64::from_raw(out.raw().max(0)));
+                } else {
+                    rgo_good.push(None);
+                    rgo_output.push(Fixed64::ZERO);
+                }
+            }
+            None => {
+                rgo_good.push(None);
+                rgo_output.push(Fixed64::ZERO);
+            }
+        }
+    }
+    (rgo_good, rgo_output)
+}
+
 /// Полная инициализация `WorldState` из `LoadedMap`, `CompiledCatalog` и `SimRules`.
 ///
 /// Выставляет стартовые казначейства и налоговые ставки держав из `CountryDef`,
-/// инициализирует `PopStore`, `ActiveMechanics` и стартовые запасы товаров.
+/// инициализирует `PopStore`, `ActiveMechanics`, стартовые RGO провинций и запасы товаров.
 pub fn configure_world_from_catalog(
     world: &mut WorldState,
     map: &LoadedMap,
@@ -424,6 +517,9 @@ pub fn configure_world_from_catalog(
 
     let pops = build_initial_pops(map, catalog)?;
     world.configure_simulation(rules, pops);
+
+    let (rgo_good, rgo_output) = build_province_rgos(map, catalog);
+    world.set_province_rgos(rgo_good, rgo_output);
 
     let good_count = world.mechanics.good_count;
     for cid in 1..country_count {

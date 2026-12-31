@@ -123,6 +123,13 @@ pub struct ProvinceDef {
     /// Base daily tax income in raw `Fixed64` units (`SCALE = 10_000`, e.g. `10_000 = 1.0`).
     #[serde(default)]
     pub base_tax: i64,
+    /// Optional RGO good ID extracted by this province (e.g. `"good_food"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgo_good: Option<String>,
+    /// Optional monthly RGO output as a `Fixed64` string (e.g. `"2.0000"`).
+    /// Defaults to `"1.0000"` when `rgo_good` is set and `rgo_output` is omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgo_output: Option<String>,
 }
 
 fn default_terrain() -> String {

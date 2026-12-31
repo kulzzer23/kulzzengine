@@ -781,6 +781,8 @@ pub fn generate_starter_map(out_dir: &Path) -> Result<String, String> {
             name,
             terrain: terrain.to_string(),
             base_tax,
+            rgo_good: None,
+            rgo_output: None,
         });
     }
 

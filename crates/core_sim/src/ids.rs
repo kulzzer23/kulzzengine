@@ -25,6 +25,11 @@ pub struct ModifierId(pub u16);
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
 pub struct MechanicId(pub u16);
 
+/// Идентификатор здания в скомпилированном каталоге.
+#[repr(transparent)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
+pub struct BuildingId(pub u16);
+
 /// Идентификатор динамической переменной (`dynamic_vars`).
 #[repr(transparent)]
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
