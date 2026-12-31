@@ -5,7 +5,9 @@ use crate::diagnostics_panel::{DiagnosticsPanelState, draw_diagnostics_panel};
 use crate::entity_editor::{EntityFormState, draw_entity_editor};
 use crate::inspector::draw_inspector_panel_contents;
 use crate::map_painter_panel::draw_map_painter_section;
-use crate::types::{EditorActions, EditorFrameData, EditorOutput};
+use crate::player_hud::draw_player_hud;
+use crate::player_state::PlayerHudState;
+use crate::types::{EditorActions, EditorFrameData, EditorOutput, UiMode};
 use egui_dock::{DockArea, DockState, TabViewer};
 use vfs_parser::{EntityKind, Severity, validate_entity_id};
 
@@ -32,6 +34,8 @@ pub struct EditorWorkspace {
     pub show_browser: bool,
     pub show_inspector: bool,
     panels_hidden_backup: Option<(bool, bool, bool)>,
+    pub ui_mode: UiMode,
+    player_hud: PlayerHudState,
 }
 
 impl Default for EditorWorkspace {
@@ -61,7 +65,17 @@ impl EditorWorkspace {
             show_browser: true,
             show_inspector: true,
             panels_hidden_backup: None,
+            ui_mode: UiMode::Editor,
+            player_hud: PlayerHudState::new(),
         }
+    }
+
+    /// Переключает режим интерфейса: Редактор <-> Режим игрока (`F10`).
+    pub fn toggle_ui_mode(&mut self) {
+        self.ui_mode = match self.ui_mode {
+            UiMode::Editor => UiMode::Player,
+            UiMode::Player => UiMode::Editor,
+        };
     }
 
     /// Переключает режим «Только карта» (прячет/возвращает боковые и нижнюю панели).
@@ -103,6 +117,10 @@ impl EditorWorkspace {
 
     /// Отрисовывает полный интерфейс редактора вокруг живого 3D-вьюпорта карты.
     pub fn draw(&mut self, ui: &mut egui::Ui, data: &EditorFrameData<'_>) -> EditorOutput {
+        if self.ui_mode == UiMode::Player {
+            return draw_player_hud(ui.ctx(), &mut self.player_hud, data, &mut self.ui_mode);
+        }
+
         let mut actions = EditorActions::default();
         let mut viewport_rect: Option<egui::Rect> = None;
 
@@ -321,6 +339,17 @@ impl EditorWorkspace {
                 .clicked()
             {
                 self.toggle_zen_map();
+            }
+
+            if ui
+                .button(
+                    egui::RichText::new("▶ Режим игрока (F10)")
+                        .color(egui::Color32::from_rgb(232, 201, 126)),
+                )
+                .on_hover_text("Переключиться в игровой HUD в стиле Paradox (F10)")
+                .clicked()
+            {
+                self.ui_mode = UiMode::Player;
             }
 
             ui.separator();

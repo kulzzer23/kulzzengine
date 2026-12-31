@@ -341,6 +341,213 @@ pub struct EditorFrameData<'a> {
     pub pending_autosaves: &'a [String],
     pub status_banner: Option<&'a str>,
     pub map_painter: &'a MapPainterSnapshot,
+    pub player_country: &'a PlayerCountrySnapshot,
+}
+
+/// Режим интерфейса: редактор или игровой HUD (`F10`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UiMode {
+    #[default]
+    Editor,
+    Player,
+}
+
+/// Вкладка выезжающего фолианта державы в режиме игрока.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PlayerDrawerTab {
+    Country,
+    Mechanics,
+    Economy,
+    Population,
+    Journal,
+}
+
+/// Сводка по типу населения (Попам) для вкладки «Население».
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerPopStrataSnapshot {
+    pub name_ru: String,
+    pub strata: String,
+    pub color: [u8; 3],
+    pub total_size: i64,
+    pub avg_happiness_raw: i64,
+    pub avg_literacy_raw: i64,
+    pub political_weight_raw: i64,
+    pub is_happy_modifier_active: bool,
+}
+
+/// Запись журнала событий державы.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerLogEntry {
+    pub day: u64,
+    pub message: String,
+}
+
+/// Товар в экономике игрока (запас и месячный баланс).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerGoodSnapshot {
+    pub id: String,
+    pub name_ru: String,
+    pub category: String,
+    pub base_price_raw: i64,
+    pub depletable: bool,
+    pub amount_raw: i64,
+    pub from_rgo_raw: i64,
+    pub from_buildings_raw: i64,
+    pub to_buildings_raw: i64,
+    pub to_pops_raw: i64,
+    pub net_delta_raw: i64,
+}
+
+/// Порог шкалы `Gauge` для визуализации рисок и активной зоны.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerThresholdSnapshot {
+    pub name_ru: String,
+    pub min_raw: i64,
+    pub max_raw: i64,
+    pub modifier_name: Option<String>,
+    pub is_active: bool,
+}
+
+/// Читаемая строка эффекта указа/действия.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerEffectLine {
+    pub text_ru: String,
+    pub positive: Option<bool>,
+}
+
+/// Действие/указ механики для карточек режима игрока.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerActionSnapshot {
+    pub mechanic_id: u16,
+    pub action_idx: u16,
+    pub label_ru: String,
+    pub cost_summary: String,
+    pub cost_parts: Vec<(String, bool)>,
+    pub effects: Vec<PlayerEffectLine>,
+    pub cooldown_days: i32,
+    pub max_cooldown_days: i32,
+    pub can_trigger: bool,
+    pub disabled_reason: Option<String>,
+}
+
+/// Расширенный снимок шкалы `Gauge` державы.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerGaugeSnapshot {
+    pub mechanic_id: u16,
+    pub name_ru: String,
+    pub value_raw: i64,
+    pub min_raw: i64,
+    pub max_raw: i64,
+    pub base_drift_raw: i64,
+    pub total_drift_raw: i64,
+    pub threshold_name: Option<String>,
+    pub threshold_modifier_name: Option<String>,
+    pub thresholds: Vec<PlayerThresholdSnapshot>,
+    pub actions: Vec<PlayerActionSnapshot>,
+}
+
+/// Набор указов/кнопок (`ButtonSet`) державы.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerButtonSetSnapshot {
+    pub mechanic_id: u16,
+    pub name_ru: String,
+    pub actions: Vec<PlayerActionSnapshot>,
+}
+
+/// Активный модификатор державы с источником и оставшимся сроком.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerActiveModifierSnapshot {
+    pub name_ru: String,
+    pub source_ru: String,
+    pub days_remaining: Option<i32>,
+    pub effects: Vec<(String, i64)>,
+}
+
+/// Здание державы в конкретной провинции.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerCountryBuildingRow {
+    pub province_id: u16,
+    pub province_name: String,
+    pub center_x: f32,
+    pub center_z: f32,
+    pub building_id: u16,
+    pub name_ru: String,
+    pub level: u16,
+    pub max_level: u16,
+    pub active_last_month: bool,
+    pub stall_label: Option<String>,
+}
+
+/// Строка провинции державы для фолианта и планировщика.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerProvinceRow {
+    pub id: u16,
+    pub name: String,
+    pub terrain: String,
+    pub tax_raw: i64,
+    pub population: i64,
+    pub rgo_label: Option<String>,
+    pub building_count: u16,
+    pub has_stalled: bool,
+    pub center_x: f32,
+    pub center_z: f32,
+}
+
+/// Тип алерта в верхней плашке игрока.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerAlertKind {
+    GaugeThreshold,
+    ReadyDecree,
+    StalledBuildings,
+    GoodDeficit,
+    ZeroProvinces,
+}
+
+/// Важность алерта.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerAlertSeverity {
+    Critical,
+    Warning,
+    Info,
+}
+
+/// Алерт для плашки уведомлений.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerAlertSnapshot {
+    pub kind: PlayerAlertKind,
+    pub severity: PlayerAlertSeverity,
+    pub title_ru: String,
+    pub detail_ru: String,
+    pub count: usize,
+    pub target_tab: Option<PlayerDrawerTab>,
+    pub focus_province: Option<(u16, f32, f32)>,
+}
+
+/// Полный кэшированный снимок активной державы игрока.
+#[derive(Clone, Debug, Default)]
+pub struct PlayerCountrySnapshot {
+    pub country_id: u16,
+    pub id_str: String,
+    pub name_ru: String,
+    pub color: [u8; 3],
+    pub treasury_raw: i64,
+    pub monthly_tax_income_raw: i64,
+    pub monthly_upkeep_raw: i64,
+    pub net_treasury_delta_raw: i64,
+    pub tax_rate_raw: i64,
+    pub max_tax_rate_raw: i64,
+    pub total_population: i64,
+    pub province_count: usize,
+    pub modifiers: ModifierSummarySnapshot,
+    pub active_modifiers: Vec<PlayerActiveModifierSnapshot>,
+    pub goods: Vec<PlayerGoodSnapshot>,
+    pub gauges: Vec<PlayerGaugeSnapshot>,
+    pub button_sets: Vec<PlayerButtonSetSnapshot>,
+    pub buildings: Vec<PlayerCountryBuildingRow>,
+    pub provinces: Vec<PlayerProvinceRow>,
+    pub pop_strata: Vec<PlayerPopStrataSnapshot>,
+    pub journal_log: Vec<PlayerLogEntry>,
+    pub alerts: Vec<PlayerAlertSnapshot>,
 }
 
 /// Команды пользователя из панели инспектора.
@@ -383,6 +590,9 @@ pub struct EditorActions {
     pub redo_map_stroke: bool,
     pub create_province: Option<bool>,
     pub set_province_is_sea: Option<(u16, bool)>,
+    pub set_player_country: Option<u16>,
+    pub set_country_tax_rate: Option<(u16, i64)>,
+    pub select_province: Option<u16>,
 }
 
 /// Результат кадра отрисовки `EditorWorkspace`.

@@ -10,16 +10,19 @@ fn main() -> ExitCode {
         .init();
 
     let mut project_dir = PathBuf::from(".");
+    let mut start_in_player_mode = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--project"
             && let Some(p) = args.next()
         {
             project_dir = PathBuf::from(p);
+        } else if arg == "--player" {
+            start_in_player_mode = true;
         }
     }
 
-    if let Err(err) = render_client::run(project_dir) {
+    if let Err(err) = render_client::run_with_options(project_dir, start_in_player_mode) {
         eprintln!("{err}");
         return ExitCode::FAILURE;
     }

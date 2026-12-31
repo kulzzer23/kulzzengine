@@ -56,9 +56,19 @@ pub struct App {
 
 impl App {
     pub fn new(session: EngineSession) -> Self {
+        Self::new_with_options(session, false)
+    }
+
+    pub fn new_with_options(session: EngineSession, _start_in_player_mode: bool) -> Self {
         let map_w = session.map.width;
         let map_h = session.map.height;
         let now = Instant::now();
+        #[cfg(feature = "editor")]
+        let mut editor_workspace = editor_ui::EditorWorkspace::new();
+        #[cfg(feature = "editor")]
+        if _start_in_player_mode {
+            editor_workspace.ui_mode = editor_ui::UiMode::Player;
+        }
         Self {
             session,
             camera: StrategyCamera::new(16.0 / 9.0, map_w, map_h),
@@ -76,7 +86,7 @@ impl App {
             start_instant: now,
             viewport_px: None,
             #[cfg(feature = "editor")]
-            editor_workspace: editor_ui::EditorWorkspace::new(),
+            editor_workspace,
             #[cfg(feature = "editor")]
             ctrl_held: false,
             #[cfg(feature = "editor")]
@@ -190,6 +200,8 @@ impl App {
         #[cfg(feature = "editor")]
         let (egui_state, egui_renderer) = {
             let ctx = egui::Context::default();
+            configure_paradox_fonts(&ctx);
+            load_player_disk_assets(&ctx, &self.session.project_dir);
             let state = egui_winit::State::new(
                 ctx,
                 egui::ViewportId::ROOT,
@@ -268,6 +280,7 @@ impl App {
             let countries = self.session.cached_country_choices();
             let dirty_entries = self.session.dirty_summary_rows();
             let map_painter = self.session.map_painter_snapshot();
+            let player_country = self.session.cached_player_country();
             let mut editor_out = editor_ui::EditorOutput::default();
             let full_output = gpu.egui_state.egui_ctx().run_ui(raw_input, |ui| {
                 let data = editor_ui::EditorFrameData {
@@ -281,6 +294,7 @@ impl App {
                     pending_autosaves: &self.session.pending_autosaves,
                     status_banner: self.session.status_banner.as_deref(),
                     map_painter: &map_painter,
+                    player_country,
                 };
                 editor_out = self.editor_workspace.draw(ui, &data);
             });
@@ -373,7 +387,9 @@ impl App {
                 crate::map_painter::PaintTool::ProvincePixels => [1.0, 0.45, 0.35, 0.92],
                 crate::map_painter::PaintTool::Select => [0.0, 0.0, 0.0, 0.0],
             };
-            let center = if self.session.brush.tool.is_brush() {
+            let center = if self.editor_workspace.ui_mode == editor_ui::UiMode::Editor
+                && self.session.brush.tool.is_brush()
+            {
                 self.session.brush_world_pos
             } else {
                 None
@@ -830,7 +846,7 @@ impl ApplicationHandler for App {
                                 gpu.map_gpu.sea_y,
                             );
                             #[cfg(feature = "editor")]
-                            {
+                            if self.editor_workspace.ui_mode == editor_ui::UiMode::Editor {
                                 if self.alt_held {
                                     if let Some(xz) = hit_xz {
                                         self.session.apply_eyedropper(xz.x, xz.y);
@@ -895,6 +911,15 @@ impl ApplicationHandler for App {
                         return;
                     }
                     #[cfg(feature = "editor")]
+                    if pressed && code == KeyCode::F10 && !event.repeat {
+                        self.editor_workspace.toggle_ui_mode();
+                        if self.lmb_painting {
+                            self.lmb_painting = false;
+                            self.session.end_brush_stroke();
+                        }
+                        return;
+                    }
+                    #[cfg(feature = "editor")]
                     if pressed && code == KeyCode::F9 && !event.repeat {
                         self.editor_workspace.toggle_zen_map();
                         return;
@@ -919,6 +944,11 @@ impl ApplicationHandler for App {
                         KeyCode::KeyA | KeyCode::ArrowLeft => self.pan_left = true,
                         KeyCode::KeyD | KeyCode::ArrowRight => self.pan_right = true,
                         KeyCode::Space if !event.repeat => self.session.toggle_pause(),
+                        KeyCode::Digit1 if !event.repeat => self.session.set_speed(1),
+                        KeyCode::Digit2 if !event.repeat => self.session.set_speed(2),
+                        KeyCode::Digit3 if !event.repeat => self.session.set_speed(3),
+                        KeyCode::Digit4 if !event.repeat => self.session.set_speed(4),
+                        KeyCode::Digit5 if !event.repeat => self.session.set_speed(5),
                         _ => {}
                     }
                 }
@@ -935,6 +965,312 @@ impl ApplicationHandler for App {
             win.request_redraw();
         }
     }
+}
+
+#[cfg(feature = "editor")]
+fn configure_paradox_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+
+    let load_first = |candidates: &[&str]| -> Option<Vec<u8>> {
+        for path in candidates {
+            if let Ok(bytes) = std::fs::read(path) {
+                return Some(bytes);
+            }
+        }
+        None
+    };
+
+    if let Some(bytes) = load_first(&[
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\calibri.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ]) {
+        fonts.font_data.insert(
+            "win_sans".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            family.insert(0, "win_sans".to_owned());
+        }
+    }
+
+    let mut display_chain = Vec::new();
+    if let Some(bytes) = load_first(&[
+        r"C:\Windows\Fonts\palab.ttf",
+        r"C:\Windows\Fonts\pala.ttf",
+        r"C:\Windows\Fonts\georgiab.ttf",
+        r"C:\Windows\Fonts\georgia.ttf",
+        r"C:\Windows\Fonts\cambria.ttc",
+        r"C:\Windows\Fonts\timesbd.ttf",
+        r"C:\Windows\Fonts\times.ttf",
+    ]) {
+        fonts.font_data.insert(
+            "win_display".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        display_chain.push("win_display".to_owned());
+    }
+    if let Some(prop) = fonts.families.get(&egui::FontFamily::Proportional) {
+        for f in prop {
+            if !display_chain.contains(f) {
+                display_chain.push(f.clone());
+            }
+        }
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name("display".into()), display_chain);
+
+    if let Some(bytes) = load_first(&[
+        r"C:\Windows\Fonts\consola.ttf",
+        r"C:\Windows\Fonts\lucon.ttf",
+    ]) {
+        fonts.font_data.insert(
+            "win_mono".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+            family.insert(0, "win_mono".to_owned());
+        }
+    }
+
+    ctx.set_fonts(fonts);
+}
+
+#[cfg(feature = "editor")]
+fn load_player_disk_assets(ctx: &egui::Context, project_dir: &std::path::Path) {
+    let ui_dir = project_dir.join("game").join("gfx").join("ui");
+    let frames_dir = ui_dir.join("frames");
+    let gui_dir = project_dir.join("game").join("gfx").join("gui");
+
+    println!("=== Player UI Asset Diagnostic ===");
+    let load_tex = |label: &str,
+                    tex_id: &str,
+                    candidates: &[std::path::PathBuf],
+                    opts: egui::TextureOptions,
+                    max_w: u32,
+                    max_h: u32|
+     -> Option<egui::TextureHandle> {
+        let mut last_err = String::from("file not found");
+        for p in candidates {
+            match std::fs::read(p) {
+                Ok(bytes) => match image::load_from_memory(&bytes) {
+                    Ok(mut img) => {
+                        let orig_w = img.width();
+                        let orig_h = img.height();
+                        if orig_w > max_w || orig_h > max_h {
+                            img = img.resize(max_w, max_h, image::imageops::FilterType::Triangle);
+                        }
+                        let rgba = img.to_rgba8();
+                        let size = [rgba.width() as usize, rgba.height() as usize];
+                        let color_img =
+                            egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                        println!(
+                            "  [UI ASSET] {label:<22} : OK ({orig_w}x{orig_h} -> {}x{}) [{}]",
+                            size[0],
+                            size[1],
+                            p.display()
+                        );
+                        return Some(ctx.load_texture(tex_id, color_img, opts));
+                    }
+                    Err(e) => {
+                        last_err = format!("decode error ({}): {e}", p.display());
+                    }
+                },
+                Err(e) => {
+                    last_err = format!("read error ({}): {e}", p.display());
+                }
+            }
+        }
+        println!("  [UI ASSET] {label:<22} : FAIL/MISSING ({last_err})");
+        None
+    };
+
+    let slate = load_tex(
+        "bg_slate.png",
+        "gui_slate",
+        &[ui_dir.join("bg_slate.png")],
+        egui::TextureOptions::LINEAR_REPEAT,
+        1024,
+        1024,
+    );
+
+    let slice_4x2_tight = |atlas_label: &str,
+                           prefix: &str,
+                           names: [&str; 8],
+                           candidates: &[std::path::PathBuf]|
+     -> [Option<egui::TextureHandle>; 8] {
+        let mut out: [Option<egui::TextureHandle>; 8] = Default::default();
+        let mut loaded_img = None;
+        let mut last_err = String::from("file not found");
+        for p in candidates {
+            match std::fs::read(p) {
+                Ok(bytes) => match image::load_from_memory(&bytes) {
+                    Ok(img) => {
+                        println!(
+                            "  [UI ATLAS] {atlas_label:<22} : OK ({}x{}) [{}]",
+                            img.width(),
+                            img.height(),
+                            p.display()
+                        );
+                        loaded_img = Some(img.to_rgba8());
+                        break;
+                    }
+                    Err(e) => last_err = format!("decode error: {e}"),
+                },
+                Err(e) => last_err = format!("read error: {e}"),
+            }
+        }
+        let Some(rgba) = loaded_img else {
+            println!("  [UI ATLAS] {atlas_label:<22} : FAIL/MISSING ({last_err})");
+            return out;
+        };
+
+        let cell_w = rgba.width() / 4;
+        let cell_h = rgba.height() / 2;
+        for (idx, icon_name) in names.iter().enumerate() {
+            let col = (idx % 4) as u32;
+            let row = (idx / 4) as u32;
+            let x0 = col * cell_w;
+            let y0 = row * cell_h;
+            let x1 = x0 + cell_w;
+            let y1 = y0 + cell_h;
+
+            let mut bx0 = x1;
+            let mut by0 = y1;
+            let mut bx1 = x0;
+            let mut by1 = y0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let px = rgba.get_pixel(x, y);
+                    if px[3] > 16 {
+                        bx0 = bx0.min(x);
+                        by0 = by0.min(y);
+                        bx1 = bx1.max(x);
+                        by1 = by1.max(y);
+                    }
+                }
+            }
+            if bx1 < bx0 || by1 < by0 {
+                println!("    [ICON] {prefix}/{icon_name:<14} : EMPTY");
+                continue;
+            }
+            let raw_w = bx1 - bx0 + 1;
+            let raw_h = by1 - by0 + 1;
+            let pad = ((raw_w.max(raw_h) as f32) * 0.025).round() as u32;
+            let cx0 = bx0.saturating_sub(pad).max(x0);
+            let cy0 = by0.saturating_sub(pad).max(y0);
+            let cx1 = (bx1 + 1 + pad).min(x1);
+            let cy1 = (by1 + 1 + pad).min(y1);
+            let trim_w = cx1 - cx0;
+            let trim_h = cy1 - cy0;
+
+            let cropped =
+                image::imageops::crop_imm(&rgba, cx0, cy0, trim_w, trim_h).to_image();
+            let dyn_crop = image::DynamicImage::ImageRgba8(cropped);
+            let scale = 124.0 / (trim_w.max(trim_h) as f32);
+            let dst_w = ((trim_w as f32 * scale).round() as u32).clamp(1, 128);
+            let dst_h = ((trim_h as f32 * scale).round() as u32).clamp(1, 128);
+            let resized = dyn_crop.resize_exact(
+                dst_w,
+                dst_h,
+                image::imageops::FilterType::Lanczos3,
+            );
+            let mut canvas = image::RgbaImage::new(128, 128);
+            let ox = (128 - dst_w) / 2;
+            let oy = (128 - dst_h) / 2;
+            image::imageops::overlay(&mut canvas, &resized.to_rgba8(), ox as i64, oy as i64);
+
+            let fill_ratio = (dst_w.max(dst_h) as f32) / 128.0;
+            println!(
+                "    [ICON] {prefix}/{icon_name:<14} : raw_bbox=({cx0},{cy0} {trim_w}x{trim_h}) -> 128x128 (dst={dst_w}x{dst_h}, fill_ratio={fill_ratio:.2})"
+            );
+
+            let color_img = egui::ColorImage::from_rgba_unmultiplied([128, 128], canvas.as_raw());
+            let opts = egui::TextureOptions {
+                magnification: egui::TextureFilter::Linear,
+                minification: egui::TextureFilter::Linear,
+                wrap_mode: egui::TextureWrapMode::ClampToEdge,
+                ..Default::default()
+            };
+            out[idx] = Some(ctx.load_texture(format!("gui_{prefix}_{icon_name}"), color_img, opts));
+        }
+        out
+    };
+
+    let main_icons = slice_4x2_tight(
+        "D5mhrcz1tN.png",
+        "main",
+        [
+            "crown",
+            "treasury",
+            "guild",
+            "population",
+            "astrolabe",
+            "seal",
+            "book",
+            "caliper",
+        ],
+        &[ui_dir.join("D5mhrcz1tN.png"), gui_dir.join("D5mhrcz1tN.png.png")],
+    );
+    let resource_icons = slice_4x2_tight(
+        "ZWnnf3BsIv4yY4Wo.png",
+        "res",
+        [
+            "wheat",
+            "logs",
+            "ore",
+            "anvil",
+            "tools",
+            "cloth",
+            "military",
+            "anchor",
+        ],
+        &[
+            ui_dir.join("ZWnnf3BsIv4yY4Wo.png"),
+            gui_dir.join("ZWnnf3BsIv4yY4Wo.png"),
+        ],
+    );
+
+    let load_frame = |name: &str, max_w: u32, max_h: u32| {
+        load_tex(
+            &format!("frames/{name}.png"),
+            &format!("gui_frame_{name}"),
+            &[frames_dir.join(format!("{name}.png"))],
+            egui::TextureOptions::LINEAR,
+            max_w,
+            max_h,
+        )
+    };
+
+    let header_banner = load_frame("header_banner", 1024, 512);
+    let divider_ornate = load_frame("divider_ornate", 1024, 256);
+    let corner_tl = load_frame("corner_tl", 256, 256);
+    let corner_tr = load_frame("corner_tr", 256, 256);
+    let corner_bl = load_frame("corner_bl", 256, 256);
+    let corner_br = load_frame("corner_br", 256, 256);
+    let border_vert_a = load_frame("border_vert_a", 128, 512);
+    let border_vert_b = load_frame("border_vert_b", 128, 512);
+    let medallion_frame = load_frame("medallion_frame", 512, 512);
+    let ribbon_crest = load_frame("ribbon_crest", 512, 256);
+    println!("==================================");
+
+    let assets = editor_ui::PlayerDiskTextures {
+        slate,
+        main_icons,
+        resource_icons,
+        header_banner,
+        divider_ornate,
+        corner_tl,
+        corner_tr,
+        corner_bl,
+        corner_br,
+        border_vert_a,
+        border_vert_b,
+        medallion_frame,
+        ribbon_crest,
+    };
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("player_ui_disk_assets_v1"), assets));
 }
 
 #[cfg(feature = "editor")]
