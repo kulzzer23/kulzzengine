@@ -1,14 +1,10 @@
 use crate::terrain_textures::RenderStyleParams;
-use core_sim::{Command, CommandOutcome, CsrGraph, Fixed64, WorldState};
-#[cfg(feature = "editor")]
-use core_sim::{MechanicId, MechanicKindRule};
-use std::path::Path;
-#[cfg(feature = "editor")]
-use std::path::PathBuf;
+use core_sim::{Command, CommandOutcome, CsrGraph, Fixed64, MechanicId, MechanicKindRule, WorldState};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use vfs_parser::{
-    CompiledCatalog, DiagnosticReport, LoadedMap, VfsChecksums, VfsRoot, build_sim_rules,
-    compile_catalog_from_vfs, configure_world_from_catalog, load_map_from_vfs,
+    CompiledCatalog, DiagnosticReport, LoadedMap, MechanicArchetype, VfsChecksums, VfsRoot,
+    build_sim_rules, compile_catalog_from_vfs, configure_world_from_catalog, load_map_from_vfs,
 };
 #[cfg(feature = "editor")]
 use {
@@ -33,7 +29,7 @@ use {
     },
     std::collections::BTreeMap,
     vfs_parser::{
-        EntityKind, MechanicArchetype, ProvinceDef, atomic_write_bytes, atomic_write_text,
+        EntityKind, ProvinceDef, atomic_write_bytes, atomic_write_text,
         biome_code_to_terrain_name, bytes_hash, clear_all_autosaves,
         compile_catalog_from_vfs_with_overlay, content_hash, create_entity_document,
         default_fields_for_entity, dominant_terrain_for_province, encode_biomes_png,
@@ -56,6 +52,53 @@ pub fn country_name(owner_id: u16) -> &'static str {
         5 => "Держава 5",
         _ => "Неизвестная держава",
     }
+}
+
+fn terrain_label_ru(t: &str) -> &str {
+    match t {
+        "sea" => "море",
+        "plains" => "равнины",
+        "hills" => "холмы",
+        "mountains" => "горы",
+        "swamp" => "болота",
+        other => other,
+    }
+}
+
+fn good_icon_path(id: &str, category: &str) -> String {
+    let low_id = id.to_ascii_lowercase();
+    let low_cat = category.to_ascii_lowercase();
+    if low_id.contains("food") || low_id.contains("grain") || low_id.contains("wheat") || low_cat.contains("food") {
+        "gfx/ui/icons/good_food.png"
+    } else if low_id.contains("material") || low_id.contains("wood") || low_id.contains("log") || low_cat.contains("raw") {
+        "gfx/ui/icons/good_materials.png"
+    } else if low_id.contains("ore") || low_id.contains("iron") || low_id.contains("coal") {
+        "gfx/ui/icons/good_ore.png"
+    } else if low_id.contains("tool") || low_cat.contains("ind") || low_cat.contains("manuf") {
+        "gfx/ui/icons/good_tools.png"
+    } else if low_id.contains("cloth") {
+        "gfx/ui/icons/good_cloth.png"
+    } else if low_id.contains("mil") || low_id.contains("weapon") {
+        "gfx/ui/icons/good_military.png"
+    } else {
+        "gfx/ui/icons/good_anvil.png"
+    }
+    .to_string()
+}
+
+fn modifier_effects_list_plain(effects: &std::collections::BTreeMap<String, Fixed64>) -> Vec<(String, i64)> {
+    effects
+        .iter()
+        .map(|(k, v)| {
+            let label = match k.as_str() {
+                "tax_income_mult" => "Налоговый сбор".to_string(),
+                "pop_growth_mult" => "Прирост Попов".to_string(),
+                "stability_drift" => "Дрейф шкал".to_string(),
+                other => other.to_string(),
+            };
+            (label, v.raw())
+        })
+        .collect()
 }
 
 #[cfg(feature = "editor")]
@@ -124,8 +167,14 @@ pub struct EngineSession {
     pub day_night_enabled: bool,
     pub time_of_day_hours: f32,
     pub last_action_status: Option<String>,
-    #[cfg(feature = "editor")]
     pub project_dir: PathBuf,
+    pub player_country_id: u16,
+    pub gui_dirty: bool,
+    pub ui_textures_dirty: bool,
+    province_centers: Vec<(f32, f32)>,
+    game_ui_journal: Vec<game_ui::UiJournalEntry>,
+    cached_game_ui_snapshot: game_ui::UiSnapshot,
+    cached_game_ui_key: (u64, u64, u64, u16, Option<u16>, u8, bool, u8, bool, u8),
     #[cfg(feature = "editor")]
     pub active_mods: Vec<String>,
     #[cfg(feature = "editor")]
@@ -173,15 +222,11 @@ pub struct EngineSession {
     #[cfg(feature = "editor")]
     cached_ui_key: (u64, u64, u64, usize),
     #[cfg(feature = "editor")]
-    pub player_country_id: u16,
-    #[cfg(feature = "editor")]
     cached_player_country: PlayerCountrySnapshot,
     #[cfg(feature = "editor")]
     cached_player_key: (u64, u64, u64, u16, Option<u16>),
     #[cfg(feature = "editor")]
     player_journal: Vec<PlayerLogEntry>,
-    #[cfg(feature = "editor")]
-    province_centers: Vec<(f32, f32)>,
     #[cfg(feature = "editor")]
     pending_def_owner_updates: BTreeMap<u16, u16>,
     #[cfg(feature = "editor")]
@@ -256,11 +301,23 @@ impl EngineSession {
         }
         let project_name = vfs.manifest.project.name.clone();
 
+        let province_centers = compute_province_centers(&map);
+        let default_player_country = catalog
+            .countries
+            .iter()
+            .find(|c| {
+                world.owners.iter().enumerate().any(|(idx, &o)| {
+                    o == c.map_owner_id && map.definitions.get(idx).is_some_and(|d| !d.is_sea)
+                })
+            })
+            .or_else(|| catalog.countries.first())
+            .map(|c| c.map_owner_id)
+            .unwrap_or(1);
+
         #[cfg(feature = "editor")]
         let (
             hot_reload,
             pending_autosaves,
-            province_centers,
             saved_map_filenames,
             cached_province_pixel_counts,
             cached_province_choices,
@@ -283,7 +340,6 @@ impl EngineSession {
                 .into_iter()
                 .map(|e| e.rel_path)
                 .collect();
-            let centers = compute_province_centers(&map);
             let fnames = read_map_filenames(&vfs, &entry_map);
             let px_counts = province_pixel_counts(&map);
             let choices = map
@@ -291,23 +347,11 @@ impl EngineSession {
                 .iter()
                 .map(|d| (d.id, d.name.clone(), d.is_sea))
                 .collect();
-            (watcher, autosaves, centers, fnames, px_counts, choices)
+            (watcher, autosaves, fnames, px_counts, choices)
         };
 
         #[cfg(feature = "editor")]
         let default_active_prov = map.definitions.first().map(|d| d.id).unwrap_or(1);
-        #[cfg(feature = "editor")]
-        let default_player_country = catalog
-            .countries
-            .iter()
-            .find(|c| {
-                world.owners.iter().enumerate().any(|(idx, &o)| {
-                    o == c.map_owner_id && map.definitions.get(idx).is_some_and(|d| !d.is_sea)
-                })
-            })
-            .or_else(|| catalog.countries.first())
-            .map(|c| c.map_owner_id)
-            .unwrap_or(1);
 
         Ok(Self {
             project_name,
@@ -331,8 +375,17 @@ impl EngineSession {
             day_night_enabled: true,
             time_of_day_hours: 10.5,
             last_action_status: None,
-            #[cfg(feature = "editor")]
             project_dir: project_dir.to_path_buf(),
+            player_country_id: default_player_country,
+            gui_dirty: false,
+            ui_textures_dirty: false,
+            province_centers,
+            game_ui_journal: vec![game_ui::UiJournalEntry {
+                day: 0,
+                message: "Хроника державы открыта.".to_string(),
+            }],
+            cached_game_ui_snapshot: game_ui::UiSnapshot::default(),
+            cached_game_ui_key: (u64::MAX, u64::MAX, u64::MAX, u16::MAX, None, 0, false, 0, false, 0),
             #[cfg(feature = "editor")]
             active_mods: Vec::new(),
             #[cfg(feature = "editor")]
@@ -383,8 +436,6 @@ impl EngineSession {
             #[cfg(feature = "editor")]
             cached_ui_key: (u64::MAX, u64::MAX, u64::MAX, 0),
             #[cfg(feature = "editor")]
-            player_country_id: default_player_country,
-            #[cfg(feature = "editor")]
             cached_player_country: PlayerCountrySnapshot::default(),
             #[cfg(feature = "editor")]
             cached_player_key: (u64::MAX, u64::MAX, u64::MAX, u16::MAX, None),
@@ -393,8 +444,6 @@ impl EngineSession {
                 day: 0,
                 message: "Хроника державы открыта.".to_string(),
             }],
-            #[cfg(feature = "editor")]
-            province_centers,
             #[cfg(feature = "editor")]
             pending_def_owner_updates: BTreeMap::new(),
             #[cfg(feature = "editor")]
@@ -419,6 +468,662 @@ impl EngineSession {
     }
 
     /// Продвигает симуляцию по фиксированному шагу времени в зависимости от скорости.
+    /// Загружает и парсит все `.gui` шаблоны из `game/gui/` через `VfsRoot`.
+    pub fn load_gui_documents(&self) -> Result<game_ui::GuiDocumentSet, String> {
+        let gui_dir = self.project_dir.join(&self.vfs.manifest.paths.base_game).join("gui");
+        if !gui_dir.is_dir() {
+            return Ok(game_ui::GuiDocumentSet::default());
+        }
+        let entries = std::fs::read_dir(&gui_dir)
+            .map_err(|e| format!("read_dir {} failed: {e}", gui_dir.display()))?;
+        let mut files = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("gui") {
+                let rel = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown.gui")
+                    .to_string();
+                let txt = std::fs::read_to_string(&p)
+                    .map_err(|e| format!("read {} failed: {e}", p.display()))?;
+                files.push((rel, txt));
+            }
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        game_ui::GuiDocumentSet::parse_all(&files).map_err(|e| e.to_string())
+    }
+
+    fn current_lighting_preset(&self) -> u8 {
+        let h = self.time_of_day_hours.rem_euclid(24.0);
+        if (5.0..9.5).contains(&h) {
+            0
+        } else if (9.5..16.5).contains(&h) {
+            1
+        } else if (16.5..21.0).contains(&h) {
+            2
+        } else {
+            3
+        }
+    }
+
+    /// Возвращает кэшированный `game_ui::UiSnapshot`, пересобирая только при смене ревизии.
+    pub fn game_ui_snapshot(&mut self) -> &game_ui::UiSnapshot {
+        let paper_mode = self.style.paper_map_blend_override > 0.5;
+        let preset = self.current_lighting_preset();
+        let map_mode_u8 = self.style.map_mode.round().clamp(0.0, 2.0) as u8;
+        let key = (
+            self.catalog.revision.0,
+            self.world.day,
+            self.world.command_seq,
+            self.player_country_id,
+            self.selected_province,
+            map_mode_u8,
+            paper_mode,
+            preset,
+            self.paused,
+            self.speed,
+        );
+        if self.cached_game_ui_key != key {
+            self.cached_game_ui_key = key;
+            let rev = self.cached_game_ui_snapshot.revision.wrapping_add(1).max(1);
+            self.cached_game_ui_snapshot = self.build_game_ui_snapshot(rev, paper_mode, preset);
+        }
+        &self.cached_game_ui_snapshot
+    }
+
+    fn build_game_ui_snapshot(
+        &self,
+        revision: u64,
+        paper_mode: bool,
+        lighting_preset: u8,
+    ) -> game_ui::UiSnapshot {
+        let cid_u16 = self.player_country_id;
+        let cid = cid_u16 as usize;
+        let c_def = self.catalog.country_by_owner_id(cid_u16);
+        let country_name = c_def
+            .map(|c| c.name_ru.clone())
+            .unwrap_or_else(|| country_name(cid_u16).to_string());
+        let country_color = c_def.map(|c| c.color).unwrap_or([130, 145, 165]);
+
+        let treasury_raw = self.world.country_treasuries.get(cid).map(|t| t.raw()).unwrap_or(0);
+        let tax_rate_raw = self.world.country_tax_rates.get(cid).map(|r| r.raw()).unwrap_or(0);
+        let max_tax_rate_raw = self.world.rules.defines.max_tax_rate.raw();
+        let bundle = self.world.mechanics.country_modifiers.get(cid).copied().unwrap_or_default();
+
+        let mut total_population = 0i64;
+        let mut monthly_tax_income_raw = 0i128;
+        let mut monthly_upkeep_raw = 0i128;
+        let mut provinces = Vec::new();
+        let tax_mult = bundle.tax_multiplier().raw() as i128;
+        let scale = 10_000i128;
+
+        for (idx, def) in self.map.definitions.iter().enumerate() {
+            if def.is_sea {
+                continue;
+            }
+            let owner = self.world.owners.get(idx).copied().unwrap_or(def.owner_id);
+            if owner != cid_u16 {
+                continue;
+            }
+            let pop = self.world.pops.total_population_for_province(idx);
+            total_population = total_population.saturating_add(pop);
+            let tax_raw = self.world.tax_income.get(idx).map(|t| t.raw()).unwrap_or(0);
+            if pop > 0 && tax_raw > 0 {
+                let step1 = (tax_raw as i128 * tax_rate_raw as i128) / scale;
+                monthly_tax_income_raw += (step1 * tax_mult) / scale;
+            }
+            let prov_buildings = self.world.buildings.province_buildings(idx as u32);
+            let mut has_stalled = false;
+            for pb in prov_buildings {
+                if let Some(b_rule) = self.world.rules.building_rule(pb.building_id) {
+                    monthly_upkeep_raw += (b_rule.upkeep_treasury.raw() as i128) * (pb.level as i128);
+                }
+                if !matches!(pb.stall_reason, core_sim::BuildingStallReason::None) {
+                    has_stalled = true;
+                }
+            }
+            let (cx, cz) = self
+                .province_centers
+                .get(idx)
+                .copied()
+                .unwrap_or((self.map.width as f32 * 0.5, self.map.height as f32 * 0.5));
+            provinces.push(game_ui::UiProvince {
+                id: def.id,
+                name: def.name.clone(),
+                terrain: def.terrain.clone(),
+                terrain_ru: terrain_label_ru(&def.terrain).to_string(),
+                is_sea: false,
+                owner,
+                owner_name: country_name.clone(),
+                owner_color: country_color,
+                tax_raw,
+                population: pop,
+                rgo_label: None,
+                rgo_icon: None,
+                pops: Vec::new(),
+                buildings: Vec::new(),
+                has_stalled,
+                center_x: cx,
+                center_z: cz,
+            });
+        }
+        provinces.sort_by(|a, b| b.population.cmp(&a.population).then_with(|| a.id.cmp(&b.id)));
+        let capital_pos = provinces.first().map(|p| (p.id, p.center_x, p.center_z));
+
+        let monthly_tax_i64 = monthly_tax_income_raw.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+        let monthly_upkeep_i64 = monthly_upkeep_raw.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+        let net_treasury_delta_raw = monthly_tax_i64.saturating_sub(monthly_upkeep_i64);
+
+        let mut goods = Vec::with_capacity(self.catalog.goods.len());
+        if cid < self.world.country_treasuries.len() {
+            for (g_idx, g_def) in self.catalog.goods.iter().enumerate() {
+                let flow = self.world.good_flows.get(cid, g_idx);
+                goods.push(game_ui::UiGood {
+                    id: g_def.id.clone(),
+                    name_ru: g_def.name_ru.clone(),
+                    category: g_def.category.clone(),
+                    icon_path: good_icon_path(&g_def.id, &g_def.category),
+                    base_price_raw: g_def.base_price.raw(),
+                    amount_raw: self.world.mechanics.good_amount(cid, g_idx).raw(),
+                    from_rgo_raw: flow.from_rgo.raw(),
+                    from_buildings_raw: flow.from_buildings.raw(),
+                    to_buildings_raw: flow.to_buildings.raw(),
+                    to_pops_raw: flow.to_pops.raw(),
+                    net_delta_raw: flow.net_delta.raw(),
+                });
+            }
+        }
+
+        let build_decree = |m_idx: usize,
+                            mech_id: MechanicId,
+                            a_idx: usize,
+                            a_def: &vfs_parser::MechanicActionDef,
+                            a_rule: &core_sim::MechanicActionRule|
+         -> game_ui::UiDecree {
+            let cd = self.world.mechanics.cooldown_remaining(cid_u16, mech_id, a_idx as u16);
+            let mut can_trigger = cd == 0 && treasury_raw >= a_rule.treasury_cost.raw();
+            let mut cost_parts = Vec::new();
+            if a_rule.treasury_cost.raw() > 0 {
+                let ok = treasury_raw >= a_rule.treasury_cost.raw();
+                cost_parts.push((format!("казна {}", game_ui::format_clean(a_rule.treasury_cost.raw())), ok));
+            }
+            for &(gid, g_cost) in &a_rule.good_costs {
+                let gi_opt = self.world.rules.good_index(gid);
+                let have = gi_opt.map(|gi| self.world.mechanics.good_amount(cid, gi).raw()).unwrap_or(0);
+                let ok = gi_opt.is_some() && have >= g_cost.raw();
+                if !ok {
+                    can_trigger = false;
+                }
+                let gn = gi_opt.and_then(|gi| self.catalog.goods.get(gi)).map(|g| g.name_ru.as_str()).unwrap_or("товар");
+                cost_parts.push((format!("{} {}", gn, game_ui::format_clean(g_cost.raw())), ok));
+            }
+            let disabled_reason = if cd > 0 {
+                Some(format!("Перезарядка ({cd} дн.)"))
+            } else if !can_trigger {
+                Some("Недостаточно ресурсов".to_string())
+            } else {
+                None
+            };
+            let mut effects = Vec::new();
+            for eff in &a_def.effects {
+                match eff {
+                    vfs_parser::DeclarativeEffect::AddTreasury { amount } => {
+                        let r = amount.raw();
+                        effects.push(game_ui::UiEffectLine {
+                            text_ru: format!("Казна: {}", game_ui::format_signed_clean(r)),
+                            positive: Some(r >= 0),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddMechanicValue { target, amount } => {
+                        let tr = self.catalog.mechanics.iter().find(|m| m.id == *target).map(|m| m.name_ru.as_str()).unwrap_or(target.as_str());
+                        let r = amount.raw();
+                        effects.push(game_ui::UiEffectLine {
+                            text_ru: format!("{tr}: {}", game_ui::format_signed_clean(r)),
+                            positive: Some(r >= 0),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddModifier { modifier, days } => {
+                        let mr = self.catalog.modifiers.iter().find(|m| m.id == *modifier).map(|m| m.name_ru.as_str()).unwrap_or(modifier.as_str());
+                        effects.push(game_ui::UiEffectLine {
+                            text_ru: format!("Модификатор «{mr}» на {} дн.", days.abs()),
+                            positive: Some(true),
+                        });
+                    }
+                }
+            }
+            game_ui::UiDecree {
+                mechanic_id: m_idx as u16,
+                action_idx: a_idx as u16,
+                label_ru: a_def.name_ru.clone(),
+                cost_parts,
+                effects,
+                cooldown_days: cd,
+                max_cooldown_days: a_def.cooldown_days.max(1) as i32,
+                can_trigger,
+                disabled_reason,
+            }
+        };
+
+        let mut gauges = Vec::new();
+        let mut decrees = Vec::new();
+        let mut active_modifiers = Vec::new();
+        if cid < self.world.country_treasuries.len() {
+            for (m_idx, mech_def) in self.catalog.mechanics.iter().enumerate() {
+                let mech_id = MechanicId(m_idx as u16);
+                let Some(mech_rule) = self.world.rules.mechanic_rule(mech_id) else {
+                    continue;
+                };
+                if !mech_rule.is_enabled_for(cid_u16) {
+                    continue;
+                }
+                match (&mech_def.archetype, &mech_rule.kind) {
+                    (MechanicArchetype::Gauge { thresholds, actions, .. }, MechanicKindRule::Gauge { min, max, monthly_drift, .. }) => {
+                        if let Some(g_idx) = self.world.mechanics.gauge_index(cid_u16, mech_id) {
+                            let gs = self.world.mechanics.gauges[g_idx];
+                            let ati = gs.active_threshold.map(|i| i as usize);
+                            let threshold_name = ati.and_then(|ti| thresholds.get(ti)).map(|t| t.name_ru.clone());
+                            let t_mod_id = ati.and_then(|ti| thresholds.get(ti)).and_then(|t| t.modifier.as_ref());
+                            let threshold_modifier_name = t_mod_id.and_then(|mid| self.catalog.modifiers.iter().find(|m| m.id == *mid)).map(|m| m.name_ru.clone());
+                            if let Some(mid) = t_mod_id
+                                && let Some(m_def) = self.catalog.modifiers.iter().find(|m| m.id == *mid)
+                            {
+                                active_modifiers.push(game_ui::UiModifier {
+                                    name_ru: m_def.name_ru.clone(),
+                                    source_ru: format!("Шкала «{}»", mech_def.name_ru),
+                                    days_remaining: None,
+                                    effects: modifier_effects_list_plain(&m_def.effects),
+                                });
+                            }
+                            let t_snaps = thresholds
+                                .iter()
+                                .enumerate()
+                                .map(|(ti, t)| game_ui::UiThreshold {
+                                    name_ru: t.name_ru.clone(),
+                                    min_raw: t.min.raw(),
+                                    max_raw: t.max.raw(),
+                                    modifier_name: t.modifier.as_ref().and_then(|mid| self.catalog.modifiers.iter().find(|m| m.id == *mid)).map(|m| m.name_ru.clone()),
+                                    is_active: ati == Some(ti),
+                                })
+                                .collect();
+                            let act_snaps = actions
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(ai, ad)| Some(build_decree(m_idx, mech_id, ai, ad, mech_rule.actions().get(ai)?)))
+                                .collect();
+                            gauges.push(game_ui::UiGauge {
+                                mechanic_id: m_idx as u16,
+                                name_ru: mech_def.name_ru.clone(),
+                                value_raw: gs.value.raw(),
+                                min_raw: min.raw(),
+                                max_raw: max.raw(),
+                                base_drift_raw: monthly_drift.raw(),
+                                total_drift_raw: monthly_drift.raw().saturating_add(bundle.stability_drift.raw()),
+                                threshold_name,
+                                threshold_modifier_name,
+                                thresholds: t_snaps,
+                                actions: act_snaps,
+                            });
+                        }
+                    }
+                    (MechanicArchetype::ButtonSet { actions }, MechanicKindRule::ButtonSet { .. }) => {
+                        for (ai, ad) in actions.iter().enumerate() {
+                            if let Some(ar) = mech_rule.actions().get(ai) {
+                                decrees.push(build_decree(m_idx, mech_id, ai, ad, ar));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for tm in &self.world.mechanics.timed_modifiers {
+                if tm.country_id == cid_u16
+                    && let Some(m_def) = self.catalog.modifiers.get(tm.modifier_id.0 as usize)
+                {
+                    active_modifiers.push(game_ui::UiModifier {
+                        name_ru: m_def.name_ru.clone(),
+                        source_ru: "Временный".to_string(),
+                        days_remaining: Some(tm.days_remaining),
+                        effects: modifier_effects_list_plain(&m_def.effects),
+                    });
+                }
+            }
+            let happy_flags = self.world.compute_happy_pop_flags();
+            let pt_count = self.world.rules.pop_types.len();
+            if pt_count > 0 && happy_flags.len() >= (cid + 1) * pt_count {
+                let rs = cid * pt_count;
+                for (pt_idx, pt_rule) in self.world.rules.pop_types.iter().enumerate() {
+                    if happy_flags[rs + pt_idx]
+                        && let Some(mid) = pt_rule.modifier_when_happy
+                        && let Some(m_def) = self.catalog.modifiers.get(mid.0 as usize)
+                    {
+                        let pn = self.catalog.pop_types.get(pt_idx).map(|p| p.name_ru.as_str()).unwrap_or("Попы");
+                        active_modifiers.push(game_ui::UiModifier {
+                            name_ru: m_def.name_ru.clone(),
+                            source_ru: format!("Довольные «{pn}»"),
+                            days_remaining: None,
+                            effects: modifier_effects_list_plain(&m_def.effects),
+                        });
+                    }
+                }
+            }
+        }
+
+        // Страты Попов.
+        let mut pop_totals = vec![0i64; self.catalog.pop_types.len()];
+        let mut pop_happy = vec![0i128; self.catalog.pop_types.len()];
+        let mut pop_lit = vec![0i128; self.catalog.pop_types.len()];
+        for (idx, def) in self.map.definitions.iter().enumerate() {
+            if def.is_sea || self.world.owners.get(idx).copied().unwrap_or(def.owner_id) != cid_u16 {
+                continue;
+            }
+            for c_idx in self.world.pops.province_slice(idx) {
+                let pt = self.world.pops.type_id[c_idx].0 as usize;
+                if pt < pop_totals.len() {
+                    let sz = self.world.pops.size[c_idx].max(0);
+                    pop_totals[pt] = pop_totals[pt].saturating_add(sz);
+                    pop_happy[pt] += (sz as i128) * (self.world.pops.happiness[c_idx].raw() as i128);
+                    pop_lit[pt] += (sz as i128) * (self.world.pops.literacy[c_idx].raw() as i128);
+                }
+            }
+        }
+        let happy_all = self.world.compute_happy_pop_flags();
+        let pt_r = self.world.rules.pop_types.len();
+        let pop_strata = self
+            .catalog
+            .pop_types
+            .iter()
+            .enumerate()
+            .map(|(pi, pd)| {
+                let sz = pop_totals[pi];
+                game_ui::UiPopStratum {
+                    name_ru: pd.name_ru.clone(),
+                    strata: pd.strata.clone(),
+                    color: pd.color,
+                    total_size: sz,
+                    avg_happiness_raw: if sz > 0 { (pop_happy[pi] / sz as i128) as i64 } else { 0 },
+                    avg_literacy_raw: if sz > 0 { (pop_lit[pi] / sz as i128) as i64 } else { pd.literacy_base.raw() },
+                    political_weight_raw: pd.political_weight.raw(),
+                    is_happy_modifier_active: pt_r > 0 && happy_all.get(cid * pt_r + pi).copied().unwrap_or(false),
+                }
+            })
+            .collect();
+
+        // Алерты.
+        let mut alerts = Vec::new();
+        let ready_count = gauges.iter().flat_map(|g| g.actions.iter()).chain(decrees.iter()).filter(|a| a.can_trigger).count();
+        if ready_count > 0 {
+            alerts.push(game_ui::UiAlert {
+                kind: game_ui::UiAlertKind::ReadyDecree,
+                severity: game_ui::UiAlertSeverity::Info,
+                title: "Доступны указы".to_string(),
+                detail: format!("Готово к применению указов: {ready_count}"),
+                count: ready_count,
+                icon_path: "gfx/ui/icons/seal.png".to_string(),
+                target_tab: Some(game_ui::UiDrawerTab::Mechanics),
+                focus_province: None,
+            });
+        }
+        let low_gauges = gauges.iter().filter(|g| (g.value_raw - g.min_raw) * 100 / (g.max_raw - g.min_raw).max(1) < 35).count();
+        if low_gauges > 0 {
+            alerts.push(game_ui::UiAlert {
+                kind: game_ui::UiAlertKind::GaugeThreshold,
+                severity: game_ui::UiAlertSeverity::Critical,
+                title: "Низкая стабильность".to_string(),
+                detail: "Требуется внимание к шкалам державы".to_string(),
+                count: low_gauges,
+                icon_path: "gfx/ui/icons/astrolabe.png".to_string(),
+                target_tab: Some(game_ui::UiDrawerTab::Mechanics),
+                focus_province: None,
+            });
+        }
+
+        let selected_province = self.selected_province.and_then(|pid| {
+            let idx = self.map.index_of_id(pid)?;
+            let def = self.map.definitions.get(idx)?;
+            let owner = self.world.owners.get(idx).copied().unwrap_or(def.owner_id);
+            let o_def = self.catalog.country_by_owner_id(owner);
+            let o_name = o_def.map(|c| c.name_ru.clone()).unwrap_or_else(|| crate::session::country_name(owner).to_string());
+            let o_col = o_def.map(|c| c.color).unwrap_or([120, 120, 120]);
+            let tax_raw = self.world.tax_income.get(idx).map(|t| t.raw()).unwrap_or(0);
+            let pop = self.world.pops.total_population_for_province(idx);
+            let (rgo_label, rgo_icon) = self
+                .world
+                .province_rgo_good
+                .get(idx)
+                .copied()
+                .flatten()
+                .and_then(|gid| {
+                    let gd = self.catalog.goods.get(gid.0 as usize)?;
+                    let out = self.world.province_rgo_output.get(idx).copied().unwrap_or(Fixed64::ZERO);
+                    Some((
+                        Some(format!("{} ({}/м)", gd.name_ru, game_ui::format_clean(out.raw()))),
+                        Some(good_icon_path(&gd.id, &gd.category)),
+                    ))
+                })
+                .unwrap_or((None, None));
+            let mut buildings = Vec::new();
+            if !def.is_sea && owner > 0 {
+                let tr = self.world.country_treasuries.get(owner as usize).map(|t| t.raw()).unwrap_or(0);
+                for (bi, bd) in self.catalog.buildings.iter().enumerate() {
+                    let bid = core_sim::BuildingId(bi as u16);
+                    let pb = self.world.buildings.get(idx as u32, bid);
+                    let level = pb.map(|p| p.level).unwrap_or(0);
+                    let max_level = bd.max_level.max(1) as u16;
+                    let mut can_build = tr >= bd.build_cost_treasury.raw() && level < max_level;
+                    let mut cost_parts = Vec::new();
+                    if bd.build_cost_treasury.raw() > 0 {
+                        cost_parts.push(format!("{} казны", game_ui::format_clean(bd.build_cost_treasury.raw())));
+                    }
+                    if let Some(br) = self.world.rules.building_rule(bid) {
+                        for &(gid, gc) in &br.build_cost_goods {
+                            if let Some(gi) = self.world.rules.good_index(gid) {
+                                if self.world.mechanics.good_amount(owner as usize, gi).raw() < gc.raw() {
+                                    can_build = false;
+                                }
+                                let gn = self.catalog.goods.get(gi).map(|g| g.name_ru.as_str()).unwrap_or("товар");
+                                cost_parts.push(format!("{} {}", game_ui::format_clean(gc.raw()), gn));
+                            }
+                        }
+                    }
+                    let icon_path = if bd.id.contains("farm") || bd.name_ru.to_lowercase().contains("ферм") {
+                        "gfx/ui/icons/good_food.png"
+                    } else if bd.id.contains("quarry") || bd.name_ru.to_lowercase().contains("карьер") {
+                        "gfx/ui/icons/good_ore.png"
+                    } else {
+                        "gfx/ui/icons/good_tools.png"
+                    }
+                    .to_string();
+                    buildings.push(game_ui::UiBuilding {
+                        building_id: bi as u16,
+                        name_ru: bd.name_ru.clone(),
+                        icon_path,
+                        level,
+                        max_level,
+                        active_last_month: pb.is_some_and(|p| p.active_last_month),
+                        stall_label: None,
+                        cost_summary: if cost_parts.is_empty() { "бесплатно".to_string() } else { cost_parts.join(", ") },
+                        can_build,
+                    });
+                }
+            }
+            let (cx, cz) = self.province_centers.get(idx).copied().unwrap_or((0.0, 0.0));
+            Some(game_ui::UiProvince {
+                id: def.id,
+                name: def.name.clone(),
+                terrain: def.terrain.clone(),
+                terrain_ru: terrain_label_ru(&def.terrain).to_string(),
+                is_sea: def.is_sea,
+                owner,
+                owner_name: o_name,
+                owner_color: o_col,
+                tax_raw,
+                population: pop,
+                rgo_label,
+                rgo_icon,
+                pops: Vec::new(),
+                buildings,
+                has_stalled: false,
+                center_x: cx,
+                center_z: cz,
+            })
+        });
+
+        let countries = self
+            .catalog
+            .countries
+            .iter()
+            .map(|c| game_ui::UiCountryChoice {
+                owner_id: c.map_owner_id,
+                name_ru: c.name_ru.clone(),
+                color: c.color,
+            })
+            .collect();
+
+        game_ui::UiSnapshot {
+            revision,
+            day: self.world.day,
+            paused: self.paused,
+            speed: self.speed,
+            map_mode: self.style.map_mode.round().clamp(0.0, 2.0) as u8,
+            paper_mode,
+            time_of_day_hours: self.time_of_day_hours,
+            lighting_preset,
+            country_id: cid_u16,
+            country_name,
+            country_color,
+            province_count: provinces.len(),
+            treasury_raw,
+            monthly_tax_income_raw: monthly_tax_i64,
+            monthly_upkeep_raw: monthly_upkeep_i64,
+            net_treasury_delta_raw,
+            tax_rate_raw,
+            max_tax_rate_raw,
+            total_population,
+            tax_income_mult_raw: bundle.tax_income_mult.raw(),
+            pop_growth_mult_raw: bundle.pop_growth_mult.raw(),
+            stability_drift_raw: bundle.stability_drift.raw(),
+            goods,
+            max_pinned_goods: 6,
+            gauges,
+            decrees,
+            active_modifiers,
+            pop_strata,
+            provinces,
+            countries,
+            journal: self.game_ui_journal.iter().rev().cloned().collect(),
+            alerts,
+            selected_province,
+            capital_pos,
+        }
+    }
+
+    /// Применяет действия из `game_ui`. Возвращает `(Option<фокус_камеры>, switch_to_editor)`.
+    pub fn apply_game_ui_actions(&mut self, actions: Vec<game_ui::UiAction>) -> (Option<(f32, f32)>, bool) {
+        let mut focus = None;
+        let mut switch_to_editor = false;
+        for act in actions {
+            match act {
+                game_ui::UiAction::TogglePause => self.toggle_pause(),
+                game_ui::UiAction::SetPaused(p) => {
+                    if self.paused != p {
+                        self.toggle_pause();
+                    }
+                }
+                game_ui::UiAction::SetSpeed(s) => self.set_speed(s),
+                game_ui::UiAction::SwitchToEditor => switch_to_editor = true,
+                game_ui::UiAction::SelectPlayerCountry(cid) => {
+                    self.player_country_id = cid;
+                }
+                game_ui::UiAction::SetCountryTaxRate { country_id, rate_raw } => {
+                    let cmd = Command::SetCountryTaxRate {
+                        country_id,
+                        rate: Fixed64::from_raw(rate_raw),
+                    };
+                    if let Ok(CommandOutcome::Applied) = self.world.apply_command(&cmd) {
+                        self.province_dirty = true;
+                    }
+                }
+                game_ui::UiAction::TriggerDecree { country_id, mechanic_id, action_idx } => {
+                    let cmd = Command::TriggerMechanicAction { country_id, mechanic_id, action_idx };
+                    if let Ok(CommandOutcome::Applied) = self.world.apply_command(&cmd) {
+                        self.province_dirty = true;
+                        let label = self
+                            .catalog
+                            .mechanics
+                            .get(mechanic_id as usize)
+                            .and_then(|m| match &m.archetype {
+                                MechanicArchetype::Gauge { actions, .. } => actions.get(action_idx as usize),
+                                MechanicArchetype::ButtonSet { actions } => actions.get(action_idx as usize),
+                            })
+                            .map(|a| a.name_ru.as_str())
+                            .unwrap_or("указ");
+                        self.push_game_ui_journal(format!("Применено: {label}"));
+                    }
+                }
+                game_ui::UiAction::BuildBuilding { country_id, province_id, building_id } => {
+                    if let Some(dense) = self.map.index_of_id(province_id as u16) {
+                        let cmd = Command::BuildOrUpgradeBuilding { country_id, province_id: dense as u32, building_id };
+                        if let Ok(CommandOutcome::Applied) = self.world.apply_command(&cmd) {
+                            self.province_dirty = true;
+                            let name = self.catalog.buildings.get(building_id as usize).map(|b| b.name_ru.as_str()).unwrap_or("здание");
+                            self.push_game_ui_journal(format!("Построено: {name}"));
+                        }
+                    }
+                }
+                game_ui::UiAction::DemolishBuilding { country_id, province_id, building_id } => {
+                    if let Some(dense) = self.map.index_of_id(province_id as u16) {
+                        let cmd = Command::DemolishBuilding { country_id, province_id: dense as u32, building_id };
+                        if let Ok(CommandOutcome::Applied) = self.world.apply_command(&cmd) {
+                            self.province_dirty = true;
+                            let name = self.catalog.buildings.get(building_id as usize).map(|b| b.name_ru.as_str()).unwrap_or("здание");
+                            self.push_game_ui_journal(format!("Снесён 1 ур.: {name}"));
+                        }
+                    }
+                }
+                game_ui::UiAction::FocusProvince { id, x, z } => {
+                    self.selected_province = Some(id);
+                    focus = Some((x, z));
+                }
+                game_ui::UiAction::ClearSelectedProvince => {
+                    self.selected_province = None;
+                }
+                game_ui::UiAction::SetMapMode(m) => {
+                    self.style.map_mode = m as f32;
+                    self.style_dirty = true;
+                }
+                game_ui::UiAction::TogglePaperMode => {
+                    self.style.paper_map_blend_override =
+                        if self.style.paper_map_blend_override > 0.5 { -1.0 } else { 1.0 };
+                    self.style_dirty = true;
+                }
+                game_ui::UiAction::SetTimePreset(p) => {
+                    self.day_night_enabled = false;
+                    self.time_of_day_hours = match p {
+                        0 => 7.0,
+                        1 => 11.5,
+                        2 => 19.0,
+                        _ => 23.0,
+                    };
+                    self.style.apply_time_of_day(self.time_of_day_hours);
+                    self.style_dirty = true;
+                }
+            }
+        }
+        (focus, switch_to_editor)
+    }
+
+    fn push_game_ui_journal(&mut self, message: String) {
+        self.game_ui_journal.push(game_ui::UiJournalEntry {
+            day: self.world.day,
+            message,
+        });
+        if self.game_ui_journal.len() > 40 {
+            let over = self.game_ui_journal.len() - 40;
+            self.game_ui_journal.drain(0..over);
+        }
+    }
+
     pub fn update_simulation(&mut self) {
         let now = Instant::now();
         let dt = now.saturating_duration_since(self.last_tick);
@@ -1695,7 +2400,11 @@ impl EngineSession {
             let map_prefix = format!("{}/", self.vfs.manifest.simulation.entry_map.trim_end_matches('/'));
             let mut need_reload = false;
             for rel in changed {
-                if rel.starts_with(&map_prefix) && self.map_dirty {
+                if rel.starts_with("gui/") {
+                    self.gui_dirty = true;
+                } else if rel.starts_with("gfx/ui/") {
+                    self.ui_textures_dirty = true;
+                } else if rel.starts_with(&map_prefix) && self.map_dirty {
                     self.map_conflict_on_disk = true;
                     self.status_banner = Some(format!(
                         "Конфликт: файл карты '{}' изменён снаружи при несохранённых мазках",
@@ -3055,7 +3764,6 @@ fn read_map_filenames(vfs: &VfsRoot, entry_map: &str) -> (String, String, String
     )
 }
 
-#[cfg(feature = "editor")]
 fn compute_province_centers(map: &LoadedMap) -> Vec<(f32, f32)> {
     let n = map.definitions.len();
     let mut sum_x = vec![0.0f64; n];

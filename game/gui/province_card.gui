@@ -1,0 +1,22 @@
+include "styles.gui"
+
+panel {
+    id = "province_card"
+    style = paradox_panel
+    position = absolute
+    bottom = 10
+    width = 360
+    height = 336
+    col {
+        panel { style = ornate_header height = 44 }
+        row {
+            gap = 6
+            text { bind = "province_meta" font = ui font_size = 11.5 }
+        }
+        rich_text { bind = "province_rgo" }
+        col {
+            repeat = buildings
+            panel { style = brass_button height = 48 }
+        }
+    }
+}

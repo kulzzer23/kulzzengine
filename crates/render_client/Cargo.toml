@@ -21,6 +21,7 @@ editor = [
 core_sim.workspace = true
 vfs_parser.workspace = true
 net_lockstep.workspace = true
+game_ui.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 glam.workspace = true

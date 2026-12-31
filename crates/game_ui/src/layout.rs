@@ -1,0 +1,1466 @@
+//! `GameUiEngine`: интеграция `.gui` DSL + `taffy` + `cosmic-text` + `UiDrawList` + `UiInputState`.
+
+use crate::draw_list::{UiDrawBatch, UiDrawList, UiPrimitive, UiRect};
+use crate::dsl::GuiDocumentSet;
+use crate::input::{HitRegion, TooltipTarget, UiInputState};
+use crate::scale::UiScale;
+use crate::snapshot::{
+    UiAction, UiAlertSeverity, UiDrawerTab, UiSnapshot, format_clean, format_compact_pop,
+    format_game_date, format_signed_clean, format_signed_percent,
+};
+use crate::style::{ColorRgba, FontRole};
+use crate::text::UiTextEngine;
+use taffy::prelude::*;
+
+/// Результат проверки геометрии панелей на экране (для тестов на 4 разрешениях).
+#[derive(Clone, Debug)]
+pub struct LayoutBoundsReport {
+    pub top_bar: UiRect,
+    pub alerts: Option<UiRect>,
+    pub left_rail: UiRect,
+    pub drawer: Option<UiRect>,
+    pub outliner: UiRect,
+    pub map_controls: UiRect,
+    pub province_card: Option<UiRect>,
+}
+
+/// Внутренние UI-команды, обрабатываемые самим `GameUiEngine` (вкладки, поповеры).
+#[derive(Clone, Debug)]
+enum InternalUiCmd {
+    ToggleTab(UiDrawerTab),
+    OpenTab(UiDrawerTab),
+    CloseDrawer,
+    ToggleCountryPicker,
+    CloseCountryPicker,
+    ToggleOutliner,
+}
+
+pub struct GameUiEngine {
+    pub docs: GuiDocumentSet,
+    pub text: UiTextEngine,
+    pub scale: UiScale,
+    pub input: UiInputState,
+
+    pub active_tab: Option<UiDrawerTab>,
+    pub country_picker_open: bool,
+    pub outliner_collapsed: bool,
+    pub drawer_anim_t: f32,
+
+    last_layout_key: (u64, u32, u32, u32, Option<UiDrawerTab>, bool, bool, u32),
+    cached_bounds: Option<LayoutBoundsReport>,
+    taffy: TaffyTree<()>,
+}
+
+impl GameUiEngine {
+    pub fn new(docs: GuiDocumentSet, extra_fonts: &[(&str, Vec<u8>)]) -> Self {
+        Self {
+            docs,
+            text: UiTextEngine::new(extra_fonts),
+            scale: UiScale::default(),
+            input: UiInputState::default(),
+            active_tab: None,
+            country_picker_open: false,
+            outliner_collapsed: false,
+            drawer_anim_t: 0.0,
+            last_layout_key: (u64::MAX, 0, 0, 0, None, false, false, 0),
+            cached_bounds: None,
+            taffy: TaffyTree::new(),
+        }
+    }
+
+    pub fn set_documents(&mut self, docs: GuiDocumentSet) {
+        self.docs = docs;
+        self.last_layout_key.0 = u64::MAX;
+    }
+
+    pub fn adjust_user_scale(&mut self, delta: f32) {
+        self.scale.user_scale = (self.scale.user_scale + delta)
+            .clamp(UiScale::MIN_USER_SCALE, UiScale::MAX_USER_SCALE);
+        self.last_layout_key.0 = u64::MAX;
+    }
+
+    pub fn reset_user_scale(&mut self) {
+        self.scale.user_scale = 1.0;
+        self.last_layout_key.0 = u64::MAX;
+    }
+
+    /// Вычисляет ключевые прямоугольники HUD через `taffy` (пересчитывается только по dirty-ключу).
+    pub fn compute_bounds(
+        &mut self,
+        viewport_w: u32,
+        viewport_h: u32,
+        os_scale: f32,
+        snap: &UiSnapshot,
+    ) -> LayoutBoundsReport {
+        self.scale = UiScale::compute(viewport_w, viewport_h, os_scale, self.scale.user_scale);
+        let anim_q = (self.drawer_anim_t * 100.0).round() as u32;
+        let scale_q = (self.scale.effective_scale * 100.0).round() as u32;
+        let key = (
+            snap.revision,
+            viewport_w,
+            viewport_h,
+            scale_q,
+            self.active_tab,
+            self.outliner_collapsed,
+            snap.selected_province.is_some(),
+            anim_q,
+        );
+        if self.last_layout_key == key
+            && let Some(b) = &self.cached_bounds
+        {
+            return b.clone();
+        }
+        self.last_layout_key = key;
+
+        self.taffy.clear();
+        let s = self.scale;
+        let top_h = s.px(58.0);
+        let rail_w = s.px(56.0);
+        let rail_top = top_h + s.px(48.0);
+        let rail_h = s.px(5.0 * 54.0 + 10.0);
+
+        let root_node = self
+            .taffy
+            .new_leaf(Style {
+                size: Size {
+                    width: length(s.viewport_w),
+                    height: length(s.viewport_h),
+                },
+                ..Default::default()
+            })
+            .ok();
+
+        let top_node = self
+            .taffy
+            .new_leaf(Style {
+                position: Position::Absolute,
+                inset: Rect {
+                    left: length(0.0),
+                    top: length(0.0),
+                    right: length(0.0),
+                    bottom: auto(),
+                },
+                size: Size {
+                    width: length(s.viewport_w),
+                    height: length(top_h),
+                },
+                ..Default::default()
+            })
+            .ok();
+
+        if let (Some(rn), Some(tn)) = (root_node, top_node) {
+            let _ = self.taffy.add_child(rn, tn);
+            let _ = self.taffy.compute_layout(
+                rn,
+                Size {
+                    width: AvailableSpace::Definite(s.viewport_w),
+                    height: AvailableSpace::Definite(s.viewport_h),
+                },
+            );
+        }
+
+        let top_bar = top_node
+            .and_then(|n| self.taffy.layout(n).ok())
+            .map(|l| UiRect::new(l.location.x, l.location.y, l.size.width, l.size.height))
+            .unwrap_or_else(|| UiRect::new(0.0, 0.0, s.viewport_w, top_h));
+
+        let alerts = if snap.alerts.is_empty() {
+            None
+        } else {
+            let aw = (snap.alerts.len() as f32) * s.px(40.0);
+            Some(UiRect::new(s.px(108.0), top_h + s.px(6.0), aw, s.px(38.0)))
+        };
+
+        let left_rail = UiRect::new(s.px(8.0), rail_top, rail_w, rail_h);
+
+        let drawer_w = if s.is_compact() { s.px(396.0) } else { s.px(430.0) };
+        let drawer = if self.drawer_anim_t > 0.02
+            && let Some(tab) = self.active_tab
+        {
+            let max_h = (s.viewport_h - rail_top - s.px(12.0)).max(s.px(240.0));
+            let target_h = match tab {
+                UiDrawerTab::Country => s.px(452.0).min(max_h),
+                UiDrawerTab::Population => s.px(430.0).min(max_h),
+                _ => max_h.min(s.px(560.0)),
+            };
+            let slide_x = (1.0 - self.drawer_anim_t) * (-s.px(42.0));
+            Some(UiRect::new(
+                s.px(8.0) + rail_w + s.px(8.0) + slide_x,
+                rail_top,
+                drawer_w,
+                target_h,
+            ))
+        } else {
+            None
+        };
+
+        let out_w = s.px(270.0);
+        let out_h = if self.outliner_collapsed {
+            s.px(38.0)
+        } else {
+            (s.viewport_h - top_h - s.px(140.0)).clamp(s.px(160.0), s.px(360.0))
+        };
+        let outliner = UiRect::new(
+            s.viewport_w - out_w - s.px(8.0),
+            top_h + s.px(10.0),
+            out_w,
+            out_h,
+        );
+
+        let map_w = s.px(304.0);
+        let map_h = s.px(96.0);
+        let map_controls = UiRect::new(
+            s.viewport_w - map_w - s.px(8.0),
+            s.viewport_h - map_h - s.px(8.0),
+            map_w,
+            map_h,
+        );
+
+        let province_card = snap.selected_province.as_ref().and_then(|sel| {
+            let px = if drawer.is_some() {
+                s.px(8.0) + rail_w + s.px(8.0) + drawer_w + s.px(10.0)
+            } else {
+                s.px(8.0) + rail_w + s.px(8.0)
+            };
+            let avail_w = (s.viewport_w - px - map_w - s.px(20.0)).max(s.px(280.0));
+            let cw = s.px(360.0).min(avail_w);
+            if px + cw >= s.viewport_w - s.px(12.0) {
+                return None;
+            }
+            let ch = if sel.is_sea {
+                s.px(126.0)
+            } else {
+                s.px(336.0).min(s.viewport_h - top_h - s.px(60.0))
+            };
+            Some(UiRect::new(px, s.viewport_h - ch - s.px(10.0), cw, ch))
+        });
+
+        let report = LayoutBoundsReport {
+            top_bar,
+            alerts,
+            left_rail,
+            drawer,
+            outliner,
+            map_controls,
+            province_card,
+        };
+        self.cached_bounds = Some(report.clone());
+        report
+    }
+
+    fn style_color(&self, name: &str, fallback: ColorRgba) -> ColorRgba {
+        self.docs.styles.colors.get(name).copied().unwrap_or(fallback)
+    }
+
+    /// Основной шаг кадра: обновляет анимацию, обрабатывает ввод, строит `UiDrawList`.
+    pub fn update_and_draw(
+        &mut self,
+        viewport_w: u32,
+        viewport_h: u32,
+        os_scale: f32,
+        snap: &UiSnapshot,
+        dt: f32,
+    ) -> (UiDrawList, Vec<UiAction>) {
+        // Плавная анимация выезжающего фолианта.
+        let target_anim = if self.active_tab.is_some() { 1.0 } else { 0.0 };
+        let speed = 8.5 * dt.clamp(0.0, 0.05);
+        if (self.drawer_anim_t - target_anim).abs() <= speed {
+            self.drawer_anim_t = target_anim;
+        } else if self.drawer_anim_t < target_anim {
+            self.drawer_anim_t += speed;
+        } else {
+            self.drawer_anim_t -= speed;
+        }
+
+        // Обработка кликов и скролла прошлого кадра.
+        let mut out_actions = Vec::new();
+        let mut internal_cmds = Vec::new();
+        let raw_actions = self.input.process_pointer();
+
+        // Сопоставляем клики внутренним регионам (если есть).
+        let px = self.input.cursor_x;
+        let py = self.input.cursor_y;
+        if self.input.mouse_just_pressed {
+            for r in self.input.hit_regions.iter().rev() {
+                if r.rect.contains(px, py) {
+                    if let Some(cmd) = parse_internal_cmd(&r.id) {
+                        internal_cmds.push(cmd);
+                    }
+                    break;
+                }
+            }
+        }
+        out_actions.extend(raw_actions);
+
+        for cmd in internal_cmds {
+            match cmd {
+                InternalUiCmd::ToggleTab(t) => {
+                    if self.active_tab == Some(t) {
+                        self.active_tab = None;
+                    } else {
+                        self.active_tab = Some(t);
+                    }
+                }
+                InternalUiCmd::OpenTab(t) => self.active_tab = Some(t),
+                InternalUiCmd::CloseDrawer => self.active_tab = None,
+                InternalUiCmd::ToggleCountryPicker => {
+                    self.country_picker_open = !self.country_picker_open;
+                }
+                InternalUiCmd::CloseCountryPicker => self.country_picker_open = false,
+                InternalUiCmd::ToggleOutliner => {
+                    self.outliner_collapsed = !self.outliner_collapsed;
+                }
+            }
+        }
+
+        let bounds = self.compute_bounds(viewport_w, viewport_h, os_scale, snap);
+        self.input.begin_frame();
+
+        let mut batches = Vec::new();
+        let mut main_prims = Vec::new();
+
+        self.draw_top_bar(&mut main_prims, &bounds, snap);
+        self.draw_alerts(&mut main_prims, &bounds, snap);
+        self.draw_left_rail(&mut main_prims, &bounds);
+        self.draw_outliner(&mut main_prims, &mut batches, &bounds, snap);
+        self.draw_map_controls(&mut main_prims, &bounds, snap);
+
+        if let Some(dr) = bounds.drawer
+            && let Some(tab) = self.active_tab
+        {
+            self.draw_drawer(&mut main_prims, &mut batches, dr, tab, snap);
+        }
+
+        if let (Some(pr), Some(sel)) = (bounds.province_card, &snap.selected_province) {
+            self.draw_province_card(&mut main_prims, &mut batches, pr, sel);
+        }
+
+        if self.country_picker_open {
+            self.draw_country_picker(&mut main_prims, &bounds, snap);
+        }
+
+        // Медальон державы поверх топ-бара и рельса.
+        self.draw_medallion(&mut main_prims, snap);
+
+        // Всплывающий тултип поверх всего.
+        self.draw_tooltip(&mut main_prims, snap);
+
+        if !main_prims.is_empty() {
+            batches.insert(
+                0,
+                UiDrawBatch {
+                    scissor: None,
+                    primitives: main_prims,
+                },
+            );
+        }
+
+        self.input.end_frame();
+        (
+            UiDrawList {
+                batches,
+                atlas_version: self.text.atlas_version,
+            },
+            out_actions,
+        )
+    }
+
+    fn emit_panel(&mut self, out: &mut Vec<UiPrimitive>, rect: UiRect, ornate: bool) {
+        self.input.blocking_rects.push(rect);
+        let s = self.scale;
+        let bg_top = self.style_color("slate_mid", ColorRgba::from_rgba8(23, 32, 37, 255));
+        let bg_bot = self.style_color("slate_deep", ColorRgba::from_rgba8(18, 25, 28, 255));
+        let border = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
+
+        out.push(UiPrimitive::sdf_panel(rect, bg_top, bg_bot, border, s.stroke_px(1.5)).with_style(s.px(2.0), true, s.px(4.0)));
+        out.push(UiPrimitive::tiled_tex(
+            rect.shrink(s.stroke_px(2.0)),
+            "gfx/ui/bg_slate.png".to_string(),
+            s.px(380.0),
+            ColorRgba::from_rgba8(245, 245, 245, 235),
+            0.22,
+        ));
+
+        if ornate {
+            let bw = s.px(10.0);
+            let pad_y = s.px(28.0);
+            if rect.h > pad_y * 2.0 + s.px(16.0) {
+                out.push(UiPrimitive::sprite(
+                    UiRect::new(rect.x + s.px(2.0), rect.y + pad_y, bw, rect.h - pad_y * 2.0),
+                    "gfx/ui/frames/border_vert_a.png".to_string(),
+                    ColorRgba::WHITE,
+                    false,
+                ));
+                out.push(UiPrimitive::sprite(
+                    UiRect::new(
+                        rect.x + rect.w - s.px(2.0) - bw,
+                        rect.y + pad_y,
+                        bw,
+                        rect.h - pad_y * 2.0,
+                    ),
+                    "gfx/ui/frames/border_vert_b.png".to_string(),
+                    ColorRgba::WHITE,
+                    false,
+                ));
+            }
+            let cs = s.px(36.0);
+            out.push(UiPrimitive::sprite(
+                UiRect::new(rect.x + 1.0, rect.y + 1.0, cs, cs),
+                "gfx/ui/frames/corner_tl.png".to_string(),
+                ColorRgba::WHITE,
+                false,
+            ));
+            out.push(UiPrimitive::sprite(
+                UiRect::new(rect.x + rect.w - cs - 1.0, rect.y + 1.0, cs, cs),
+                "gfx/ui/frames/corner_tr.png".to_string(),
+                ColorRgba::WHITE,
+                false,
+            ));
+            out.push(UiPrimitive::sprite(
+                UiRect::new(rect.x + 1.0, rect.y + rect.h - cs - 1.0, cs, cs),
+                "gfx/ui/frames/corner_bl.png".to_string(),
+                ColorRgba::WHITE,
+                false,
+            ));
+            out.push(UiPrimitive::sprite(
+                UiRect::new(rect.x + rect.w - cs - 1.0, rect.y + rect.h - cs - 1.0, cs, cs),
+                "gfx/ui/frames/corner_br.png".to_string(),
+                ColorRgba::WHITE,
+                false,
+            ));
+        }
+    }
+
+    fn emit_header(&mut self, out: &mut Vec<UiPrimitive>, rect: UiRect, title: &str, font_size: f32) {
+        let s = self.scale;
+        out.push(UiPrimitive::slice_3h(
+            rect,
+            "gfx/ui/frames/header_banner.png".to_string(),
+            0.18,
+            0.09,
+            ColorRgba::from_rgba8(185, 175, 155, 255),
+        ));
+        out.push(UiPrimitive::sdf_panel(UiRect::new(rect.x + s.px(10.0), rect.y + s.px(5.0), rect.w - s.px(38.0), rect.h - s.px(10.0)), ColorRgba::from_rgba8(12, 16, 20, 140), ColorRgba::from_rgba8(12, 16, 20, 140), ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
+        let fsz = s.px(font_size);
+        self.text.emit_text(out, title, UiRect::new(rect.x + s.px(18.0), rect.y + (rect.h - fsz * 1.15) * 0.5, rect.w - s.px(44.0), 0.0), (FontRole::Display, fsz), ivory, true);
+    }
+
+    fn emit_button(&mut self, out: &mut Vec<UiPrimitive>, id: &str, rect: UiRect, (label, font_size): (&str, f32), (enabled, selected): (bool, bool), (action, tooltip): (Option<UiAction>, Option<TooltipTarget>)) {
+        let s = self.scale;
+        let hovered = enabled && self.input.hovered_id.as_deref() == Some(id);
+        let (top_c, bot_c, border_c, text_c) = if !enabled {
+            (
+                ColorRgba::from_rgba8(24, 28, 34, 255),
+                ColorRgba::from_rgba8(16, 20, 24, 255),
+                ColorRgba::from_rgba8(68, 64, 56, 255),
+                ColorRgba::from_rgba8(116, 112, 102, 255),
+            )
+        } else if selected {
+            (
+                ColorRgba::from_rgba8(60, 139, 132, 255),
+                ColorRgba::from_rgba8(34, 86, 82, 255),
+                ColorRgba::from_rgba8(223, 194, 134, 255),
+                ColorRgba::IVORY,
+            )
+        } else if hovered {
+            (
+                ColorRgba::from_rgba8(82, 65, 34, 255),
+                ColorRgba::from_rgba8(48, 39, 24, 255),
+                ColorRgba::from_rgba8(223, 194, 134, 255),
+                ColorRgba::WHITE,
+            )
+        } else {
+            (
+                ColorRgba::from_rgba8(38, 48, 54, 255),
+                ColorRgba::from_rgba8(24, 32, 37, 255),
+                ColorRgba::from_rgba8(117, 90, 49, 255),
+                ColorRgba::IVORY,
+            )
+        };
+
+        out.push(UiPrimitive::sdf_panel(rect, top_c, bot_c, border_c, s.stroke_px(1.0)).with_style(s.px(2.0), enabled, 0.0));
+
+        if !label.is_empty() {
+            let fsz = s.px(font_size);
+            let (tw, _) = self.text.measure(label, FontRole::Ui, fsz, rect.w);
+            let tx = rect.x + (rect.w - tw).max(4.0) * 0.5;
+            let ty = rect.y + (rect.h - fsz * 1.15) * 0.5;
+            self.text.emit_text(out, label, UiRect::new(tx, ty, rect.w, 0.0), (FontRole::Ui, fsz), text_c, false);
+        }
+
+        self.input.hit_regions.push(HitRegion {
+            id: id.to_string(),
+            rect,
+            action: if enabled { action } else { None },
+            tooltip,
+            scroll_container_id: None,
+            slider_country_id: None,
+        });
+    }
+
+    fn emit_close_x(&self, out: &mut Vec<UiPrimitive>, rect: UiRect, color: ColorRgba) {
+        let s = self.scale;
+        let cx = rect.x + rect.w * 0.5;
+        let cy = rect.y + rect.h * 0.5;
+        let d = rect.w.min(rect.h) * 0.24;
+        // Два перекрещенных штриха через мелкие SDF-квадраты по диагонали (0 зависимости от шрифта).
+        let steps = 5;
+        let thick = s.stroke_px(1.8);
+        for i in -steps..=steps {
+            let t = i as f32 / steps as f32;
+            out.push(UiPrimitive::sdf_panel(UiRect::new(cx + t * d - thick * 0.5, cy + t * d - thick * 0.5, thick, thick), color, color, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+            out.push(UiPrimitive::sdf_panel(UiRect::new(cx + t * d - thick * 0.5, cy - t * d - thick * 0.5, thick, thick), color, color, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+        }
+    }
+
+    fn draw_medallion(&mut self, out: &mut Vec<UiPrimitive>, snap: &UiSnapshot) {
+        let s = self.scale;
+        let med_rect = UiRect::new(s.px(8.0), s.px(3.0), s.px(82.0), s.px(86.0));
+        self.input.blocking_rects.push(med_rect);
+        out.push(UiPrimitive::coat_of_arms(
+            med_rect.shrink(s.px(12.0)),
+            snap.country_id,
+            snap.country_color,
+            true,
+        ));
+        out.push(UiPrimitive::sprite(
+            med_rect,
+            "gfx/ui/frames/medallion_frame.png".to_string(),
+            ColorRgba::WHITE,
+            false,
+        ));
+        self.input.hit_regions.push(HitRegion {
+            id: "cmd:toggle_country_picker".to_string(),
+            rect: med_rect,
+            action: None,
+            tooltip: Some(TooltipTarget::Simple(
+                snap.country_name.clone(),
+                "Кликните для выбора активной державы".to_string(),
+            )),
+            scroll_container_id: None,
+            slider_country_id: None,
+        });
+    }
+
+    fn draw_top_bar(&mut self, out: &mut Vec<UiPrimitive>, b: &LayoutBoundsReport, snap: &UiSnapshot) {
+        let s = self.scale;
+        let bar = b.top_bar;
+        self.emit_panel(out, bar, false);
+
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
+        let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
+        let sec = self.style_color("text_secondary", ColorRgba::from_rgba8(169, 164, 151, 255));
+        let jade = self.style_color("jade", ColorRgba::from_rgba8(92, 194, 138, 255));
+        let ruby = self.style_color("ruby", ColorRgba::from_rgba8(212, 91, 91, 255));
+
+        let name_x = bar.x + s.px(98.0);
+        self.text.emit_text(out, &snap.country_name, UiRect::new(name_x, bar.y + s.px(8.0), s.px(160.0), 0.0), (FontRole::Display, s.px(17.5)), ivory, true);
+        self.text.emit_text(out, &format!("Пров.: {} • Налог {}%", snap.province_count, (snap.tax_rate_raw * 100) / 10_000), UiRect::new(name_x, bar.y + s.px(32.0), s.px(160.0), 0.0), (FontRole::Ui, s.px(11.0)), sec, false);
+
+        let right_med_w = s.px(346.0);
+        let mut cur_x = name_x + s.px(148.0);
+        let limit_x = bar.x + bar.w - right_med_w - s.px(10.0);
+
+        // Казна.
+        let tr_w = s.px(128.0);
+        if cur_x + tr_w <= limit_x {
+            let r = UiRect::new(cur_x, bar.y + s.px(8.0), tr_w, s.px(42.0));
+            out.push(UiPrimitive::sdf_panel(r, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
+            out.push(UiPrimitive::sprite(
+                UiRect::new(r.x + s.px(5.0), r.y + s.px(5.0), s.px(32.0), s.px(32.0)),
+                "gfx/ui/icons/treasury.png".to_string(),
+                ColorRgba::WHITE,
+                false,
+            ));
+            self.text.emit_text(out, &format_clean(snap.treasury_raw), UiRect::new(r.x + s.px(41.0), r.y + s.px(6.0), s.px(80.0), 0.0), (FontRole::Mono, s.px(13.0)), ivory, false);
+            let nc = if snap.net_treasury_delta_raw > 0 {
+                jade
+            } else if snap.net_treasury_delta_raw < 0 {
+                ruby
+            } else {
+                sec
+            };
+            self.text.emit_text(out, &format!("{}/м", format_signed_clean(snap.net_treasury_delta_raw)), UiRect::new(r.x + s.px(41.0), r.y + s.px(23.0), s.px(80.0), 0.0), (FontRole::Ui, s.px(11.0)), nc, false);
+            self.input.hit_regions.push(HitRegion {
+                id: "cmd:toggle_tab:country".to_string(),
+                rect: r,
+                action: None,
+                tooltip: Some(TooltipTarget::Treasury),
+                scroll_container_id: None,
+                slider_country_id: None,
+            });
+            cur_x += tr_w + s.px(5.0);
+        }
+
+        // Население.
+        let pop_w = s.px(112.0);
+        if cur_x + pop_w <= limit_x {
+            let r = UiRect::new(cur_x, bar.y + s.px(8.0), pop_w, s.px(42.0));
+            out.push(UiPrimitive::sdf_panel(r, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
+            out.push(UiPrimitive::sprite(
+                UiRect::new(r.x + s.px(5.0), r.y + s.px(5.0), s.px(32.0), s.px(32.0)),
+                "gfx/ui/icons/population.png".to_string(),
+                ColorRgba::WHITE,
+                false,
+            ));
+            self.text.emit_text(out, &format_compact_pop(snap.total_population), UiRect::new(r.x + s.px(41.0), r.y + s.px(6.0), s.px(70.0), 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
+            self.text.emit_text(out, "Население", UiRect::new(r.x + s.px(41.0), r.y + s.px(23.0), s.px(70.0), 0.0), (FontRole::Ui, s.px(10.0)), sec, false);
+            self.input.hit_regions.push(HitRegion {
+                id: "cmd:toggle_tab:population".to_string(),
+                rect: r,
+                action: None,
+                tooltip: Some(TooltipTarget::Population),
+                scroll_container_id: None,
+                slider_country_id: None,
+            });
+            cur_x += pop_w + s.px(5.0);
+        }
+
+        // Товары (с лимитом и +N переливом).
+        let gw = s.px(88.0);
+        let max_show = if s.is_compact() { 2 } else { snap.max_pinned_goods };
+        let mut shown = 0usize;
+        for (idx, g) in snap.pinned_goods().iter().take(max_show).enumerate() {
+            let reserve_more = if snap.goods.len() > shown + 1 { s.px(38.0) } else { 0.0 };
+            if cur_x + gw + reserve_more + s.px(214.0) > limit_x {
+                break;
+            }
+            let r = UiRect::new(cur_x, bar.y + s.px(8.0), gw, s.px(42.0));
+            out.push(UiPrimitive::sdf_panel(r, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
+            out.push(UiPrimitive::sprite(
+                UiRect::new(r.x + s.px(4.0), r.y + s.px(5.0), s.px(30.0), s.px(30.0)),
+                g.icon_path.clone(),
+                ColorRgba::WHITE,
+                false,
+            ));
+            self.text.emit_text(out, &format_clean(g.amount_raw), UiRect::new(r.x + s.px(38.0), r.y + s.px(6.0), s.px(48.0), 0.0), (FontRole::Mono, s.px(12.0)), ivory, false);
+            let dc = if g.net_delta_raw > 0 {
+                jade
+            } else if g.net_delta_raw < 0 {
+                ruby
+            } else {
+                sec
+            };
+            self.text.emit_text(out, &format_signed_clean(g.net_delta_raw), UiRect::new(r.x + s.px(38.0), r.y + s.px(23.0), s.px(48.0), 0.0), (FontRole::Ui, s.px(10.5)), dc, false);
+            self.input.hit_regions.push(HitRegion {
+                id: format!("cmd:open_tab:economy:{idx}"),
+                rect: r,
+                action: None,
+                tooltip: Some(TooltipTarget::Good(idx)),
+                scroll_container_id: None,
+                slider_country_id: None,
+            });
+            cur_x += gw + s.px(5.0);
+            shown += 1;
+        }
+
+        let rem = snap.goods.len().saturating_sub(shown);
+        if rem > 0 && cur_x + s.px(36.0) <= limit_x {
+            let r = UiRect::new(cur_x, bar.y + s.px(14.0), s.px(34.0), s.px(28.0));
+            self.emit_button(out, "cmd:open_tab:economy_more", r, (&format!("+{rem}"), 12.0), (true, false), (None, Some(TooltipTarget::Simple(
+                    "Все товары".to_string(),
+                    "Открыть вкладку «Экономика»".to_string(),
+                ))));
+            cur_x += s.px(39.0);
+        }
+
+        // Стабильность державы.
+        let gauge_w = s.px(214.0);
+        if let Some(g) = snap.gauges.first()
+            && cur_x + gauge_w <= limit_x
+        {
+            let r = UiRect::new(cur_x, bar.y + s.px(8.0), gauge_w, s.px(42.0));
+            out.push(UiPrimitive::sdf_panel(r, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
+            self.text.emit_text(out, &format!("{} {}", g.name_ru, format_clean(g.value_raw)), UiRect::new(r.x + s.px(8.0), r.y + s.px(5.0), gauge_w - s.px(48.0), 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+            let dc = if g.total_drift_raw > 0 {
+                jade
+            } else if g.total_drift_raw < 0 {
+                ruby
+            } else {
+                sec
+            };
+            self.text.emit_text(out, &format_signed_clean(g.total_drift_raw), UiRect::new(r.x + r.w - s.px(44.0), r.y + s.px(5.0), s.px(40.0), 0.0), (FontRole::Ui, s.px(11.0)), dc, false);
+            let span = (g.max_raw - g.min_raw).max(1) as f32;
+            let frac = ((g.value_raw - g.min_raw) as f32 / span).clamp(0.0, 1.0);
+            let bar_r = UiRect::new(r.x + s.px(8.0), r.y + s.px(26.0), r.w - s.px(16.0), s.px(8.0));
+            out.push(UiPrimitive::sdf_panel(bar_r, ColorRgba::from_rgba8(12, 16, 20, 255), ColorRgba::from_rgba8(12, 16, 20, 255), bronze, s.stroke_px(1.0)).with_style(s.px(1.0), false, 0.0));
+            if frac > 0.01 {
+                out.push(UiPrimitive::sdf_panel(UiRect::new(bar_r.x + 1.0, bar_r.y + 1.0, (bar_r.w - 2.0) * frac, bar_r.h - 2.0), ColorRgba::from_rgba8(223, 194, 134, 255), ColorRgba::from_rgba8(176, 139, 79, 255), ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+            }
+            self.input.hit_regions.push(HitRegion {
+                id: "cmd:open_tab:mechanics".to_string(),
+                rect: r,
+                action: None,
+                tooltip: Some(TooltipTarget::Gauge(0)),
+                scroll_container_id: None,
+                slider_country_id: None,
+            });
+        }
+
+        // Правый медальон Даты и Скорости.
+        let med = UiRect::new(
+            bar.x + bar.w - right_med_w - s.px(6.0),
+            bar.y + s.px(7.0),
+            right_med_w,
+            s.px(44.0),
+        );
+        out.push(UiPrimitive::sdf_panel(med, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
+        self.text.emit_text(out, &format_game_date(snap.day), UiRect::new(med.x + s.px(10.0), med.y + s.px(14.0), s.px(130.0), 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
+
+        let pause_r = UiRect::new(med.x + s.px(142.0), med.y + s.px(9.0), s.px(24.0), s.px(26.0));
+        self.emit_button(out, "btn_pause", pause_r, ("||", 11.0), (true, snap.paused), (Some(UiAction::SetPaused(true)), Some(TooltipTarget::Simple("Пауза".to_string(), "Пробел (Space)".to_string()))));
+        let play_r = UiRect::new(med.x + s.px(169.0), med.y + s.px(9.0), s.px(24.0), s.px(26.0));
+        self.emit_button(out, "btn_play", play_r, ("", 11.0), (true, !snap.paused), (Some(UiAction::SetPaused(false)), Some(TooltipTarget::Simple("Пуск".to_string(), "Пробел (Space)".to_string()))));
+        // Векторный треугольник Play.
+        let pcx = play_r.x + play_r.w * 0.5;
+        let pcy = play_r.y + play_r.h * 0.5;
+        for step in 0..4 {
+            let x = pcx - s.px(3.0) + step as f32 * s.px(2.0);
+            let h = (4 - step) as f32 * s.px(2.4);
+            out.push(UiPrimitive::sdf_panel(UiRect::new(x, pcy - h * 0.5, s.px(2.0), h), ivory, ivory, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+        }
+
+        // 5 ступеней скорости.
+        for sp in 1..=5u8 {
+            let sx = med.x + s.px(198.0) + (sp as f32 - 1.0) * s.px(11.0);
+            let hit_r = UiRect::new(sx, med.y + s.px(8.0), s.px(9.0), s.px(28.0));
+            let bh = s.px(6.0 + sp as f32 * 3.0);
+            let bar_r = UiRect::new(sx + 1.0, med.y + med.h - s.px(9.0) - bh, s.px(7.0), bh);
+            let active = sp <= snap.speed;
+            let fill = if active {
+                if snap.paused {
+                    ColorRgba::from_rgba8(142, 110, 48, 255)
+                } else {
+                    ColorRgba::from_rgba8(223, 194, 134, 255)
+                }
+            } else {
+                ColorRgba::from_rgba8(14, 18, 22, 255)
+            };
+            out.push(UiPrimitive::sdf_panel(bar_r, fill, fill, bronze, s.stroke_px(1.0)).with_style(0.0, false, 0.0));
+            self.input.hit_regions.push(HitRegion {
+                id: format!("btn_speed_{sp}"),
+                rect: hit_r,
+                action: Some(UiAction::SetSpeed(sp)),
+                tooltip: Some(TooltipTarget::Simple(
+                    format!("Скорость x{sp}"),
+                    format!("Клавиша {sp}"),
+                )),
+                scroll_container_id: None,
+                slider_country_id: None,
+            });
+        }
+
+        // Кнопка Редактор.
+        let ed_r = UiRect::new(med.x + med.w - s.px(88.0), med.y + s.px(8.0), s.px(82.0), s.px(28.0));
+        self.emit_button(out, "btn_to_editor", ed_r, ("", 11.0), (true, false), (Some(UiAction::SwitchToEditor), Some(TooltipTarget::Simple("Режим редактора".to_string(), "Клавиша F10".to_string()))));
+        out.push(UiPrimitive::sprite(
+            UiRect::new(ed_r.x + s.px(4.0), ed_r.y + s.px(4.0), s.px(20.0), s.px(20.0)),
+            "gfx/ui/icons/caliper.png".to_string(),
+            ColorRgba::WHITE,
+            false,
+        ));
+        self.text.emit_text(out, "Редактор", UiRect::new(ed_r.x + s.px(26.0), ed_r.y + s.px(7.0), s.px(54.0), 0.0), (FontRole::Ui, s.px(11.0)), ivory, false);
+
+        // Лента ПАУЗА по центру под топ-баром.
+        if snap.paused {
+            let rw = s.px(216.0);
+            let rh = s.px(38.0);
+            let rr = UiRect::new((s.viewport_w - rw) * 0.5, bar.h + s.px(2.0), rw, rh);
+            self.input.blocking_rects.push(rr);
+            out.push(UiPrimitive::sdf_panel(rr.shrink(s.px(6.0)), ColorRgba::from_rgba8(112, 26, 32, 240), ColorRgba::from_rgba8(82, 18, 22, 240), ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
+            out.push(UiPrimitive::sprite(
+                rr,
+                "gfx/ui/frames/ribbon_crest.png".to_string(),
+                ColorRgba::from_rgba8(220, 165, 165, 255),
+                false,
+            ));
+            let (tw, _) = self.text.measure("ПАУЗА", FontRole::Display, s.px(15.0), rw);
+            self.text.emit_text(out, "ПАУЗА", UiRect::new(rr.x + (rr.w - tw) * 0.5, rr.y + s.px(9.0), rw, 0.0), (FontRole::Display, s.px(15.0)), ColorRgba::from_rgba8(232, 201, 126, 255), true);
+        }
+    }
+
+    fn draw_alerts(&mut self, out: &mut Vec<UiPrimitive>, b: &LayoutBoundsReport, snap: &UiSnapshot) {
+        let Some(ar) = b.alerts else { return };
+        let s = self.scale;
+        self.input.blocking_rects.push(ar);
+
+        for (i, alert) in snap.alerts.iter().enumerate() {
+            let r = UiRect::new(ar.x + i as f32 * s.px(40.0), ar.y, s.px(34.0), s.px(36.0));
+            let (bg, border) = match alert.severity {
+                UiAlertSeverity::Critical => (
+                    ColorRgba::from_rgba8(92, 26, 30, 255),
+                    ColorRgba::from_rgba8(212, 91, 91, 255),
+                ),
+                UiAlertSeverity::Warning => (
+                    ColorRgba::from_rgba8(84, 58, 22, 255),
+                    ColorRgba::from_rgba8(221, 161, 72, 255),
+                ),
+                UiAlertSeverity::Info => (
+                    ColorRgba::from_rgba8(24, 56, 82, 255),
+                    ColorRgba::from_rgba8(89, 171, 162, 255),
+                ),
+            };
+            out.push(UiPrimitive::sdf_panel(r, bg, bg, border, s.stroke_px(1.5)).with_style(s.px(3.0), true, 0.0));
+            out.push(UiPrimitive::sprite(
+                UiRect::new(r.x + s.px(6.0), r.y + s.px(7.0), s.px(22.0), s.px(22.0)),
+                alert.icon_path.clone(),
+                ColorRgba::WHITE,
+                false,
+            ));
+            if alert.count > 1 {
+                let badge = UiRect::new(r.x + r.w - s.px(13.0), r.y - s.px(2.0), s.px(15.0), s.px(15.0));
+                out.push(UiPrimitive::sdf_panel(badge, ColorRgba::from_rgba8(18, 25, 28, 255), ColorRgba::from_rgba8(18, 25, 28, 255), border, s.stroke_px(1.0)).with_style(s.px(7.0), false, 0.0));
+                self.text.emit_text(out, &format!("{}", alert.count), UiRect::new(badge.x + s.px(4.0), badge.y + s.px(1.0), s.px(14.0), 0.0), (FontRole::Ui, s.px(9.5)), ColorRgba::IVORY, false);
+            }
+            let id = match alert.target_tab {
+                Some(UiDrawerTab::Country) => format!("cmd:open_tab:country:al{i}"),
+                Some(UiDrawerTab::Mechanics) => format!("cmd:open_tab:mechanics:al{i}"),
+                Some(UiDrawerTab::Economy) => format!("cmd:open_tab:economy:al{i}"),
+                Some(UiDrawerTab::Population) => format!("cmd:open_tab:population:al{i}"),
+                Some(UiDrawerTab::Journal) => format!("cmd:open_tab:journal:al{i}"),
+                None => format!("alert_{i}"),
+            };
+            let act = alert
+                .focus_province
+                .map(|(pid, x, z)| UiAction::FocusProvince { id: pid, x, z });
+            self.input.hit_regions.push(HitRegion {
+                id,
+                rect: r,
+                action: act,
+                tooltip: Some(TooltipTarget::Alert(i)),
+                scroll_container_id: None,
+                slider_country_id: None,
+            });
+        }
+    }
+
+    fn draw_left_rail(&mut self, out: &mut Vec<UiPrimitive>, b: &LayoutBoundsReport) {
+        let s = self.scale;
+        let rail = b.left_rail;
+        self.emit_panel(out, rail, false);
+
+        let tabs = [
+            (UiDrawerTab::Country, "country", "gfx/ui/icons/crown.png", "Держава"),
+            (UiDrawerTab::Mechanics, "mechanics", "gfx/ui/icons/seal.png", "Механики и Указы"),
+            (UiDrawerTab::Economy, "economy", "gfx/ui/icons/treasury.png", "Экономика"),
+            (UiDrawerTab::Population, "population", "gfx/ui/icons/population.png", "Население"),
+            (UiDrawerTab::Journal, "journal", "gfx/ui/icons/book.png", "Журнал и земли"),
+        ];
+        let btn_sz = s.px(48.0);
+        for (i, (tab, key, icon, label)) in tabs.iter().enumerate() {
+            let br = UiRect::new(
+                rail.x + s.px(4.0),
+                rail.y + s.px(6.0) + i as f32 * (btn_sz + s.px(6.0)),
+                btn_sz,
+                btn_sz,
+            );
+            let active = self.active_tab == Some(*tab);
+            self.emit_button(out, &format!("cmd:toggle_tab:{key}"), br, ("", 12.0), (true, active), (None, Some(TooltipTarget::Simple((*label).to_string(), "Открыть/закрыть вкладку".to_string()))));
+            out.push(UiPrimitive::sprite(
+                br.shrink(s.px(5.0)),
+                (*icon).to_string(),
+                ColorRgba::WHITE,
+                false,
+            ));
+        }
+    }
+
+    fn draw_drawer(
+        &mut self,
+        out: &mut Vec<UiPrimitive>,
+        batches: &mut Vec<UiDrawBatch>,
+        dr: UiRect,
+        tab: UiDrawerTab,
+        snap: &UiSnapshot,
+    ) {
+        let s = self.scale;
+        self.emit_panel(out, dr, true);
+
+        let title = match tab {
+            UiDrawerTab::Country => "Держава",
+            UiDrawerTab::Mechanics => "Механики и Указы",
+            UiDrawerTab::Economy => "Экономика и ресурсы",
+            UiDrawerTab::Population => "Население державы",
+            UiDrawerTab::Journal => "Журнал и провинции",
+        };
+        let hdr = UiRect::new(dr.x + s.px(14.0), dr.y + s.px(8.0), dr.w - s.px(28.0), s.px(38.0));
+        self.emit_header(out, hdr, title, 16.5);
+
+        let close_r = UiRect::new(hdr.x + hdr.w - s.px(26.0), hdr.y + s.px(8.0), s.px(22.0), s.px(22.0));
+        self.emit_button(out, "cmd:close_drawer", close_r, ("", 11.0), (true, false), (None, None));
+        self.emit_close_x(out, close_r, ColorRgba::IVORY);
+
+        let body = UiRect::new(
+            dr.x + s.px(16.0),
+            hdr.y + hdr.h + s.px(8.0),
+            dr.w - s.px(32.0),
+            dr.h - s.px(62.0),
+        );
+        let scroll_id = format!("scroll_drawer_{tab:?}");
+        let scroll_y = self.input.scroll_of(&scroll_id);
+        let mut inner_prims = Vec::new();
+        let mut y = body.y - scroll_y;
+        let x = body.x;
+        let w = body.w - s.px(10.0);
+
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
+        let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
+        let sec = self.style_color("text_secondary", ColorRgba::from_rgba8(169, 164, 151, 255));
+        let jade = self.style_color("jade", ColorRgba::from_rgba8(92, 194, 138, 255));
+        let ruby = self.style_color("ruby", ColorRgba::from_rgba8(212, 91, 91, 255));
+        let turq = self.style_color("turquoise", ColorRgba::from_rgba8(60, 139, 132, 255));
+
+        match tab {
+            UiDrawerTab::Country => {
+                inner_prims.push(UiPrimitive::coat_of_arms(
+                    UiRect::new(x, y, s.px(44.0), s.px(50.0)),
+                    snap.country_id,
+                    snap.country_color,
+                    false,
+                ));
+                self.text.emit_text(&mut inner_prims, &snap.country_name, UiRect::new(x + s.px(54.0), y + s.px(2.0), w - s.px(54.0), 0.0), (FontRole::Display, s.px(16.5)), ivory, true);
+                self.text.emit_text(&mut inner_prims, &format!("Провинций: {} • Население: {}", snap.province_count, format_compact_pop(snap.total_population)), UiRect::new(x + s.px(54.0), y + s.px(24.0), w - s.px(54.0), 0.0), (FontRole::Ui, s.px(11.5)), sec, false);
+                self.text.emit_text(&mut inner_prims, &format!("Казна: {} ({}/м)", format_clean(snap.treasury_raw), format_signed_clean(snap.net_treasury_delta_raw)), UiRect::new(x + s.px(54.0), y + s.px(40.0), w - s.px(54.0), 0.0), (FontRole::Ui, s.px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                y += s.px(60.0);
+
+                inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
+                y += s.px(18.0);
+
+                // Блок налога + кастомный слайдер.
+                let tax_box = UiRect::new(x, y, w, s.px(74.0));
+                inner_prims.push(UiPrimitive::sdf_panel(tax_box, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                self.text.emit_text(&mut inner_prims, "Налоговая ставка державы", UiRect::new(tax_box.x + s.px(10.0), tax_box.y + s.px(8.0), w - s.px(60.0), 0.0), (FontRole::Display, s.px(13.5)), ivory, false);
+                self.text.emit_text(&mut inner_prims, &format!("{}%", (snap.tax_rate_raw * 100) / 10_000), UiRect::new(tax_box.x + tax_box.w - s.px(42.0), tax_box.y + s.px(8.0), s.px(36.0), 0.0), (FontRole::Mono, s.px(13.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+
+                let track = UiRect::new(tax_box.x + s.px(10.0), tax_box.y + s.px(34.0), tax_box.w - s.px(20.0), s.px(8.0));
+                let max_r = snap.max_tax_rate_raw.max(10_000);
+                let frac = (snap.tax_rate_raw as f32 / max_r as f32).clamp(0.0, 1.0);
+                inner_prims.push(UiPrimitive::sdf_panel(track, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                if frac > 0.01 {
+                    inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(track.x + 1.0, track.y + 1.0, (track.w - 2.0) * frac, track.h - 2.0), turq, turq, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+                }
+                let thumb_x = track.x + track.w * frac;
+                inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(thumb_x - s.px(6.0), track.y - s.px(3.0), s.px(12.0), s.px(14.0)), ColorRgba::from_rgba8(223, 194, 134, 255), bronze, ColorRgba::from_rgba8(10, 13, 18, 255), s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                self.input.hit_regions.push(HitRegion {
+                    id: "slider_tax".to_string(),
+                    rect: UiRect::new(track.x, track.y - s.px(8.0), track.w, s.px(24.0)),
+                    action: None,
+                    tooltip: None,
+                    scroll_container_id: None,
+                    slider_country_id: Some((snap.country_id, max_r)),
+                });
+
+                self.text.emit_text(&mut inner_prims, &format!("Налоги: {}/м", format_signed_clean(snap.monthly_tax_income_raw)), UiRect::new(tax_box.x + s.px(10.0), tax_box.y + s.px(50.0), w * 0.5, 0.0), (FontRole::Ui, s.px(11.5)), jade, false);
+                let up_col = if snap.monthly_upkeep_raw > 0 { ruby } else { sec };
+                self.text.emit_text(&mut inner_prims, &format!("Содержание: {}/м", format_signed_clean(-snap.monthly_upkeep_raw)), UiRect::new(tax_box.x + s.px(130.0), tax_box.y + s.px(50.0), w * 0.5, 0.0), (FontRole::Ui, s.px(11.5)), up_col, false);
+                y += s.px(82.0);
+
+                inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
+                y += s.px(18.0);
+
+                self.text.emit_text(&mut inner_prims, "Сводка модификаторов", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(13.5)), ivory, false);
+                y += s.px(22.0);
+                let pills = [
+                    format!("Налог: {}", format_signed_percent(snap.tax_income_mult_raw)),
+                    format!("Рост Попов: {}", format_signed_percent(snap.pop_growth_mult_raw)),
+                    format!("Дрейф: {}", format_signed_clean(snap.stability_drift_raw)),
+                ];
+                let pw = (w - s.px(8.0)) / 3.0;
+                for (pi, ptxt) in pills.iter().enumerate() {
+                    let pr = UiRect::new(x + pi as f32 * (pw + s.px(4.0)), y, pw, s.px(24.0));
+                    inner_prims.push(UiPrimitive::sdf_panel(pr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                    self.text.emit_text(&mut inner_prims, ptxt, UiRect::new(pr.x + s.px(6.0), pr.y + s.px(5.0), pr.w - s.px(8.0), 0.0), (FontRole::Ui, s.px(11.0)), jade, false);
+                }
+                y += s.px(32.0);
+
+                self.text.emit_text(&mut inner_prims, "Активные модификаторы", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(13.5)), ivory, false);
+                y += s.px(22.0);
+                for m in &snap.active_modifiers {
+                    let mh = s.px(30.0 + m.effects.len() as f32 * 18.0);
+                    let mr = UiRect::new(x, y, w, mh);
+                    inner_prims.push(UiPrimitive::sdf_panel(mr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                    let dur = m.days_remaining.map(|d| format!("({d} дн.)")).unwrap_or_else(|| format!("— {}", m.source_ru));
+                    self.text.emit_text(&mut inner_prims, &format!("{} {}", m.name_ru, dur), UiRect::new(mr.x + s.px(8.0), mr.y + s.px(6.0), w - s.px(16.0), 0.0), (FontRole::Ui, s.px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                    for (ei, (en, ev)) in m.effects.iter().enumerate() {
+                        let vs = if en.contains("Дрейф") { format_signed_clean(*ev) } else { format_signed_percent(*ev) };
+                        let ec = if *ev >= 0 { jade } else { ruby };
+                        self.text.emit_text(&mut inner_prims, &format!("• {en}: {vs}"), UiRect::new(mr.x + s.px(12.0), mr.y + s.px(26.0 + ei as f32 * 18.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.px(11.5)), ec, false);
+                    }
+                    y += mh + s.px(6.0);
+                }
+            }
+            UiDrawerTab::Mechanics => {
+                for g in &snap.gauges {
+                    let gh = s.px(56.0);
+                    let gr = UiRect::new(x, y, w, gh);
+                    inner_prims.push(UiPrimitive::sdf_panel(gr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                    self.text.emit_text(&mut inner_prims, &g.name_ru, UiRect::new(gr.x + s.px(10.0), gr.y + s.px(8.0), w * 0.6, 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, &format!("{} ({}/м)", format_clean(g.value_raw), format_signed_clean(g.total_drift_raw)), UiRect::new(gr.x + gr.w - s.px(120.0), gr.y + s.px(8.0), s.px(112.0), 0.0), (FontRole::Mono, s.px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+
+                    let span = (g.max_raw - g.min_raw).max(1) as f32;
+                    let frac = ((g.value_raw - g.min_raw) as f32 / span).clamp(0.0, 1.0);
+                    let bar = UiRect::new(gr.x + s.px(10.0), gr.y + s.px(32.0), gr.w - s.px(20.0), s.px(12.0));
+                    inner_prims.push(UiPrimitive::sdf_panel(bar, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(1.0), false, 0.0));
+                    if frac > 0.01 {
+                        inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(bar.x + 1.0, bar.y + 1.0, (bar.w - 2.0) * frac, bar.h - 2.0), ColorRgba::from_rgba8(223, 194, 134, 255), bronze, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+                    }
+                    y += gh + s.px(8.0);
+                    for d in &g.actions {
+                        y = self.emit_decree_card(&mut inner_prims, x, y, w, snap.country_id, d);
+                    }
+                }
+                if !snap.decrees.is_empty() {
+                    inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
+                    y += s.px(18.0);
+                    self.text.emit_text(&mut inner_prims, "Указы управления", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(14.5)), ivory, false);
+                    y += s.px(22.0);
+                    for d in &snap.decrees {
+                        y = self.emit_decree_card(&mut inner_prims, x, y, w, snap.country_id, d);
+                    }
+                }
+            }
+            UiDrawerTab::Economy => {
+                for g in &snap.goods {
+                    let gh = s.px(66.0);
+                    let gr = UiRect::new(x, y, w, gh);
+                    inner_prims.push(UiPrimitive::sdf_panel(gr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                    inner_prims.push(UiPrimitive::sprite(UiRect::new(gr.x + s.px(8.0), gr.y + s.px(8.0), s.px(30.0), s.px(30.0)), g.icon_path.clone(), ColorRgba::WHITE, false));
+                    self.text.emit_text(&mut inner_prims, &g.name_ru, UiRect::new(gr.x + s.px(44.0), gr.y + s.px(8.0), w - s.px(130.0), 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                    let nc = if g.net_delta_raw > 0 { jade } else if g.net_delta_raw < 0 { ruby } else { sec };
+                    self.text.emit_text(&mut inner_prims, &format!("{} ({}/м)", format_clean(g.amount_raw), format_signed_clean(g.net_delta_raw)), UiRect::new(gr.x + gr.w - s.px(110.0), gr.y + s.px(10.0), s.px(102.0), 0.0), (FontRole::Mono, s.px(12.0)), nc, false);
+                    self.text.emit_text(&mut inner_prims, &format!("+RGO {}  +Зд. {}  −Зд. {}  −Поп {}", format_clean(g.from_rgo_raw), format_clean(g.from_buildings_raw), format_clean(g.to_buildings_raw), format_clean(g.to_pops_raw)), UiRect::new(gr.x + s.px(10.0), gr.y + s.px(44.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.px(10.5)), sec, false);
+                    y += gh + s.px(6.0);
+                }
+            }
+            UiDrawerTab::Population => {
+                self.text.emit_text(&mut inner_prims, &format!("Всего жителей: {}", format_compact_pop(snap.total_population)), UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(14.5)), ivory, false);
+                y += s.px(24.0);
+                let seg = UiRect::new(x, y, w, s.px(16.0));
+                inner_prims.push(UiPrimitive::sdf_panel(seg, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                let tot = snap.total_population.max(1) as f32;
+                let mut sx = seg.x + 1.0;
+                for p in &snap.pop_strata {
+                    let pw = (seg.w - 2.0) * (p.total_size as f32 / tot);
+                    if pw > 1.0 {
+                        let c = ColorRgba::from_rgba8(p.color[0], p.color[1], p.color[2], 255);
+                        inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(sx, seg.y + 1.0, pw, seg.h - 2.0), c, c, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+                        sx += pw;
+                    }
+                }
+                y += s.px(24.0);
+                for p in &snap.pop_strata {
+                    let ph = s.px(52.0);
+                    let pr = UiRect::new(x, y, w, ph);
+                    inner_prims.push(UiPrimitive::sdf_panel(pr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                    let pct = (p.total_size as f32 / tot) * 100.0;
+                    self.text.emit_text(&mut inner_prims, &format!("{} — {} ({pct:.1}%)", p.name_ru, format_compact_pop(p.total_size)), UiRect::new(pr.x + s.px(10.0), pr.y + s.px(6.0), w - s.px(20.0), 0.0), (FontRole::Display, s.px(13.0)), ivory, false);
+                    let hp = (p.avg_happiness_raw * 100) / 10_000;
+                    let lt = (p.avg_literacy_raw * 100) / 10_000;
+                    self.text.emit_text(&mut inner_prims, &format!("Счастье: {hp}%  •  Грамотность: {lt}%  •  Вес: {}", format_clean(p.political_weight_raw)), UiRect::new(pr.x + s.px(10.0), pr.y + s.px(28.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.px(11.0)), sec, false);
+                    y += ph + s.px(6.0);
+                }
+            }
+            UiDrawerTab::Journal => {
+                self.text.emit_text(&mut inner_prims, "Хроника событий", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                y += s.px(22.0);
+                for j in snap.journal.iter().take(10) {
+                    self.text.emit_text(&mut inner_prims, &format!("Д.{}: {}", j.day, j.message), UiRect::new(x, y, w, 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+                    y += s.px(18.0);
+                }
+                inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
+                y += s.px(18.0);
+                self.text.emit_text(&mut inner_prims, &format!("Провинции державы ({})", snap.provinces.len()), UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                y += s.px(22.0);
+                for p in &snap.provinces {
+                    let br = UiRect::new(x, y, w, s.px(28.0));
+                    self.emit_button(out, &format!("j_prov_{}", p.id), br, (&format!("{} • Налог {} • {}", p.name, format_clean(p.tax_raw), format_compact_pop(p.population)), 11.5), (true, snap.selected_province.as_ref().is_some_and(|sp| sp.id == p.id)), (Some(UiAction::FocusProvince { id: p.id, x: p.center_x, z: p.center_z }), None));
+                    y += s.px(32.0);
+                }
+            }
+        }
+
+        let content_h = (y + scroll_y - body.y).max(0.0);
+        let max_scroll = (content_h - body.h).max(0.0);
+        self.input.scroll_regions.push((scroll_id, body, max_scroll));
+
+        if max_scroll > 1.0 {
+            let sb_track = UiRect::new(body.x + body.w - s.px(6.0), body.y, s.px(5.0), body.h);
+            out.push(UiPrimitive::sdf_panel(sb_track, ColorRgba::from_rgba8(12, 16, 20, 255), ColorRgba::from_rgba8(12, 16, 20, 255), ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
+            let thumb_h = (body.h * (body.h / content_h)).max(s.px(24.0));
+            let thumb_y = body.y + (scroll_y / max_scroll) * (body.h - thumb_h);
+            out.push(UiPrimitive::sdf_panel(UiRect::new(sb_track.x, thumb_y, sb_track.w, thumb_h), bronze, bronze, ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
+        }
+
+        batches.push(UiDrawBatch {
+            scissor: Some([
+                body.x.max(0.0) as u32,
+                body.y.max(0.0) as u32,
+                body.w.max(1.0) as u32,
+                body.h.max(1.0) as u32,
+            ]),
+            primitives: inner_prims,
+        });
+    }
+
+    fn emit_decree_card(
+        &mut self,
+        out: &mut Vec<UiPrimitive>,
+        x: f32,
+        y: f32,
+        w: f32,
+        country_id: u16,
+        d: &crate::snapshot::UiDecree,
+    ) -> f32 {
+        let s = self.scale;
+        let h = s.px(74.0 + d.effects.len() as f32 * 18.0);
+        let r = UiRect::new(x, y, w, h);
+        let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
+        let jade = self.style_color("jade", ColorRgba::from_rgba8(92, 194, 138, 255));
+        let ruby = self.style_color("ruby", ColorRgba::from_rgba8(212, 91, 91, 255));
+        let sec = self.style_color("text_secondary", ColorRgba::from_rgba8(169, 164, 151, 255));
+
+        out.push(UiPrimitive::sdf_panel(r, ColorRgba::from_rgba8(22, 29, 36, 225), ColorRgba::from_rgba8(16, 21, 26, 225), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
+        out.push(UiPrimitive::sprite(UiRect::new(r.x + s.px(8.0), r.y + s.px(8.0), s.px(32.0), s.px(32.0)), "gfx/ui/icons/seal.png".to_string(), ColorRgba::WHITE, false));
+        self.text.emit_text(out, &d.label_ru, UiRect::new(r.x + s.px(46.0), r.y + s.px(10.0), w - s.px(54.0), 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+
+        let cost_txt = if d.cost_parts.is_empty() {
+            "бесплатно".to_string()
+        } else {
+            d.cost_parts.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("  ")
+        };
+        let cost_ok = d.cost_parts.iter().all(|(_, ok)| *ok);
+        self.text.emit_text(out, &format!("Цена: {cost_txt}"), UiRect::new(r.x + s.px(10.0), r.y + s.px(42.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.px(11.0)), if cost_ok { jade } else { ruby }, false);
+
+        let mut ey = r.y + s.px(58.0);
+        for eff in &d.effects {
+            let ec = match eff.positive {
+                Some(true) => jade,
+                Some(false) => ruby,
+                None => sec,
+            };
+            self.text.emit_text(out, &format!("• {}", eff.text_ru), UiRect::new(r.x + s.px(10.0), ey, w - s.px(140.0), 0.0), (FontRole::Ui, s.px(11.5)), ec, false);
+            ey += s.px(18.0);
+        }
+
+        let btn_lbl = if d.cooldown_days > 0 {
+            format!("КД {} дн.", d.cooldown_days)
+        } else {
+            "Применить".to_string()
+        };
+        let btn_r = UiRect::new(r.x + r.w - s.px(116.0), r.y + r.h - s.px(32.0), s.px(106.0), s.px(24.0));
+        self.emit_button(out, &format!("decree_{}_{}", d.mechanic_id, d.action_idx), btn_r, (&btn_lbl, 11.5), (d.can_trigger, false), (Some(UiAction::TriggerDecree {
+                country_id,
+                mechanic_id: d.mechanic_id,
+                action_idx: d.action_idx,
+            }), None));
+        y + h + s.px(6.0)
+    }
+
+    fn draw_outliner(
+        &mut self,
+        out: &mut Vec<UiPrimitive>,
+        batches: &mut Vec<UiDrawBatch>,
+        b: &LayoutBoundsReport,
+        snap: &UiSnapshot,
+    ) {
+        let s = self.scale;
+        let or = b.outliner;
+        self.emit_panel(out, or, false);
+
+        let hdr = UiRect::new(or.x + s.px(4.0), or.y + s.px(4.0), or.w - s.px(8.0), s.px(30.0));
+        self.emit_header(out, hdr, "Планировщик", 13.5);
+        let tog = UiRect::new(hdr.x + hdr.w - s.px(24.0), hdr.y + s.px(4.0), s.px(20.0), s.px(20.0));
+        self.emit_button(out, "cmd:toggle_outliner", tog, (if self.outliner_collapsed { "+" } else { "−" }, 13.0), (true, false), (None, None));
+
+        if self.outliner_collapsed {
+            return;
+        }
+
+        let body = UiRect::new(or.x + s.px(10.0), hdr.y + hdr.h + s.px(10.0), or.w - s.px(20.0), or.h - s.px(52.0));
+        let scroll_id = "scroll_outliner".to_string();
+        let scroll_y = self.input.scroll_of(&scroll_id);
+        let mut inner = Vec::new();
+        let mut y = body.y - scroll_y;
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
+        let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
+
+        if !snap.gauges.is_empty() {
+            self.text.emit_text(&mut inner, "Шкалы", UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(11.5)), bronze, false);
+            y += s.px(18.0);
+            for g in &snap.gauges {
+                self.text.emit_text(&mut inner, &g.name_ru, UiRect::new(body.x, y, body.w - s.px(48.0), 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+                self.text.emit_text(&mut inner, &format_clean(g.value_raw), UiRect::new(body.x + body.w - s.px(40.0), y, s.px(36.0), 0.0), (FontRole::Mono, s.px(11.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                y += s.px(18.0);
+            }
+            y += s.px(4.0);
+        }
+
+        self.text.emit_text(&mut inner, &format!("Провинции ({})", snap.provinces.len()), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(11.5)), bronze, false);
+        y += s.px(18.0);
+        for p in &snap.provinces {
+            let br = UiRect::new(body.x, y, body.w - s.px(8.0), s.px(24.0));
+            let sel = snap.selected_province.as_ref().is_some_and(|sp| sp.id == p.id);
+            self.emit_button(&mut inner, &format!("out_prov_{}", p.id), br, (&format!("{} • {}", p.name, format_compact_pop(p.population)), 11.0), (true, sel), (Some(UiAction::FocusProvince { id: p.id, x: p.center_x, z: p.center_z }), None));
+            y += s.px(26.0);
+        }
+
+        let content_h = (y + scroll_y - body.y).max(0.0);
+        let max_scroll = (content_h - body.h).max(0.0);
+        self.input.scroll_regions.push((scroll_id, body, max_scroll));
+        if max_scroll > 1.0 {
+            let sb = UiRect::new(body.x + body.w - s.px(5.0), body.y, s.px(4.0), body.h);
+            out.push(UiPrimitive::sdf_panel(sb, ColorRgba::from_rgba8(12, 16, 20, 255), ColorRgba::from_rgba8(12, 16, 20, 255), ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
+            let th = (body.h * (body.h / content_h)).max(s.px(20.0));
+            let ty = body.y + (scroll_y / max_scroll) * (body.h - th);
+            out.push(UiPrimitive::sdf_panel(UiRect::new(sb.x, ty, sb.w, th), bronze, bronze, ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
+        }
+
+        batches.push(UiDrawBatch {
+            scissor: Some([body.x.max(0.0) as u32, body.y.max(0.0) as u32, body.w.max(1.0) as u32, body.h.max(1.0) as u32]),
+            primitives: inner,
+        });
+    }
+
+    fn draw_map_controls(&mut self, out: &mut Vec<UiPrimitive>, b: &LayoutBoundsReport, snap: &UiSnapshot) {
+        let s = self.scale;
+        let mr = b.map_controls;
+        self.emit_panel(out, mr, false);
+
+        self.text.emit_text(out, "Режимы карты и время", UiRect::new(mr.x + s.px(10.0), mr.y + s.px(7.0), mr.w - s.px(20.0), 0.0), (FontRole::Display, s.px(12.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+
+        let row1_y = mr.y + s.px(28.0);
+        let modes = [(0u8, "Ландшафт", 70.0f32), (1, "Смешанный", 78.0), (2, "Политика", 68.0)];
+        let mut x = mr.x + s.px(8.0);
+        for (m, lbl, bw) in modes {
+            let bw_s = s.px(bw);
+            self.emit_button(out, &format!("map_mode_{m}"), UiRect::new(x, row1_y, bw_s, s.px(24.0)), (lbl, 10.5), (true, snap.map_mode == m), (Some(UiAction::SetMapMode(m)), None));
+            x += bw_s + s.px(4.0);
+        }
+        self.emit_button(out, "map_paper", UiRect::new(x, row1_y, s.px(56.0), s.px(24.0)), (if snap.paper_mode { "Бумага" } else { "3D" }, 10.5), (true, snap.paper_mode), (Some(UiAction::TogglePaperMode), None));
+
+        let row2_y = mr.y + s.px(58.0);
+        let presets = [(0u8, "Утро"), (1, "День"), (2, "Закат"), (3, "Ночь")];
+        let mut tx = mr.x + s.px(8.0);
+        for (idx, lbl) in presets {
+            let bw_s = s.px(54.0);
+            self.emit_button(out, &format!("time_preset_{idx}"), UiRect::new(tx, row2_y, bw_s, s.px(22.0)), (lbl, 10.5), (true, snap.lighting_preset == idx), (Some(UiAction::SetTimePreset(idx)), None));
+            tx += bw_s + s.px(4.0);
+        }
+        if let Some((cid, cx, cz)) = snap.capital_pos {
+            self.emit_button(out, "focus_capital", UiRect::new(tx, row2_y, s.px(56.0), s.px(22.0)), ("Столица", 10.0), (true, false), (Some(UiAction::FocusProvince { id: cid, x: cx, z: cz }), None));
+        }
+    }
+
+    fn draw_province_card(
+        &mut self,
+        out: &mut Vec<UiPrimitive>,
+        batches: &mut Vec<UiDrawBatch>,
+        pr: UiRect,
+        sel: &crate::snapshot::UiProvince,
+    ) {
+        let s = self.scale;
+        self.emit_panel(out, pr, false);
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
+        let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
+        let sec = self.style_color("text_secondary", ColorRgba::from_rgba8(169, 164, 151, 255));
+        let jade = self.style_color("jade", ColorRgba::from_rgba8(92, 194, 138, 255));
+
+        let hdr = UiRect::new(pr.x + s.px(4.0), pr.y + s.px(4.0), pr.w - s.px(8.0), s.px(44.0));
+        if sel.is_sea {
+            self.emit_header(out, hdr, &sel.name, 15.0);
+        } else {
+            self.emit_header(out, hdr, "", 15.0);
+            out.push(UiPrimitive::coat_of_arms(UiRect::new(hdr.x + s.px(10.0), hdr.y + s.px(7.0), s.px(26.0), s.px(30.0)), sel.owner, sel.owner_color, false));
+            self.text.emit_text(
+                out,
+                &sel.name,
+                UiRect::new(hdr.x + s.px(44.0), hdr.y + s.px(13.0), hdr.w - s.px(76.0), 0.0),
+                (FontRole::Display, s.px(15.0)),
+                ivory,
+                true,
+            );
+        }
+        let close_r = UiRect::new(hdr.x + hdr.w - s.px(26.0), hdr.y + s.px(10.0), s.px(20.0), s.px(20.0));
+        self.emit_button(out, "prov_close", close_r, ("", 11.0), (true, false), (Some(UiAction::ClearSelectedProvince), None));
+        self.emit_close_x(out, close_r, ivory);
+
+        if sel.is_sea {
+            self.text.emit_text(out, "Морская акватория. Судоходство и флот.", UiRect::new(pr.x + s.px(12.0), hdr.y + hdr.h + s.px(12.0), pr.w - s.px(24.0), 0.0), (FontRole::Ui, s.px(12.0)), ColorRgba::from_rgba8(94, 158, 214, 255), false);
+            return;
+        }
+
+        let body = UiRect::new(pr.x + s.px(10.0), hdr.y + hdr.h + s.px(6.0), pr.w - s.px(20.0), pr.h - hdr.h - s.px(14.0));
+        let mut inner = Vec::new();
+        let mut y = body.y;
+        self.text.emit_text(&mut inner, &format!("{} • {} • Налог: {} • Нас.: {}", sel.owner_name, sel.terrain_ru, format_clean(sel.tax_raw), format_compact_pop(sel.population)), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+        y += s.px(20.0);
+
+        if let (Some(rgo), Some(rgo_icon)) = (&sel.rgo_label, &sel.rgo_icon) {
+            inner.push(UiPrimitive::sprite(UiRect::new(body.x, y, s.px(24.0), s.px(24.0)), rgo_icon.clone(), ColorRgba::WHITE, false));
+            self.text.emit_text(&mut inner, &format!("RGO: {rgo}"), UiRect::new(body.x + s.px(28.0), y + s.px(4.0), body.w - s.px(32.0), 0.0), (FontRole::Ui, s.px(11.5)), jade, false);
+            y += s.px(28.0);
+        }
+
+        self.text.emit_text(&mut inner, "Слоты зданий", UiRect::new(body.x, y, body.w, 0.0), (FontRole::Display, s.px(13.0)), ivory, false);
+        y += s.px(20.0);
+        for b in &sel.buildings {
+            let bh = s.px(48.0);
+            let br = UiRect::new(body.x, y, body.w, bh);
+            inner.push(UiPrimitive::sdf_panel(br, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+            inner.push(UiPrimitive::sprite(UiRect::new(br.x + s.px(6.0), br.y + s.px(7.0), s.px(34.0), s.px(34.0)), b.icon_path.clone(), ColorRgba::WHITE, false));
+            self.text.emit_text(&mut inner, &b.name_ru, UiRect::new(br.x + s.px(46.0), br.y + s.px(6.0), br.w - s.px(130.0), 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
+            self.text.emit_text(&mut inner, &b.cost_summary, UiRect::new(br.x + s.px(46.0), br.y + s.px(25.0), br.w - s.px(130.0), 0.0), (FontRole::Ui, s.px(10.5)), sec, false);
+
+            // Пипсы уровня ●/○.
+            let max_pips = b.max_level.min(5) as usize;
+            for pi in 0..max_pips {
+                let px_c = br.x + br.w - s.px(72.0) + pi as f32 * s.px(11.0);
+                let fill = if pi < b.level as usize { ColorRgba::from_rgba8(223, 194, 134, 255) } else { ColorRgba::from_rgba8(32, 40, 46, 255) };
+                inner.push(UiPrimitive::sdf_panel(UiRect::new(px_c, br.y + s.px(8.0), s.px(8.0), s.px(8.0)), fill, fill, bronze, s.stroke_px(1.0)).with_style(s.px(4.0), false, 0.0));
+            }
+
+            let plus_r = UiRect::new(br.x + br.w - s.px(56.0), br.y + s.px(22.0), s.px(24.0), s.px(20.0));
+            let minus_r = UiRect::new(br.x + br.w - s.px(28.0), br.y + s.px(22.0), s.px(24.0), s.px(20.0));
+            self.emit_button(&mut inner, &format!("bld_plus_{}", b.building_id), plus_r, ("+", 12.0), (b.can_build && b.level < b.max_level, false), (Some(UiAction::BuildBuilding { country_id: sel.owner, province_id: sel.id as u32, building_id: b.building_id }), None));
+            self.emit_button(&mut inner, &format!("bld_minus_{}", b.building_id), minus_r, ("−", 12.0), (b.level > 0, false), (Some(UiAction::DemolishBuilding { country_id: sel.owner, province_id: sel.id as u32, building_id: b.building_id }), None));
+            y += bh + s.px(4.0);
+        }
+
+        batches.push(UiDrawBatch {
+            scissor: Some([body.x.max(0.0) as u32, body.y.max(0.0) as u32, body.w.max(1.0) as u32, body.h.max(1.0) as u32]),
+            primitives: inner,
+        });
+    }
+
+    fn draw_country_picker(&mut self, out: &mut Vec<UiPrimitive>, _b: &LayoutBoundsReport, snap: &UiSnapshot) {
+        let s = self.scale;
+        let pr = UiRect::new(s.px(10.0), s.px(94.0), s.px(260.0), s.px(46.0 + snap.countries.len() as f32 * 32.0));
+        self.emit_panel(out, pr, false);
+        let hdr = UiRect::new(pr.x + s.px(4.0), pr.y + s.px(4.0), pr.w - s.px(8.0), s.px(32.0));
+        self.emit_header(out, hdr, "Выбор державы", 14.0);
+        let cr = UiRect::new(hdr.x + hdr.w - s.px(24.0), hdr.y + s.px(5.0), s.px(20.0), s.px(20.0));
+        self.emit_button(out, "cmd:close_country_picker", cr, ("", 11.0), (true, false), (None, None));
+        self.emit_close_x(out, cr, ColorRgba::IVORY);
+
+        let mut y = hdr.y + hdr.h + s.px(6.0);
+        for c in &snap.countries {
+            let br = UiRect::new(pr.x + s.px(38.0), y, pr.w - s.px(48.0), s.px(26.0));
+            out.push(UiPrimitive::coat_of_arms(UiRect::new(pr.x + s.px(10.0), y, s.px(22.0), s.px(26.0)), c.owner_id, c.color, false));
+            self.emit_button(out, &format!("pick_c_{}", c.owner_id), br, (&c.name_ru, 12.0), (true, c.owner_id == snap.country_id), (Some(UiAction::SelectPlayerCountry(c.owner_id)), None));
+            y += s.px(30.0);
+        }
+    }
+
+    fn draw_tooltip(&mut self, out: &mut Vec<UiPrimitive>, snap: &UiSnapshot) {
+        let Some(target) = self.input.active_tooltip.clone() else { return };
+        let s = self.scale;
+        let mut lines: Vec<(String, String, ColorRgba)> = Vec::new();
+        let title: String;
+        let ivory = ColorRgba::IVORY;
+        let jade = ColorRgba::from_rgba8(92, 194, 138, 255);
+        let ruby = ColorRgba::from_rgba8(212, 91, 91, 255);
+        let gold = ColorRgba::from_rgba8(223, 194, 134, 255);
+
+        match target {
+            TooltipTarget::Treasury => {
+                title = "Казна державы".to_string();
+                lines.push(("Текущий запас".to_string(), format_clean(snap.treasury_raw), gold));
+                lines.push(("Налоги/мес".to_string(), format_signed_clean(snap.monthly_tax_income_raw), jade));
+                lines.push(("Содержание/мес".to_string(), format_signed_clean(-snap.monthly_upkeep_raw), if snap.monthly_upkeep_raw > 0 { ruby } else { ivory }));
+                lines.push(("Итого/мес".to_string(), format_signed_clean(snap.net_treasury_delta_raw), if snap.net_treasury_delta_raw >= 0 { jade } else { ruby }));
+            }
+            TooltipTarget::Population => {
+                title = "Население державы".to_string();
+                lines.push(("Всего жителей".to_string(), format!("{}", snap.total_population), ivory));
+                lines.push(("Модификатор роста".to_string(), format_signed_percent(snap.pop_growth_mult_raw), jade));
+            }
+            TooltipTarget::Good(idx) => {
+                let Some(g) = snap.goods.get(idx) else { return };
+                title = g.name_ru.clone();
+                lines.push(("На складе".to_string(), format_clean(g.amount_raw), gold));
+                lines.push(("+ Добыча (RGO)".to_string(), format_signed_clean(g.from_rgo_raw), jade));
+                lines.push(("+ Здания".to_string(), format_signed_clean(g.from_buildings_raw), jade));
+                lines.push(("− Здания".to_string(), format_signed_clean(-g.to_buildings_raw), if g.to_buildings_raw > 0 { ruby } else { ivory }));
+                lines.push(("− Попы".to_string(), format_signed_clean(-g.to_pops_raw), if g.to_pops_raw > 0 { ruby } else { ivory }));
+                lines.push(("Итого баланс/м".to_string(), format_signed_clean(g.net_delta_raw), if g.net_delta_raw >= 0 { jade } else { ruby }));
+            }
+            TooltipTarget::Gauge(idx) => {
+                let Some(g) = snap.gauges.get(idx) else { return };
+                title = g.name_ru.clone();
+                lines.push(("Значение".to_string(), format!("{} / {}", format_clean(g.value_raw), format_clean(g.max_raw)), gold));
+                lines.push(("Итоговый дрейф/м".to_string(), format_signed_clean(g.total_drift_raw), if g.total_drift_raw >= 0 { jade } else { ruby }));
+                for t in &g.thresholds {
+                    let prefix = if t.is_active { "▶ " } else { "" };
+                    lines.push((format!("{prefix}{}", t.name_ru), format!("{}..{}", format_clean(t.min_raw), format_clean(t.max_raw)), if t.is_active { gold } else { ivory }));
+                }
+            }
+            TooltipTarget::Alert(idx) => {
+                let Some(a) = snap.alerts.get(idx) else { return };
+                title = a.title.clone();
+                lines.push((a.detail.clone(), String::new(), ivory));
+            }
+            TooltipTarget::Decree(idx) => {
+                let Some(d) = snap.decrees.get(idx) else { return };
+                title = d.label_ru.clone();
+                lines.push(("Статус".to_string(), if d.can_trigger { "Готово".to_string() } else { d.disabled_reason.clone().unwrap_or_default() }, gold));
+            }
+            TooltipTarget::Simple(t, d) => {
+                title = t;
+                lines.push((d, String::new(), ivory));
+            }
+        }
+
+        let tw = s.px(268.0);
+        let th = s.px(44.0 + lines.len() as f32 * 20.0);
+        let tx = (self.input.cursor_x + s.px(14.0)).min(s.viewport_w - tw - s.px(8.0)).max(s.px(8.0));
+        let ty = (self.input.cursor_y + s.px(16.0)).min(s.viewport_h - th - s.px(8.0)).max(s.px(8.0));
+        let tr = UiRect::new(tx, ty, tw, th);
+
+        self.emit_panel(out, tr, false);
+        self.text.emit_text(out, &title, UiRect::new(tr.x + s.px(10.0), tr.y + s.px(8.0), tw - s.px(20.0), 0.0), (FontRole::Display, s.px(14.0)), gold, true);
+        out.push(UiPrimitive::slice_3h(UiRect::new(tr.x + s.px(8.0), tr.y + s.px(28.0), tw - s.px(16.0), s.px(10.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
+
+        for (i, (k, v, vc)) in lines.iter().enumerate() {
+            let ly = tr.y + s.px(42.0 + i as f32 * 20.0);
+            self.text.emit_text(out, k, UiRect::new(tr.x + s.px(10.0), ly, tw - s.px(86.0), 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+            if !v.is_empty() {
+                self.text.emit_text(out, v, UiRect::new(tr.x + tw - s.px(74.0), ly, s.px(66.0), 0.0), (FontRole::Mono, s.px(11.5)), *vc, false);
+            }
+        }
+    }
+}
+
+fn parse_internal_cmd(id: &str) -> Option<InternalUiCmd> {
+    if let Some(rest) = id.strip_prefix("cmd:toggle_tab:") {
+        let tab = match rest {
+            "country" => UiDrawerTab::Country,
+            "mechanics" => UiDrawerTab::Mechanics,
+            "economy" => UiDrawerTab::Economy,
+            "population" => UiDrawerTab::Population,
+            "journal" => UiDrawerTab::Journal,
+            _ => return None,
+        };
+        return Some(InternalUiCmd::ToggleTab(tab));
+    }
+    if let Some(rest) = id.strip_prefix("cmd:open_tab:") {
+        let key = rest.split(':').next()?;
+        let tab = match key {
+            "country" => UiDrawerTab::Country,
+            "mechanics" => UiDrawerTab::Mechanics,
+            "economy" | "economy_more" => UiDrawerTab::Economy,
+            "population" => UiDrawerTab::Population,
+            "journal" => UiDrawerTab::Journal,
+            _ => return None,
+        };
+        return Some(InternalUiCmd::OpenTab(tab));
+    }
+    match id {
+        "cmd:close_drawer" => Some(InternalUiCmd::CloseDrawer),
+        "cmd:toggle_country_picker" => Some(InternalUiCmd::ToggleCountryPicker),
+        "cmd:close_country_picker" => Some(InternalUiCmd::CloseCountryPicker),
+        "cmd:toggle_outliner" => Some(InternalUiCmd::ToggleOutliner),
+        _ => None,
+    }
+}

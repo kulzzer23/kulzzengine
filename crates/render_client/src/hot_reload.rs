@@ -49,6 +49,17 @@ impl HotReloadWatcher {
             watched_base = true;
         }
 
+        for sub in ["gui", "gfx/ui"] {
+            let sub_dir = base_root.join(sub);
+            if sub_dir.is_dir() {
+                if let Err(err) = watcher.watch(&sub_dir, RecursiveMode::Recursive) {
+                    tracing::warn!("Hot-reload watch skipped for {}: {err}", sub_dir.display());
+                } else {
+                    watched_base = true;
+                }
+            }
+        }
+
         if let Some(norm_map) = normalize_rel_path(entry_map)
             && !norm_map.is_empty()
         {

@@ -5,6 +5,7 @@ members = [
     "crates/vfs_parser",
     "crates/net_lockstep",
     "crates/editor_ui",
+    "crates/game_ui",
     "crates/render_client",
     "crates/sim_observer",
 ]
@@ -19,6 +20,7 @@ core_sim = { path = "crates/core_sim" }
 vfs_parser = { path = "crates/vfs_parser" }
 net_lockstep = { path = "crates/net_lockstep" }
 editor_ui = { path = "crates/editor_ui" }
+game_ui = { path = "crates/game_ui" }
 
 wgpu = "30"
 egui = { version = "0.38.1", features = ["default_fonts"] }

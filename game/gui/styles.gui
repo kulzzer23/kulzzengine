@@ -1,0 +1,61 @@
+# Палитра и стили Grand Strategy UI (Jomini-like .gui)
+
+color slate_deep = "#12191C"
+color slate_mid = "#172025"
+color slate_light = "#1E2A30"
+color bronze_mid = "#B08B4F"
+color bronze_bright = "#DFC286"
+color bronze_dim = "#755A31"
+color steel_dark = "#4A5258"
+color turquoise = "#3C8B84"
+color turquoise_bright = "#59ABA2"
+color jade = "#5CC28A"
+color ruby = "#D45B5B"
+color amber = "#DDA148"
+color ivory = "#ECE4D2"
+color text_secondary = "#A9A497"
+
+style paradox_panel {
+    bg_grad_top = slate_mid
+    bg_grad_bottom = slate_deep
+    bg_tex = "gfx/ui/bg_slate.png"
+    bg_tile_px = 380
+    border_width = 1.5
+    border_color = bronze_mid
+    bevel = true
+    shadow = 4
+    radius = 2
+}
+
+style ornate_header {
+    frame_3slice = "gfx/ui/frames/header_banner.png"
+    font = display
+    font_size = 16
+    text_color = ivory
+    text_shadow = true
+}
+
+style brass_button {
+    bg_grad_top = "#263036"
+    bg_grad_bottom = "#182025"
+    border_width = 1
+    border_color = bronze_dim
+    bevel = true
+    radius = 2
+    font = ui
+    font_size = 12
+    text_color = ivory
+}
+
+style gauge_bar {
+    bg_color = "#0C1014"
+    border_width = 1
+    border_color = bronze_mid
+    radius = 1
+}
+
+style bronze_scrollbar {
+    width = 5
+    bg_color = bronze_mid
+    radius = 2
+}

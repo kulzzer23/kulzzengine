@@ -1,6 +1,7 @@
 use crate::camera::{StrategyCamera, ViewportRect};
 use crate::map_gpu::MapGpu;
 use crate::session::EngineSession;
+use crate::ui_gpu::UiGpuRenderer;
 use glam::Vec2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,6 +18,7 @@ struct GpuState {
     config: wgpu::SurfaceConfiguration,
     depth_view: wgpu::TextureView,
     map_gpu: MapGpu,
+    ui_gpu: UiGpuRenderer,
     #[cfg(feature = "editor")]
     egui_state: egui_winit::State,
     #[cfg(feature = "editor")]
@@ -40,10 +42,11 @@ pub struct App {
     start_instant: Instant,
     /// Активный прямоугольник 3D-вьюпорта в **физических** пикселях surface.
     viewport_px: Option<ViewportRect>,
+    is_player_mode: bool,
+    game_ui: game_ui::GameUiEngine,
+    ctrl_held: bool,
     #[cfg(feature = "editor")]
     editor_workspace: editor_ui::EditorWorkspace,
-    #[cfg(feature = "editor")]
-    ctrl_held: bool,
     #[cfg(feature = "editor")]
     shift_held: bool,
     #[cfg(feature = "editor")]
@@ -59,16 +62,34 @@ impl App {
         Self::new_with_options(session, false)
     }
 
-    pub fn new_with_options(session: EngineSession, _start_in_player_mode: bool) -> Self {
+    pub fn new_with_options(session: EngineSession, start_in_player_mode: bool) -> Self {
         let map_w = session.map.width;
         let map_h = session.map.height;
         let now = Instant::now();
+        let docs = match session.load_gui_documents() {
+            Ok(d) => d,
+            Err(err) => {
+                tracing::error!("GUI parse error on startup: {err}");
+                game_ui::GuiDocumentSet::default()
+            }
+        };
+        let sys_fonts = load_system_fonts_for_game_ui();
+        let font_refs: Vec<(&str, Vec<u8>)> = sys_fonts
+            .iter()
+            .map(|(n, b)| (n.as_str(), b.clone()))
+            .collect();
+        let game_ui = game_ui::GameUiEngine::new(docs, &font_refs);
+
         #[cfg(feature = "editor")]
-        let mut editor_workspace = editor_ui::EditorWorkspace::new();
+        let is_player_mode = start_in_player_mode;
+        #[cfg(not(feature = "editor"))]
+        let is_player_mode = {
+            let _ = start_in_player_mode;
+            true
+        };
+
         #[cfg(feature = "editor")]
-        if _start_in_player_mode {
-            editor_workspace.ui_mode = editor_ui::UiMode::Player;
-        }
+        let editor_workspace = editor_ui::EditorWorkspace::new();
         Self {
             session,
             camera: StrategyCamera::new(16.0 / 9.0, map_w, map_h),
@@ -85,10 +106,11 @@ impl App {
             last_frame_instant: now,
             start_instant: now,
             viewport_px: None,
+            is_player_mode,
+            game_ui,
+            ctrl_held: false,
             #[cfg(feature = "editor")]
             editor_workspace,
-            #[cfg(feature = "editor")]
-            ctrl_held: false,
             #[cfg(feature = "editor")]
             shift_held: false,
             #[cfg(feature = "editor")]
@@ -197,6 +219,14 @@ impl App {
         self.session.style_dirty = false;
         self.camera.aspect = config.width as f32 / config.height.max(1) as f32;
 
+        let ui_gpu = UiGpuRenderer::new(
+            &device,
+            &queue,
+            format,
+            &self.session.project_dir,
+            &self.game_ui.text,
+        );
+
         #[cfg(feature = "editor")]
         let (egui_state, egui_renderer) = {
             let ctx = egui::Context::default();
@@ -225,6 +255,7 @@ impl App {
             config,
             depth_view,
             map_gpu,
+            ui_gpu,
             #[cfg(feature = "editor")]
             egui_state,
             #[cfg(feature = "editor")]
@@ -245,12 +276,33 @@ impl App {
         #[cfg(feature = "editor")]
         self.session.poll_editor_background();
 
+        if self.session.gui_dirty {
+            self.session.gui_dirty = false;
+            match self.session.load_gui_documents() {
+                Ok(docs) => {
+                    self.game_ui.set_documents(docs);
+                    tracing::info!("GUI hot-reloaded cleanly");
+                }
+                Err(err) => {
+                    tracing::error!("GUI hot-reload syntax error (keeping previous UI): {err}");
+                }
+            }
+        }
+        if self.session.ui_textures_dirty {
+            self.session.ui_textures_dirty = false;
+            if let Some(gpu) = self.gpu.as_mut() {
+                gpu.ui_gpu
+                    .reload_disk_textures(&gpu.device, &gpu.queue, &self.session.project_dir);
+            }
+        }
+
         // Плавное инертное обновление камеры (WASD/стрелки + зум + остаточная скорость СКМ).
         #[cfg(feature = "editor")]
-        let kb_blocked = self
-            .gpu
-            .as_ref()
-            .is_some_and(|gpu| gpu.egui_state.egui_ctx().text_edit_focused());
+        let kb_blocked = !self.is_player_mode
+            && self
+                .gpu
+                .as_ref()
+                .is_some_and(|gpu| gpu.egui_state.egui_ctx().text_edit_focused());
         #[cfg(not(feature = "editor"))]
         let kb_blocked = false;
         let input_dir = if !kb_blocked && self.viewport_px.is_some() {
@@ -269,55 +321,97 @@ impl App {
             return;
         };
 
-        // Сначала выполняем layout `egui`, чтобы получить точный `viewport_rect`
-        // текущего кадра без лага в 1 кадр при ресайзе панелей и переключении вкладок.
         #[cfg(feature = "editor")]
-        let (mut full_output, vp_opt) = {
-            let raw_input = gpu.egui_state.take_egui_input(window);
-            let snapshot = self.session.snapshot();
-            self.session.refresh_ui_caches_if_needed();
-            let provinces = self.session.cached_province_grid_rows();
-            let countries = self.session.cached_country_choices();
-            let dirty_entries = self.session.dirty_summary_rows();
-            let map_painter = self.session.map_painter_snapshot();
-            let player_country = self.session.cached_player_country();
-            let mut editor_out = editor_ui::EditorOutput::default();
-            let full_output = gpu.egui_state.egui_ctx().run_ui(raw_input, |ui| {
-                let data = editor_ui::EditorFrameData {
-                    inspector: &snapshot,
-                    catalog: &self.session.catalog,
-                    diagnostics: &self.session.diagnostics,
-                    catalog_revision: self.session.catalog.revision.0,
-                    provinces,
-                    countries,
-                    dirty_entries: &dirty_entries,
-                    pending_autosaves: &self.session.pending_autosaves,
-                    status_banner: self.session.status_banner.as_deref(),
-                    map_painter: &map_painter,
-                    player_country,
-                };
-                editor_out = self.editor_workspace.draw(ui, &data);
-            });
-            if let Some((cx, cz)) = self.session.apply_editor_actions(editor_out.actions) {
+        let mut egui_output_opt: Option<egui::FullOutput> = None;
+        let mut game_ui_draw_list: Option<game_ui::UiDrawList> = None;
+        let vp_opt: Option<ViewportRect>;
+
+        if self.is_player_mode {
+            vp_opt = if gpu.config.width >= 1 && gpu.config.height >= 1 {
+                Some(ViewportRect::full(
+                    gpu.config.width as f32,
+                    gpu.config.height as f32,
+                ))
+            } else {
+                None
+            };
+            #[cfg(feature = "editor")]
+            let os_scale = window.scale_factor() as f32;
+            #[cfg(not(feature = "editor"))]
+            let os_scale = self
+                .window
+                .as_ref()
+                .map(|w| w.scale_factor() as f32)
+                .unwrap_or(1.0);
+
+            let (draw_list, ui_actions) = {
+                let snap = self.session.game_ui_snapshot();
+                self.game_ui.update_and_draw(
+                    gpu.config.width,
+                    gpu.config.height,
+                    os_scale,
+                    snap,
+                    dt,
+                )
+            };
+            let (focus_opt, switch_to_editor) = self.session.apply_game_ui_actions(ui_actions);
+            if let Some((cx, cz)) = focus_opt {
                 self.camera.focus_on(cx, cz);
             }
-            let ppp = full_output.pixels_per_point.max(0.5);
-            self.last_pixels_per_point = ppp;
-            let clamped = editor_out
-                .viewport_rect
-                .and_then(|r| clamp_viewport_rect(r, ppp, gpu.config.width, gpu.config.height));
-            (full_output, clamped)
-        };
-
-        #[cfg(not(feature = "editor"))]
-        let vp_opt = if gpu.config.width >= 1 && gpu.config.height >= 1 {
-            Some(ViewportRect::full(
-                gpu.config.width as f32,
-                gpu.config.height as f32,
-            ))
+            #[cfg(feature = "editor")]
+            if switch_to_editor {
+                self.is_player_mode = false;
+            }
+            #[cfg(not(feature = "editor"))]
+            let _ = switch_to_editor;
+            game_ui_draw_list = Some(draw_list);
         } else {
-            None
-        };
+            #[cfg(feature = "editor")]
+            {
+                let raw_input = gpu.egui_state.take_egui_input(window);
+                let snapshot = self.session.snapshot();
+                self.session.refresh_ui_caches_if_needed();
+                let provinces = self.session.cached_province_grid_rows();
+                let countries = self.session.cached_country_choices();
+                let dirty_entries = self.session.dirty_summary_rows();
+                let map_painter = self.session.map_painter_snapshot();
+                let player_country = self.session.cached_player_country();
+                let mut editor_out = editor_ui::EditorOutput::default();
+                let full_output = gpu.egui_state.egui_ctx().run_ui(raw_input, |ui| {
+                    let data = editor_ui::EditorFrameData {
+                        inspector: &snapshot,
+                        catalog: &self.session.catalog,
+                        diagnostics: &self.session.diagnostics,
+                        catalog_revision: self.session.catalog.revision.0,
+                        provinces,
+                        countries,
+                        dirty_entries: &dirty_entries,
+                        pending_autosaves: &self.session.pending_autosaves,
+                        status_banner: self.session.status_banner.as_deref(),
+                        map_painter: &map_painter,
+                        player_country,
+                    };
+                    editor_out = self.editor_workspace.draw(ui, &data);
+                });
+                if self.editor_workspace.ui_mode == editor_ui::UiMode::Player {
+                    self.is_player_mode = true;
+                    self.editor_workspace.ui_mode = editor_ui::UiMode::Editor;
+                }
+                if let Some((cx, cz)) = self.session.apply_editor_actions(editor_out.actions) {
+                    self.camera.focus_on(cx, cz);
+                }
+                let ppp = full_output.pixels_per_point.max(0.5);
+                self.last_pixels_per_point = ppp;
+                vp_opt = editor_out
+                    .viewport_rect
+                    .and_then(|r| clamp_viewport_rect(r, ppp, gpu.config.width, gpu.config.height));
+                egui_output_opt = Some(full_output);
+            }
+            #[cfg(not(feature = "editor"))]
+            {
+                vp_opt = None;
+            }
+        }
 
         self.viewport_px = vp_opt;
         if let Some(vp) = vp_opt {
@@ -387,9 +481,7 @@ impl App {
                 crate::map_painter::PaintTool::ProvincePixels => [1.0, 0.45, 0.35, 0.92],
                 crate::map_painter::PaintTool::Select => [0.0, 0.0, 0.0, 0.0],
             };
-            let center = if self.editor_workspace.ui_mode == editor_ui::UiMode::Editor
-                && self.session.brush.tool.is_brush()
-            {
+            let center = if !self.is_player_mode && self.session.brush.tool.is_brush() {
                 self.session.brush_world_pos
             } else {
                 None
@@ -423,14 +515,18 @@ impl App {
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
                 gpu.surface.configure(&gpu.device, &gpu.config);
                 #[cfg(feature = "editor")]
-                full_output.textures_delta.clear();
+                if let Some(mut full_output) = egui_output_opt.take() {
+                    full_output.textures_delta.clear();
+                }
                 return;
             }
             wgpu::CurrentSurfaceTexture::Timeout
             | wgpu::CurrentSurfaceTexture::Occluded
             | wgpu::CurrentSurfaceTexture::Validation => {
                 #[cfg(feature = "editor")]
-                full_output.textures_delta.clear();
+                if let Some(mut full_output) = egui_output_opt.take() {
+                    full_output.textures_delta.clear();
+                }
                 return;
             }
         };
@@ -623,8 +719,19 @@ impl App {
             }
         }
 
+        if let Some(draw_list) = game_ui_draw_list.as_ref() {
+            gpu.ui_gpu.prepare_and_render(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                &view,
+                [gpu.config.width, gpu.config.height],
+                (draw_list, &self.game_ui.text),
+            );
+        }
+
         #[cfg(feature = "editor")]
-        {
+        if let Some(mut full_output) = egui_output_opt {
             gpu.egui_state
                 .handle_platform_output(window, full_output.platform_output);
             let tris = gpu
@@ -710,34 +817,35 @@ impl ApplicationHandler for App {
         event: WindowEvent,
     ) {
         #[cfg(feature = "editor")]
-        let (overlay_blocks_ptr, egui_text_focused) = {
-            if let (Some(win), Some(gpu)) = (self.window.as_ref(), self.gpu.as_mut()) {
-                let _ = gpu.egui_state.on_window_event(win, &event);
-                let ctx = gpu.egui_state.egui_ctx();
-                let logical_pos = egui::pos2(
-                    self.cursor_pos.x / self.last_pixels_per_point,
-                    self.cursor_pos.y / self.last_pixels_per_point,
-                );
-                // Внутри `viewport_px` (вкладка `Карта`) виджетов нет; блокируем карту только если
-                // `egui` активно тянет виджет/сплиттер или над курсором открыт диалог/выпадающий список.
-                let over_overlay_layer = ctx.layer_id_at(logical_pos).is_some_and(|layer| {
-                    matches!(
-                        layer.order,
-                        egui::Order::Middle
-                            | egui::Order::Foreground
-                            | egui::Order::Tooltip
-                            | egui::Order::Debug
-                    )
-                });
-                let using_ptr = ctx.egui_is_using_pointer();
-                let text_focused = ctx.text_edit_focused();
-                (using_ptr || over_overlay_layer, text_focused)
-            } else {
-                (false, false)
-            }
+        let (overlay_blocks_ptr, egui_text_focused) = if self.is_player_mode {
+            (self.game_ui.input.hit_test(self.cursor_pos.x, self.cursor_pos.y), false)
+        } else if let (Some(win), Some(gpu)) = (self.window.as_ref(), self.gpu.as_mut()) {
+            let _ = gpu.egui_state.on_window_event(win, &event);
+            let ctx = gpu.egui_state.egui_ctx();
+            let logical_pos = egui::pos2(
+                self.cursor_pos.x / self.last_pixels_per_point,
+                self.cursor_pos.y / self.last_pixels_per_point,
+            );
+            let over_overlay_layer = ctx.layer_id_at(logical_pos).is_some_and(|layer| {
+                matches!(
+                    layer.order,
+                    egui::Order::Middle
+                        | egui::Order::Foreground
+                        | egui::Order::Tooltip
+                        | egui::Order::Debug
+                )
+            });
+            let using_ptr = ctx.egui_is_using_pointer();
+            let text_focused = ctx.text_edit_focused();
+            (using_ptr || over_overlay_layer, text_focused)
+        } else {
+            (false, false)
         };
         #[cfg(not(feature = "editor"))]
-        let (overlay_blocks_ptr, egui_text_focused) = (false, false);
+        let (overlay_blocks_ptr, egui_text_focused) = (
+            self.game_ui.input.hit_test(self.cursor_pos.x, self.cursor_pos.y),
+            false,
+        );
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -750,12 +858,12 @@ impl ApplicationHandler for App {
                 }
                 self.clear_pan_keys();
             }
-            WindowEvent::ModifiersChanged(_mods) => {
+            WindowEvent::ModifiersChanged(mods) => {
+                self.ctrl_held = mods.state().control_key();
                 #[cfg(feature = "editor")]
                 {
-                    self.ctrl_held = _mods.state().control_key();
-                    self.shift_held = _mods.state().shift_key();
-                    self.alt_held = _mods.state().alt_key();
+                    self.shift_held = mods.state().shift_key();
+                    self.alt_held = mods.state().alt_key();
                 }
             }
             WindowEvent::Resized(new_size) => {
@@ -770,6 +878,10 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let pos = Vec2::new(position.x as f32, position.y as f32);
+                if self.is_player_mode {
+                    self.game_ui.input.cursor_x = pos.x;
+                    self.game_ui.input.cursor_y = pos.y;
+                }
                 let in_vp = self.viewport_px.is_some_and(|vp| vp.contains(pos));
 
                 // Если перетаскивание СКМ/ПКМ уже началось на карте, не прерываем его!
@@ -827,6 +939,15 @@ impl ApplicationHandler for App {
                         }
                     }
                     MouseButton::Left => {
+                        if self.is_player_mode {
+                            if state == ElementState::Pressed {
+                                self.game_ui.input.mouse_down = true;
+                                self.game_ui.input.mouse_just_pressed = true;
+                            } else {
+                                self.game_ui.input.mouse_down = false;
+                                self.game_ui.input.mouse_just_released = true;
+                            }
+                        }
                         #[cfg(feature = "editor")]
                         if state == ElementState::Released {
                             if self.lmb_painting {
@@ -846,7 +967,7 @@ impl ApplicationHandler for App {
                                 gpu.map_gpu.sea_y,
                             );
                             #[cfg(feature = "editor")]
-                            if self.editor_workspace.ui_mode == editor_ui::UiMode::Editor {
+                            if !self.is_player_mode {
                                 if self.alt_held {
                                     if let Some(xz) = hit_xz {
                                         self.session.apply_eyedropper(xz.x, xz.y);
@@ -869,14 +990,18 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 * 0.05,
+                };
+                if self.is_player_mode && overlay_blocks_ptr {
+                    self.game_ui.input.scroll_delta_y += y;
+                    return;
+                }
                 let in_vp = self
                     .viewport_px
                     .is_some_and(|vp| vp.contains(self.cursor_pos));
                 if in_vp && !overlay_blocks_ptr {
-                    let y = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => y,
-                        MouseScrollDelta::PixelDelta(p) => p.y as f32 * 0.05,
-                    };
                     self.camera.zoom(y);
                 }
             }
@@ -910,9 +1035,26 @@ impl ApplicationHandler for App {
                         self.session.redo_map_stroke();
                         return;
                     }
+                    if pressed && self.is_player_mode && self.ctrl_held {
+                        match code {
+                            KeyCode::Equal | KeyCode::NumpadAdd => {
+                                self.game_ui.adjust_user_scale(0.10);
+                                return;
+                            }
+                            KeyCode::Minus | KeyCode::NumpadSubtract => {
+                                self.game_ui.adjust_user_scale(-0.10);
+                                return;
+                            }
+                            KeyCode::Digit0 | KeyCode::Numpad0 => {
+                                self.game_ui.reset_user_scale();
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
                     #[cfg(feature = "editor")]
                     if pressed && code == KeyCode::F10 && !event.repeat {
-                        self.editor_workspace.toggle_ui_mode();
+                        self.is_player_mode = !self.is_player_mode;
                         if self.lmb_painting {
                             self.lmb_painting = false;
                             self.session.end_brush_stroke();
@@ -1271,6 +1413,32 @@ fn load_player_disk_assets(ctx: &egui::Context, project_dir: &std::path::Path) {
         ribbon_crest,
     };
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("player_ui_disk_assets_v1"), assets));
+}
+
+fn load_system_fonts_for_game_ui() -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let candidates = [
+        ("sans", &[r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\calibri.ttf"][..]),
+        (
+            "display",
+            &[
+                r"C:\Windows\Fonts\palab.ttf",
+                r"C:\Windows\Fonts\georgiab.ttf",
+                r"C:\Windows\Fonts\cambria.ttc",
+                r"C:\Windows\Fonts\timesbd.ttf",
+            ][..],
+        ),
+        ("mono", &[r"C:\Windows\Fonts\consola.ttf", r"C:\Windows\Fonts\lucon.ttf"][..]),
+    ];
+    for (tag, paths) in candidates {
+        for p in paths {
+            if let Ok(bytes) = std::fs::read(p) {
+                out.push((tag.to_string(), bytes));
+                break;
+            }
+        }
+    }
+    out
 }
 
 #[cfg(feature = "editor")]

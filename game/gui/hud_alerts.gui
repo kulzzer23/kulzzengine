@@ -1,0 +1,15 @@
+include "styles.gui"
+
+row {
+    id = "hud_alerts"
+    position = absolute
+    top = 64
+    left = 108
+    gap = 6
+    repeat = alerts
+    button {
+        width = 34
+        height = 36
+        tooltip = "alert"
+    }
+}

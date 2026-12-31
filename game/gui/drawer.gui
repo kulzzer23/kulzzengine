@@ -1,0 +1,33 @@
+include "styles.gui"
+
+row {
+    id = "left_rail_and_drawer"
+    position = absolute
+    top = 106
+    left = 8
+    gap = 8
+    panel {
+        id = "left_rail"
+        style = paradox_panel
+        width = 56
+        padding = 4
+        col {
+            gap = 6
+            button { id = "tab_country" width = 48 height = 48 icon = "gfx/ui/icons/crown.png" on_click = "toggle_tab:country" }
+            button { id = "tab_mechanics" width = 48 height = 48 icon = "gfx/ui/icons/seal.png" on_click = "toggle_tab:mechanics" }
+            button { id = "tab_economy" width = 48 height = 48 icon = "gfx/ui/icons/treasury.png" on_click = "toggle_tab:economy" }
+            button { id = "tab_population" width = 48 height = 48 icon = "gfx/ui/icons/population.png" on_click = "toggle_tab:population" }
+            button { id = "tab_journal" width = 48 height = 48 icon = "gfx/ui/icons/book.png" on_click = "toggle_tab:journal" }
+        }
+    }
+    panel {
+        id = "folio_drawer"
+        style = paradox_panel
+        width = 430
+        col {
+            panel { style = ornate_header height = 38 }
+            divider { frame_3slice = "gfx/ui/frames/divider_ornate.png" height = 14 }
+            scroll { id = "drawer_scroll" overflow = scroll }
+        }
+    }
+}
