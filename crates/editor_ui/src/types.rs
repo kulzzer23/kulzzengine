@@ -29,6 +29,7 @@ pub struct LookDevParams {
     pub water_foam_strength: f32,
     pub water_shallow_alpha: f32,
     pub water_specular_strength: f32,
+    pub water_caustics_sss: f32,
 }
 
 impl Default for LookDevParams {
@@ -48,11 +49,12 @@ impl Default for LookDevParams {
             show_markers: true,
             day_night_enabled: true,
             time_of_day_hours: 10.5,
-            water_wave_strength: 0.55,
-            water_ripple_scale: 1.0,
-            water_foam_strength: 0.65,
-            water_shallow_alpha: 0.60,
-            water_specular_strength: 0.50,
+            water_wave_strength: 0.10,
+            water_ripple_scale: 1.40,
+            water_foam_strength: 0.90,
+            water_shallow_alpha: 0.56,
+            water_specular_strength: 0.85,
+            water_caustics_sss: 0.30,
         }
     }
 }

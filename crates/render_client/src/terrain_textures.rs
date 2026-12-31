@@ -55,9 +55,10 @@ pub struct RenderStyleParams {
     pub water_foam_strength: f32,
     /// Прозрачность/плотность мелководья у самого берега (`0.0..=1.0`).
     pub water_shallow_alpha: f32,
-    /// Сила широкого мягкого блика воды (`0.0..=1.5`).
+    /// Сила широкого и острого блика воды (`0.0..=1.5`).
     pub water_specular_strength: f32,
-    pub _pad_water: f32,
+    /// Интенсивность подводной каустики и просвета гребней SSS (`0.0..=1.5`).
+    pub water_caustics_sss: f32,
 }
 
 impl Default for RenderStyleParams {
@@ -77,12 +78,12 @@ impl Default for RenderStyleParams {
             is_srgb_surface: 0.0,
             night_factor: 0.0,
             twilight_factor: 0.0,
-            water_wave_strength: 0.55,
-            water_ripple_scale: 1.0,
-            water_foam_strength: 0.65,
-            water_shallow_alpha: 0.60,
-            water_specular_strength: 0.50,
-            _pad_water: 0.0,
+            water_wave_strength: 0.10,
+            water_ripple_scale: 1.40,
+            water_foam_strength: 0.90,
+            water_shallow_alpha: 0.56,
+            water_specular_strength: 0.85,
+            water_caustics_sss: 0.30,
         };
         s.apply_time_of_day(10.5);
         s
@@ -161,6 +162,7 @@ impl RenderStyleParams {
             water_foam_strength: self.water_foam_strength,
             water_shallow_alpha: self.water_shallow_alpha,
             water_specular_strength: self.water_specular_strength,
+            water_caustics_sss: self.water_caustics_sss,
         }
     }
 
@@ -180,6 +182,7 @@ impl RenderStyleParams {
         self.water_foam_strength = ld.water_foam_strength.clamp(0.0, 1.5);
         self.water_shallow_alpha = ld.water_shallow_alpha.clamp(0.0, 1.0);
         self.water_specular_strength = ld.water_specular_strength.clamp(0.0, 1.5);
+        self.water_caustics_sss = ld.water_caustics_sss.clamp(0.0, 1.5);
     }
 }
 

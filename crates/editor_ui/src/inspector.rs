@@ -274,6 +274,13 @@ pub fn draw_inspector_panel_contents(
                                 .text("Блик воды"),
                         )
                         .changed();
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut ld.water_caustics_sss, 0.0..=1.5)
+                                .max_decimals(2)
+                                .text("Каустика и SSS"),
+                        )
+                        .changed();
                 });
 
             ui.horizontal_wrapped(|ui| {
