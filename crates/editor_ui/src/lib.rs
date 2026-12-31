@@ -16,8 +16,8 @@ pub use map_painter_panel::draw_map_painter_section;
 pub use types::{
     CountryChoice, DirtySummaryRow, EditorActions, EditorFrameData, EditorOutput,
     EntityPatchRequest, GaugeSnapshot, GoodStockSnapshot, InspectorActions, InspectorSnapshot,
-    LookDevParams, MapHeightModeKind, MapPaintToolKind, MapPainterParams, MapPainterSnapshot,
-    MechanicActionSnapshot, ModifierSummarySnapshot, PopRowSnapshot, ProvinceGridRow,
-    ProvinceSnapshot,
+    LookDevParams, MapBrushShapeKind, MapHeightModeKind, MapPaintToolKind, MapPainterParams,
+    MapPainterSnapshot, MechanicActionSnapshot, ModifierSummarySnapshot, PopRowSnapshot,
+    ProvinceGridRow, ProvinceSnapshot,
 };
 pub use workspace::{EditorTab, EditorWorkspace};

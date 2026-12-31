@@ -1,8 +1,8 @@
 //! Компактная секция **Кисть карты (Map Painter)** внутри правой панели инспектора.
 
 use crate::types::{
-    CountryChoice, EditorActions, MapHeightModeKind, MapPaintToolKind, MapPainterSnapshot,
-    terrain_ru,
+    CountryChoice, EditorActions, MapBrushShapeKind, MapHeightModeKind, MapPaintToolKind,
+    MapPainterSnapshot, terrain_ru,
 };
 
 const BIOMES: [&str; 5] = ["plains", "hills", "mountains", "swamp", "sea"];
@@ -143,9 +143,28 @@ pub fn draw_map_painter_section(
                     changed |= ui
                         .checkbox(&mut params.lock_sea_land, "Не красить море")
                         .changed();
+                    ui.label(
+                        egui::RichText::new(
+                            "Морские провинции не имеют владельца. Чтобы создать остров или пролив, используйте «Биом» (сняв защиту суша↔море) или «Рельеф».",
+                        )
+                        .small()
+                        .color(egui::Color32::from_gray(155)),
+                    );
                 }
                 MapPaintToolKind::Terrain => {
                     ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Форма:");
+                        for shape in MapBrushShapeKind::ALL {
+                            if ui
+                                .selectable_label(params.shape == shape, shape.label_ru())
+                                .clicked()
+                            {
+                                params.shape = shape;
+                                changed = true;
+                            }
+                        }
+                    });
                     ui.horizontal_wrapped(|ui| {
                         ui.label("Биом:");
                         for biome in BIOMES {
@@ -168,8 +187,33 @@ pub fn draw_map_painter_section(
                         )
                         .changed();
                     changed |= ui
+                        .add(
+                            egui::Slider::new(&mut params.hardness, 0.05..=1.0)
+                                .max_decimals(2)
+                                .text("Жёсткость края"),
+                        )
+                        .changed();
+                    if params.shape == MapBrushShapeKind::Scatter {
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut params.strength, 0.05..=1.0)
+                                    .max_decimals(2)
+                                    .text("Плотность брызг"),
+                            )
+                            .changed();
+                    }
+                    changed |= ui
                         .checkbox(&mut params.lock_sea_land, "Защита суша↔море")
                         .changed();
+                    if params.lock_sea_land {
+                        ui.label(
+                            egui::RichText::new(
+                                "Снимите «Защита суша↔море», чтобы рисовать острова на воде и проливы на суше.",
+                            )
+                            .small()
+                            .color(egui::Color32::from_gray(155)),
+                        );
+                    }
                     changed |= ui
                         .checkbox(
                             &mut params.auto_update_province_terrain,
@@ -179,6 +223,18 @@ pub fn draw_map_painter_section(
                 }
                 MapPaintToolKind::Height => {
                     ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Форма:");
+                        for shape in MapBrushShapeKind::ALL {
+                            if ui
+                                .selectable_label(params.shape == shape, shape.label_ru())
+                                .clicked()
+                            {
+                                params.shape = shape;
+                                changed = true;
+                            }
+                        }
+                    });
                     ui.horizontal_wrapped(|ui| {
                         for mode in MapHeightModeKind::ALL {
                             if ui
@@ -198,6 +254,13 @@ pub fn draw_map_painter_section(
                         .changed();
                     changed |= ui
                         .add(
+                            egui::Slider::new(&mut params.hardness, 0.05..=1.0)
+                                .max_decimals(2)
+                                .text("Жёсткость края"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .add(
                             egui::Slider::new(&mut params.strength, 0.01..=1.0)
                                 .max_decimals(2)
                                 .text("Сила"),
@@ -206,6 +269,18 @@ pub fn draw_map_painter_section(
                 }
                 MapPaintToolKind::ProvincePixels => {
                     ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Форма:");
+                        for shape in MapBrushShapeKind::ALL {
+                            if ui
+                                .selectable_label(params.shape == shape, shape.label_ru())
+                                .clicked()
+                            {
+                                params.shape = shape;
+                                changed = true;
+                            }
+                        }
+                    });
                     let cur_prov = snap
                         .province_choices
                         .iter()
@@ -262,6 +337,25 @@ pub fn draw_map_painter_section(
                             actions.create_province = Some(true);
                         }
                     });
+                    if let Some((_, _, is_sea)) = snap
+                        .province_choices
+                        .iter()
+                        .find(|(id, _, _)| *id == params.active_province_id)
+                    {
+                        let toggle_label = if *is_sea {
+                            "Перевести в сушу"
+                        } else {
+                            "Перевести в море"
+                        };
+                        if ui
+                            .button(toggle_label)
+                            .on_hover_text("Меняет статус выбранной провинции и плавно опускает/поднимает рельеф (Ctrl+Z — отменить)")
+                            .clicked()
+                        {
+                            actions.set_province_is_sea =
+                                Some((params.active_province_id, !*is_sea));
+                        }
+                    }
                 }
             }
         });

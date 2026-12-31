@@ -28,6 +28,13 @@ pub fn draw_inspector_panel_contents(
         ui.label(format!("Ландшафт: {}", terrain_ru(&sel.terrain)));
         if sel.is_sea {
             ui.label("Тип: морская провинция");
+            if ui
+                .button("Сделать сухопутной")
+                .on_hover_text("Поднимает остров выше уровня моря, задаёт равнины (Undo: Ctrl+Z)")
+                .clicked()
+            {
+                actions.set_selected_is_sea = Some(false);
+            }
         } else {
             ui.label(format!("Владелец: {} (#{})", sel.owner_name, sel.owner));
             ui.label(format!("Налог: {}", format_fixed(sel.tax_raw)));
@@ -36,9 +43,18 @@ pub fn draw_inspector_panel_contents(
                 format_fixed(sel.country_treasury_raw),
                 format_fixed(sel.country_tax_rate_raw)
             ));
-            if ui.button("Сменить владельца (тест перекраски)").clicked() {
-                actions.cycle_selected_owner = true;
-            }
+            ui.horizontal(|ui| {
+                if ui.button("Сменить владельца").clicked() {
+                    actions.cycle_selected_owner = true;
+                }
+                if ui
+                    .button("Сделать морской")
+                    .on_hover_text("Сбрасывает владельца и налог, опускает рельеф под воду (Undo: Ctrl+Z)")
+                    .clicked()
+                {
+                    actions.set_selected_is_sea = Some(true);
+                }
+            });
 
             ui.separator();
             egui::CollapsingHeader::new("Население и механики")
@@ -219,6 +235,46 @@ pub fn draw_inspector_panel_contents(
                         .text("Дымка"),
                 )
                 .changed();
+
+            egui::CollapsingHeader::new("Вода")
+                .default_open(false)
+                .show(ui, |ui| {
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut ld.water_wave_strength, 0.0..=1.5)
+                                .max_decimals(2)
+                                .text("Сила волн"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut ld.water_ripple_scale, 0.4..=2.5)
+                                .max_decimals(2)
+                                .text("Масштаб ряби"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut ld.water_foam_strength, 0.0..=1.5)
+                                .max_decimals(2)
+                                .text("Пена у берега"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut ld.water_shallow_alpha, 0.0..=1.0)
+                                .max_decimals(2)
+                                .text("Прозрачность мели"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut ld.water_specular_strength, 0.0..=1.5)
+                                .max_decimals(2)
+                                .text("Блик воды"),
+                        )
+                        .changed();
+                });
 
             ui.horizontal_wrapped(|ui| {
                 ui.label("Стиль:");

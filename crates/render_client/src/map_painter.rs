@@ -149,7 +149,7 @@ impl DirtyRect {
     }
 }
 
-/// Дельта метаданных одной провинции (владелец / биом).
+/// Дельта метаданных одной провинции (владелец / биом / статус суша↔море / базовый налог).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvinceMetaDelta {
     pub prov_id: u16,
@@ -157,6 +157,10 @@ pub struct ProvinceMetaDelta {
     pub new_owner: u16,
     pub old_terrain: String,
     pub new_terrain: String,
+    pub old_is_sea: bool,
+    pub new_is_sea: bool,
+    pub old_base_tax: i64,
+    pub new_base_tax: i64,
 }
 
 /// Дельта одного пикселя карты высот `L16`.
@@ -235,7 +239,37 @@ impl StrokeAccumulator {
         old_terrain: &str,
         new_terrain: &str,
     ) {
-        if old_owner == new_owner && old_terrain == new_terrain {
+        self.record_meta_full(
+            prov_id,
+            old_owner,
+            new_owner,
+            old_terrain,
+            new_terrain,
+            false,
+            false,
+            0,
+            0,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_meta_full(
+        &mut self,
+        prov_id: u16,
+        old_owner: u16,
+        new_owner: u16,
+        old_terrain: &str,
+        new_terrain: &str,
+        old_is_sea: bool,
+        new_is_sea: bool,
+        old_base_tax: i64,
+        new_base_tax: i64,
+    ) {
+        if old_owner == new_owner
+            && old_terrain == new_terrain
+            && old_is_sea == new_is_sea
+            && old_base_tax == new_base_tax
+        {
             return;
         }
         let entry = self.meta.entry(prov_id).or_insert_with(|| ProvinceMetaDelta {
@@ -244,13 +278,19 @@ impl StrokeAccumulator {
             new_owner: old_owner,
             old_terrain: old_terrain.to_string(),
             new_terrain: old_terrain.to_string(),
+            old_is_sea,
+            new_is_sea: old_is_sea,
+            old_base_tax,
+            new_base_tax: old_base_tax,
         });
         entry.new_owner = new_owner;
         entry.new_terrain = new_terrain.to_string();
+        entry.new_is_sea = new_is_sea;
+        entry.new_base_tax = new_base_tax;
         if old_owner != new_owner {
             self.touched_owner = true;
         }
-        if old_terrain != new_terrain {
+        if old_terrain != new_terrain || old_is_sea != new_is_sea {
             self.touched_terrain = true;
         }
     }
@@ -305,7 +345,12 @@ impl StrokeAccumulator {
         let province_meta = self
             .meta
             .into_values()
-            .filter(|d| d.old_owner != d.new_owner || d.old_terrain != d.new_terrain)
+            .filter(|d| {
+                d.old_owner != d.new_owner
+                    || d.old_terrain != d.new_terrain
+                    || d.old_is_sea != d.new_is_sea
+                    || d.old_base_tax != d.new_base_tax
+            })
             .collect();
         let height_pixels = self
             .heights
@@ -454,7 +499,7 @@ pub fn apply_stroke_delta(map: &mut LoadedMap, delta: &StrokeDelta, forward: boo
         }
     }
 
-    // 4. Метаданные провинций (владелец / биом).
+    // 4. Метаданные провинций (владелец / биом / статус суша↔море / базовый налог).
     for meta in &delta.province_meta {
         if let Some(idx) = map.index_of_id(meta.prov_id)
             && let Some(def) = map.definitions.get_mut(idx)
@@ -465,6 +510,16 @@ pub fn apply_stroke_delta(map: &mut LoadedMap, delta: &StrokeDelta, forward: boo
             } else {
                 &meta.old_terrain
             };
+            let target_is_sea = if forward {
+                meta.new_is_sea
+            } else {
+                meta.old_is_sea
+            };
+            let target_tax = if forward {
+                meta.new_base_tax
+            } else {
+                meta.old_base_tax
+            };
             if def.owner_id != target_owner {
                 def.owner_id = target_owner;
                 res.owner_changed = true;
@@ -472,6 +527,15 @@ pub fn apply_stroke_delta(map: &mut LoadedMap, delta: &StrokeDelta, forward: boo
             if def.terrain != *target_terrain {
                 def.terrain = target_terrain.clone();
                 res.terrain_changed = true;
+            }
+            if def.is_sea != target_is_sea {
+                def.is_sea = target_is_sea;
+                res.defs_changed = true;
+                res.terrain_changed = true;
+            }
+            if meta.old_base_tax != meta.new_base_tax && def.base_tax != target_tax {
+                def.base_tax = target_tax;
+                res.defs_changed = true;
             }
         }
     }
@@ -696,20 +760,14 @@ pub fn apply_terrain_brush(
     let sea_lvl = map.sea_level;
     let mut biome_dirty: Option<DirtyRect> = None;
     let mut height_dirty: Option<DirtyRect> = None;
+    let r = settings.radius_px.clamp(1.0, 64.0);
+    let smooth_r = (r * 1.15).max(3.0);
 
     for y in bounds.y0..bounds.y1 {
+        let dy = (y as f32 + 0.5) - cz;
         for x in bounds.x0..bounds.x1 {
+            let dx = (x as f32 + 0.5) - cx;
             let weight = sample_brush_weight(x, y, cx, cz, settings);
-            if weight <= 0.0 {
-                continue;
-            }
-            // Мягкий край для дискретных биомов: при мягком крае убираем резкую «тарелку».
-            if weight < 0.45 {
-                let dither = brush_hash(x, y, 0x9E37);
-                if dither > weight * 2.0 {
-                    continue;
-                }
-            }
             let idx = (y as usize) * w + (x as usize);
             let pid = map.province_ids[idx];
             if pid == 0 {
@@ -722,64 +780,158 @@ pub fn apply_terrain_brush(
             if settings.lock_sea_land && is_sea_prov {
                 continue;
             }
-            if let Some(slot) = map.biomes.get_mut(idx) {
-                let old_b = *slot;
-                if old_b != target_code {
-                    *slot = target_code;
-                    acc.record_biome(idx, old_b, target_code, pid);
-                    DirtyRect::merge_into(
-                        &mut biome_dirty,
-                        DirtyRect {
-                            x0: x,
-                            y0: y,
-                            x1: x + 1,
-                            y1: y + 1,
-                        },
-                    );
+
+            // 1. Биом красим по выбранной форме кисти с мягким органическим краем.
+            if weight > 0.0 {
+                let pass_dither = if weight >= 0.45 {
+                    true
+                } else {
+                    brush_hash(x, y, 0x9E37) <= weight * 2.0
+                };
+                if pass_dither
+                    && let Some(slot) = map.biomes.get_mut(idx)
+                {
+                    let old_b = *slot;
+                    if old_b != target_code {
+                        *slot = target_code;
+                        acc.record_biome(idx, old_b, target_code, pid);
+                        DirtyRect::merge_into(
+                            &mut biome_dirty,
+                            DirtyRect {
+                                x0: x,
+                                y0: y,
+                                x1: x + 1,
+                                y1: y + 1,
+                            },
+                        );
+                    }
                 }
             }
-            // При снятой защите суша↔море автоматически двигаем высоту через sea_level,
-            // чтобы вода и острова появлялись мгновенно!
+
+            // 2. Высоту двигаем БЕЗ dither — гладким колоколообразным профилем,
+            // чтобы не образовывались вертикальные «зубы» и рваные обрывы!
             if !settings.lock_sea_land
                 && let Some(h_slot) = map.heights.get_mut(idx)
             {
-                let old_h = *h_slot;
-                let target_h = if target_code == BIOME_SEA {
-                    let desired = sea_lvl.saturating_sub(2_400);
-                    if old_h > desired {
-                        let blended =
-                            old_h as f32 + (desired as f32 - old_h as f32) * (weight * 0.65);
-                        blended.clamp(0.0, 65_535.0).round() as u16
+                let dist = (dx * dx + dy * dy).sqrt();
+                let h_falloff = smoothstep01(1.0 - dist / smooth_r);
+                if h_falloff > 0.0 {
+                    let old_h = *h_slot;
+                    let target_h = if target_code == BIOME_SEA {
+                        let desired = sea_lvl.saturating_sub(2_200);
+                        if old_h > desired {
+                            let blended =
+                                old_h as f32 + (desired as f32 - old_h as f32) * (h_falloff * 0.34);
+                            blended.clamp(0.0, 65_535.0).round() as u16
+                        } else {
+                            old_h
+                        }
                     } else {
-                        old_h
+                        let desired = sea_lvl.saturating_add(1_900);
+                        if old_h < desired {
+                            let blended =
+                                old_h as f32 + (desired as f32 - old_h as f32) * (h_falloff * 0.34);
+                            blended.clamp(0.0, 65_535.0).round() as u16
+                        } else {
+                            old_h
+                        }
+                    };
+                    if target_h != old_h {
+                        *h_slot = target_h;
+                        acc.record_height(idx, old_h, target_h);
+                        DirtyRect::merge_into(
+                            &mut height_dirty,
+                            DirtyRect {
+                                x0: x,
+                                y0: y,
+                                x1: x + 1,
+                                y1: y + 1,
+                            },
+                        );
                     }
-                } else {
-                    let desired = sea_lvl.saturating_add(2_200);
-                    if old_h < desired {
-                        let blended =
-                            old_h as f32 + (desired as f32 - old_h as f32) * (weight * 0.65);
-                        blended.clamp(0.0, 65_535.0).round() as u16
-                    } else {
-                        old_h
-                    }
-                };
-                if target_h != old_h {
-                    *h_slot = target_h;
-                    acc.record_height(idx, old_h, target_h);
-                    DirtyRect::merge_into(
-                        &mut height_dirty,
-                        DirtyRect {
-                            x0: x,
-                            y0: y,
-                            x1: x + 1,
-                            y1: y + 1,
-                        },
-                    );
                 }
             }
         }
     }
+
+    // 3. Мягкое локальное сглаживание береговой полосы, чтобы склоны всегда были пологими.
+    if let Some(hr) = height_dirty {
+        let smoothed = smooth_heights_in_rect(map, hr, 2, acc);
+        DirtyRect::merge_into(&mut height_dirty, smoothed);
+    }
     (biome_dirty, height_dirty)
+}
+
+/// Выполняет `passes` мягких проходов 3×3 Гаусса внутри расширенного прямоугольника `rect`
+/// с записью изменений в `StrokeAccumulator` (для точного Undo/Redo).
+pub fn smooth_heights_in_rect(
+    map: &mut LoadedMap,
+    rect: DirtyRect,
+    passes: u32,
+    acc: &mut StrokeAccumulator,
+) -> DirtyRect {
+    let w = map.width as usize;
+    let h = map.height as usize;
+    let x0 = rect.x0.saturating_sub(3).min(map.width);
+    let y0 = rect.y0.saturating_sub(3).min(map.height);
+    let x1 = rect.x1.saturating_add(3).min(map.width);
+    let y1 = rect.y1.saturating_add(3).min(map.height);
+    if x1 <= x0 || y1 <= y0 || w < 3 || h < 3 {
+        return rect;
+    }
+    let rw = (x1 - x0) as usize;
+    let rh = (y1 - y0) as usize;
+    let mut cur = vec![0.0f32; rw * rh];
+    let mut next = vec![0.0f32; rw * rh];
+    for yy in 0..rh {
+        for xx in 0..rw {
+            cur[yy * rw + xx] = map.heights[(y0 as usize + yy) * w + (x0 as usize + xx)] as f32;
+        }
+    }
+    for _ in 0..passes {
+        for yy in 0..rh {
+            let yn = yy.saturating_sub(1);
+            let ys = (yy + 1).min(rh - 1);
+            for xx in 0..rw {
+                let xw = xx.saturating_sub(1);
+                let xe = (xx + 1).min(rw - 1);
+                let blur = (cur[yn * rw + xw]
+                    + cur[yn * rw + xx] * 2.0
+                    + cur[yn * rw + xe]
+                    + cur[yy * rw + xw] * 2.0
+                    + cur[yy * rw + xx] * 4.0
+                    + cur[yy * rw + xe] * 2.0
+                    + cur[ys * rw + xw]
+                    + cur[ys * rw + xx] * 2.0
+                    + cur[ys * rw + xe])
+                    * (1.0 / 16.0);
+                let old = cur[yy * rw + xx];
+                next[yy * rw + xx] = old + (blur - old) * 0.65;
+            }
+        }
+        cur.copy_from_slice(&next);
+    }
+    let mut out = rect;
+    for yy in 0..rh {
+        let gy = y0 as usize + yy;
+        for xx in 0..rw {
+            let gx = x0 as usize + xx;
+            let idx = gy * w + gx;
+            let old_h = map.heights[idx];
+            let new_h = cur[yy * rw + xx].clamp(0.0, 65_535.0).round() as u16;
+            if new_h != old_h {
+                map.heights[idx] = new_h;
+                acc.record_height(idx, old_h, new_h);
+                out = out.union(DirtyRect {
+                    x0: gx as u32,
+                    y0: gy as u32,
+                    x1: gx as u32 + 1,
+                    y1: gy as u32 + 1,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Применяет плавную кисть рельефа (`Raise`/`Lower`/`Smooth`/`Flatten`) с выбранной формой

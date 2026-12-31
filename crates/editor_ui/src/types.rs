@@ -24,6 +24,11 @@ pub struct LookDevParams {
     pub show_markers: bool,
     pub day_night_enabled: bool,
     pub time_of_day_hours: f32,
+    pub water_wave_strength: f32,
+    pub water_ripple_scale: f32,
+    pub water_foam_strength: f32,
+    pub water_shallow_alpha: f32,
+    pub water_specular_strength: f32,
 }
 
 impl Default for LookDevParams {
@@ -43,6 +48,11 @@ impl Default for LookDevParams {
             show_markers: true,
             day_night_enabled: true,
             time_of_day_hours: 10.5,
+            water_wave_strength: 0.55,
+            water_ripple_scale: 1.0,
+            water_foam_strength: 0.65,
+            water_shallow_alpha: 0.60,
+            water_specular_strength: 0.50,
         }
     }
 }
@@ -227,12 +237,38 @@ impl MapHeightModeKind {
     }
 }
 
+/// Форма кисти Map Painter (чистый UI-тип без зависимостей от `render_client`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MapBrushShapeKind {
+    #[default]
+    SoftNoise,
+    Circle,
+    Square,
+    Scatter,
+}
+
+impl MapBrushShapeKind {
+    pub const ALL: [Self; 4] = [Self::Circle, Self::SoftNoise, Self::Square, Self::Scatter];
+
+    pub const fn label_ru(self) -> &'static str {
+        match self {
+            Self::Circle => "Круг",
+            Self::SoftNoise => "Шум",
+            Self::Square => "Квадрат",
+            Self::Scatter => "Брызги",
+        }
+    }
+}
+
 /// Редактируемые настройки кисти Map Painter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapPainterParams {
     pub tool: MapPaintToolKind,
+    pub shape: MapBrushShapeKind,
     pub radius_px: f32,
     pub strength: f32,
+    /// Жёсткость края кисти (`0.05..=1.0`).
+    pub hardness: f32,
     pub active_owner_id: u16,
     pub active_terrain: String,
     pub active_province_id: u16,
@@ -245,8 +281,10 @@ impl Default for MapPainterParams {
     fn default() -> Self {
         Self {
             tool: MapPaintToolKind::Select,
-            radius_px: 12.0,
+            shape: MapBrushShapeKind::SoftNoise,
+            radius_px: 14.0,
             strength: 0.35,
+            hardness: 0.45,
             active_owner_id: 1,
             active_terrain: "plains".to_string(),
             active_province_id: 1,
@@ -290,6 +328,7 @@ pub struct InspectorActions {
     pub set_speed: Option<u8>,
     pub step_one_day: bool,
     pub cycle_selected_owner: bool,
+    pub set_selected_is_sea: Option<bool>,
     pub trigger_action: Option<(u16, u16, u16)>,
     pub update_look_dev: Option<LookDevParams>,
     pub reset_look_dev: bool,
@@ -319,6 +358,7 @@ pub struct EditorActions {
     pub undo_map_stroke: bool,
     pub redo_map_stroke: bool,
     pub create_province: Option<bool>,
+    pub set_province_is_sea: Option<(u16, bool)>,
 }
 
 /// Результат кадра отрисовки `EditorWorkspace`.

@@ -378,10 +378,15 @@ impl App {
             } else {
                 None
             };
+            let is_square = matches!(
+                self.session.brush.shape,
+                crate::map_painter::BrushShape::Square
+            );
             gpu.map_gpu.update_brush_ring(
                 &gpu.queue,
                 center,
                 self.session.brush.radius_px,
+                is_square,
                 ring_color,
             );
         }

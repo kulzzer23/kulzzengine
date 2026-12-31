@@ -22,8 +22,8 @@ const FALLBACK_ALBEDO: [[u8; 4]; 5] = [
     [172, 158, 120, 120], // 4_shore
 ];
 
-/// Параметры освещения, материалов, дымки, дня/ночи и перехода 3D ↔ бумажная карта.
-/// Выровнено по 16 байтам (64 байта = `4 * vec4`).
+/// Параметры освещения, материалов, дымки, дня/ночи, воды и перехода 3D ↔ бумажная карта.
+/// Выровнено по 16 байтам (80 байт = `5 * vec4`); первые 64 байта совместимы со всеми шейдерами.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct RenderStyleParams {
@@ -47,8 +47,17 @@ pub struct RenderStyleParams {
     pub night_factor: f32,
     /// `0.0` = нейтрально, `1.0` = золотой/багровый рассвет или закат.
     pub twilight_factor: f32,
-    pub _pad0: f32,
-    pub _pad1: f32,
+    /// Сила волн / амплитуда нормали (`0.0..=1.5`).
+    pub water_wave_strength: f32,
+    /// Масштаб ряби (`0.4..=2.5`).
+    pub water_ripple_scale: f32,
+    /// Интенсивность тонкой береговой пены (`0.0..=1.5`).
+    pub water_foam_strength: f32,
+    /// Прозрачность/плотность мелководья у самого берега (`0.0..=1.0`).
+    pub water_shallow_alpha: f32,
+    /// Сила широкого мягкого блика воды (`0.0..=1.5`).
+    pub water_specular_strength: f32,
+    pub _pad_water: f32,
 }
 
 impl Default for RenderStyleParams {
@@ -68,8 +77,12 @@ impl Default for RenderStyleParams {
             is_srgb_surface: 0.0,
             night_factor: 0.0,
             twilight_factor: 0.0,
-            _pad0: 0.0,
-            _pad1: 0.0,
+            water_wave_strength: 0.55,
+            water_ripple_scale: 1.0,
+            water_foam_strength: 0.65,
+            water_shallow_alpha: 0.60,
+            water_specular_strength: 0.50,
+            _pad_water: 0.0,
         };
         s.apply_time_of_day(10.5);
         s
@@ -143,6 +156,11 @@ impl RenderStyleParams {
             show_markers,
             day_night_enabled,
             time_of_day_hours,
+            water_wave_strength: self.water_wave_strength,
+            water_ripple_scale: self.water_ripple_scale,
+            water_foam_strength: self.water_foam_strength,
+            water_shallow_alpha: self.water_shallow_alpha,
+            water_specular_strength: self.water_specular_strength,
         }
     }
 
@@ -157,6 +175,11 @@ impl RenderStyleParams {
         self.fog_strength = ld.fog_strength.clamp(0.0, 1.0);
         self.paper_map_blend_override = ld.paper_mode_override;
         self.map_mode = (ld.map_mode.min(2)) as f32;
+        self.water_wave_strength = ld.water_wave_strength.clamp(0.0, 1.5);
+        self.water_ripple_scale = ld.water_ripple_scale.clamp(0.4, 2.5);
+        self.water_foam_strength = ld.water_foam_strength.clamp(0.0, 1.5);
+        self.water_shallow_alpha = ld.water_shallow_alpha.clamp(0.0, 1.0);
+        self.water_specular_strength = ld.water_specular_strength.clamp(0.0, 1.5);
     }
 }
 
@@ -368,7 +391,7 @@ mod tests {
 
     #[test]
     fn render_style_params_aligned_to_16_bytes() {
-        assert_eq!(std::mem::size_of::<RenderStyleParams>(), 64);
+        assert_eq!(std::mem::size_of::<RenderStyleParams>(), 80);
         assert_eq!(std::mem::size_of::<RenderStyleParams>() % 16, 0);
         assert!(std::mem::align_of::<RenderStyleParams>() >= 4);
     }

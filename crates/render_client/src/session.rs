@@ -15,15 +15,17 @@ use {
     crate::editor_state::{DirtyEntry, DirtyQueue},
     crate::hot_reload::HotReloadWatcher,
     crate::map_painter::{
-        DirtyRect, HeightBrushMode, MAX_UNDO_STROKES, MapBrushSettings, MapUndoStack, PaintTool,
-        StrokeAccumulator, apply_height_brush, apply_owner_brush, apply_province_pixels_brush,
-        apply_stroke_delta, apply_terrain_brush,
+        BrushShape, DirtyRect, HeightBrushMode, MAX_UNDO_STROKES, MapBrushSettings, MapUndoStack,
+        PaintTool, StrokeAccumulator, apply_height_brush, apply_owner_brush,
+        apply_province_pixels_brush, apply_stroke_delta, apply_terrain_brush,
+        smooth_heights_in_rect,
     },
     editor_ui::{
         CountryChoice, DirtySummaryRow, EditorActions, EntityPatchRequest, GaugeSnapshot,
-        GoodStockSnapshot, InspectorActions, InspectorSnapshot, MapHeightModeKind,
-        MapPaintToolKind, MapPainterParams, MapPainterSnapshot, MechanicActionSnapshot,
-        ModifierSummarySnapshot, PopRowSnapshot, ProvinceGridRow, ProvinceSnapshot,
+        GoodStockSnapshot, InspectorActions, InspectorSnapshot, MapBrushShapeKind,
+        MapHeightModeKind, MapPaintToolKind, MapPainterParams, MapPainterSnapshot,
+        MechanicActionSnapshot, ModifierSummarySnapshot, PopRowSnapshot, ProvinceGridRow,
+        ProvinceSnapshot,
     },
     std::collections::BTreeMap,
     vfs_parser::{
@@ -639,6 +641,11 @@ impl EngineSession {
         if actions.cycle_selected_owner {
             self.cycle_selected_owner();
         }
+        if let Some(to_sea) = actions.set_selected_is_sea
+            && let Some(pid) = self.selected_province
+        {
+            self.set_province_is_sea(pid, to_sea);
+        }
         if let Some((country_id, mechanic_id, action_idx)) = actions.trigger_action {
             let cmd = Command::TriggerMechanicAction {
                 country_id,
@@ -948,6 +955,9 @@ impl EngineSession {
         }
         if let Some(is_sea) = actions.create_province {
             self.create_new_province(is_sea);
+        }
+        if let Some((pid, to_sea)) = actions.set_province_is_sea {
+            self.set_province_is_sea(pid, to_sea);
         }
         if actions.restore_autosaves {
             self.restore_autosaves();
@@ -1517,8 +1527,15 @@ impl EngineSession {
                     PaintTool::Height => MapPaintToolKind::Height,
                     PaintTool::ProvincePixels => MapPaintToolKind::ProvincePixels,
                 },
+                shape: match self.brush.shape {
+                    BrushShape::Circle => MapBrushShapeKind::Circle,
+                    BrushShape::SoftNoise => MapBrushShapeKind::SoftNoise,
+                    BrushShape::Square => MapBrushShapeKind::Square,
+                    BrushShape::Scatter => MapBrushShapeKind::Scatter,
+                },
                 radius_px: self.brush.radius_px,
                 strength: self.brush.strength,
+                hardness: self.brush.hardness,
                 active_owner_id: self.brush.active_owner_id,
                 active_terrain: self.brush.active_terrain.clone(),
                 active_province_id: self.brush.active_province_id,
@@ -1549,8 +1566,15 @@ impl EngineSession {
             MapPaintToolKind::Height => PaintTool::Height,
             MapPaintToolKind::ProvincePixels => PaintTool::ProvincePixels,
         };
+        self.brush.shape = match p.shape {
+            MapBrushShapeKind::Circle => BrushShape::Circle,
+            MapBrushShapeKind::SoftNoise => BrushShape::SoftNoise,
+            MapBrushShapeKind::Square => BrushShape::Square,
+            MapBrushShapeKind::Scatter => BrushShape::Scatter,
+        };
         self.brush.radius_px = p.radius_px.clamp(1.0, 64.0);
         self.brush.strength = p.strength.clamp(0.01, 1.0);
+        self.brush.hardness = p.hardness.clamp(0.05, 1.0);
         self.brush.active_owner_id = p.active_owner_id;
         self.brush.active_terrain = p.active_terrain;
         self.brush.active_province_id = p.active_province_id;
@@ -1595,9 +1619,14 @@ impl EngineSession {
                 }
             }
             PaintTool::Terrain => {
-                if let Some(rect) = apply_terrain_brush(&mut self.map, wx, wz, &self.brush, &mut acc)
-                {
+                let (b_rect, h_rect) =
+                    apply_terrain_brush(&mut self.map, wx, wz, &self.brush, &mut acc);
+                if let Some(rect) = b_rect {
                     DirtyRect::merge_into(&mut self.biomes_dirty_rect, rect);
+                    self.map_dirty = true;
+                }
+                if let Some(rect) = h_rect {
+                    DirtyRect::merge_into(&mut self.height_dirty_rect, rect);
                     self.map_dirty = true;
                 }
             }
@@ -1786,6 +1815,128 @@ impl EngineSession {
             self.cached_ui_key = (u64::MAX, u64::MAX, u64::MAX, 0);
             self.status_banner = Some(label.to_string());
         }
+    }
+
+    #[cfg(feature = "editor")]
+    pub fn set_province_is_sea(&mut self, prov_id: u16, to_sea: bool) {
+        let Some(idx) = self.map.index_of_id(prov_id) else {
+            return;
+        };
+        if self.map.definitions[idx].is_sea == to_sea {
+            return;
+        }
+        let old_owner = self.map.definitions[idx].owner_id;
+        let old_terrain = self.map.definitions[idx].terrain.clone();
+        let old_is_sea = self.map.definitions[idx].is_sea;
+        let old_tax = self.map.definitions[idx].base_tax;
+
+        let (new_owner, new_terrain, new_tax, target_biome) = if to_sea {
+            (0u16, "sea".to_string(), 0i64, vfs_parser::BIOME_SEA)
+        } else {
+            let terrain = if self.brush.active_terrain == "sea" {
+                "plains".to_string()
+            } else {
+                self.brush.active_terrain.clone()
+            };
+            let b = vfs_parser::terrain_name_to_biome_code(&terrain);
+            (self.brush.active_owner_id, terrain, 10_000i64, b)
+        };
+
+        let mut acc = StrokeAccumulator::new();
+        {
+            let def = &mut self.map.definitions[idx];
+            def.is_sea = to_sea;
+            def.owner_id = new_owner;
+            def.terrain = new_terrain.clone();
+            def.base_tax = new_tax;
+        }
+        acc.record_meta_full(
+            prov_id,
+            old_owner,
+            new_owner,
+            &old_terrain,
+            &new_terrain,
+            old_is_sea,
+            to_sea,
+            old_tax,
+            new_tax,
+        );
+
+        let w = self.map.width;
+        let sea_lvl = self.map.sea_level;
+        let target_h = if to_sea {
+            sea_lvl.saturating_sub(2_400)
+        } else {
+            sea_lvl.saturating_add(2_100)
+        };
+        let mut h_dirty: Option<DirtyRect> = None;
+        let mut b_dirty: Option<DirtyRect> = None;
+
+        for px_idx in 0..self.map.province_ids.len() {
+            if self.map.province_ids[px_idx] != prov_id {
+                continue;
+            }
+            let x = (px_idx as u32) % w;
+            let y = (px_idx as u32) / w;
+            let r = DirtyRect {
+                x0: x,
+                y0: y,
+                x1: x + 1,
+                y1: y + 1,
+            };
+            if let Some(b_slot) = self.map.biomes.get_mut(px_idx) {
+                let old_b = *b_slot;
+                if old_b != target_biome {
+                    *b_slot = target_biome;
+                    acc.record_biome(px_idx, old_b, target_biome, prov_id);
+                    DirtyRect::merge_into(&mut b_dirty, r);
+                }
+            }
+            if let Some(h_slot) = self.map.heights.get_mut(px_idx) {
+                let old_h = *h_slot;
+                let should_move = if to_sea {
+                    old_h > target_h
+                } else {
+                    old_h < target_h
+                };
+                if should_move {
+                    *h_slot = target_h;
+                    acc.record_height(px_idx, old_h, target_h);
+                    DirtyRect::merge_into(&mut h_dirty, r);
+                }
+            }
+        }
+
+        if let Some(hr) = h_dirty {
+            let smoothed = smooth_heights_in_rect(&mut self.map, hr, 4, &mut acc);
+            DirtyRect::merge_into(&mut h_dirty, smoothed);
+        }
+
+        self.undo_stack.push(acc.finish());
+        self.map.adjacency_edges = rebuild_adjacency_edges(
+            self.map.width,
+            self.map.height,
+            &self.map.province_ids,
+            &self.map.definitions,
+        );
+        let msg = if to_sea {
+            format!("Провинция #{} переведена в морскую (Ctrl+Z — отменить)", prov_id)
+        } else {
+            format!("Провинция #{} переведена в сухопутную (Ctrl+Z — отменить)", prov_id)
+        };
+        self.rebuild_world_from_current_map(Some(&msg));
+        self.refresh_map_pixel_and_choice_caches();
+        if let Some(hr) = h_dirty {
+            DirtyRect::merge_into(&mut self.height_dirty_rect, hr);
+        }
+        if let Some(br) = b_dirty {
+            DirtyRect::merge_into(&mut self.biomes_dirty_rect, br);
+        }
+        self.map_dirty = true;
+        self.definitions_dirty = true;
+        self.province_dirty = true;
+        self.borders_dirty = true;
+        self.props_dirty = true;
     }
 
     #[cfg(feature = "editor")]

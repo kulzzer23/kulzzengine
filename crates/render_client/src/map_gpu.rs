@@ -827,13 +827,9 @@ impl MapGpu {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
                     stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState {
-                        constant: -10,
-                        slope_scale: -4.0,
-                        clamp: 0.0,
-                    },
+                    bias: wgpu::DepthBiasState::default(),
                 }),
                 multisample: wgpu::MultisampleState::default(),
                 multiview_mask: None,
@@ -1148,24 +1144,60 @@ impl MapGpu {
     ) {
         let mw = self.map_width;
         let mh = self.map_height;
-        let x0 = rect.x0.saturating_sub(2).min(mw);
-        let y0 = rect.y0.saturating_sub(2).min(mh);
-        let x1 = rect.x1.saturating_add(2).min(mw);
-        let y1 = rect.y1.saturating_add(2).min(mh);
+        let x0 = rect.x0.saturating_sub(4).min(mw);
+        let y0 = rect.y0.saturating_sub(4).min(mh);
+        let x1 = rect.x1.saturating_add(4).min(mw);
+        let y1 = rect.y1.saturating_add(4).min(mh);
         if x1 <= x0 || y1 <= y0 {
             return;
         }
         let rw = (x1 - x0) as usize;
         let rh = (y1 - y0) as usize;
         let w = mw as usize;
+        let sea_f = self.sea_level as f32;
 
-        // Во время интерактивной лепки пишем живые высоты напрямую в dirty-регион без задержки.
+        // Локальное мягкое сглаживание у берега (как smooth_heights_for_render),
+        // чтобы при покраске заливов и островов не было ступенек и обрывов!
+        let mut cur = vec![0.0f32; rw * rh];
+        let mut next = vec![0.0f32; rw * rh];
+        for yy in 0..rh {
+            let row = (y0 as usize + yy) * w;
+            for xx in 0..rw {
+                cur[yy * rw + xx] = map.heights[row + x0 as usize + xx] as f32;
+            }
+        }
+        for _ in 0..2 {
+            for yy in 0..rh {
+                let yn = yy.saturating_sub(1);
+                let ys = (yy + 1).min(rh - 1);
+                for xx in 0..rw {
+                    let xw = xx.saturating_sub(1);
+                    let xe = (xx + 1).min(rw - 1);
+                    let c = cur[yy * rw + xx];
+                    let blur = (cur[yn * rw + xw]
+                        + cur[yn * rw + xx] * 2.0
+                        + cur[yn * rw + xe]
+                        + cur[yy * rw + xw] * 2.0
+                        + c * 4.0
+                        + cur[yy * rw + xe] * 2.0
+                        + cur[ys * rw + xw]
+                        + cur[ys * rw + xx] * 2.0
+                        + cur[ys * rw + xe])
+                        * (1.0 / 16.0);
+                    let dist = (c - sea_f).abs();
+                    let w_blend = if dist < 4_000.0 { 0.85 } else { 0.25 };
+                    next[yy * rw + xx] = c + (blur - c) * w_blend;
+                }
+            }
+            cur.copy_from_slice(&next);
+        }
+
         let mut sub = Vec::with_capacity(rw * rh);
-        for y in y0..y1 {
-            let row = (y as usize) * w;
-            for x in x0..x1 {
-                let idx = row + (x as usize);
-                let val = map.heights[idx];
+        for yy in 0..rh {
+            let row = (y0 as usize + yy) * w;
+            for xx in 0..rw {
+                let idx = row + x0 as usize + xx;
+                let val = cur[yy * rw + xx].clamp(0.0, 65_535.0).round() as u16;
                 self.smoothed_heights[idx] = val;
                 sub.push(val);
             }
