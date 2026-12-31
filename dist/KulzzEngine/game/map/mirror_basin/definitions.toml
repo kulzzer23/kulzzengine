@@ -1,0 +1,1827 @@
+[map]
+width = 1024
+height = 512
+sea_level = 20000
+provinces_png = "provinces.png"
+heightmap_png = "heightmap.png"
+biomes_png = "biomes.png"
+
+[[provinces]]
+id = 1
+rgb = [
+    24,
+    86,
+    183,
+]
+is_sea = true
+owner_id = 0
+name = "Море #1"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 2
+rgb = [
+    26,
+    130,
+    217,
+]
+is_sea = true
+owner_id = 0
+name = "Море #2"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 3
+rgb = [
+    32,
+    98,
+    155,
+]
+is_sea = true
+owner_id = 0
+name = "Море #3"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 4
+rgb = [
+    39,
+    142,
+    160,
+]
+is_sea = true
+owner_id = 0
+name = "Море #4"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 5
+rgb = [
+    41,
+    110,
+    194,
+]
+is_sea = true
+owner_id = 0
+name = "Море #5"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 6
+rgb = [
+    47,
+    154,
+    227,
+]
+is_sea = true
+owner_id = 0
+name = "Море #6"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 7
+rgb = [
+    49,
+    122,
+    166,
+]
+is_sea = true
+owner_id = 0
+name = "Море #7"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 8
+rgb = [
+    55,
+    76,
+    171,
+]
+is_sea = true
+owner_id = 0
+name = "Море #8"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 9
+rgb = [
+    62,
+    134,
+    204,
+]
+is_sea = true
+owner_id = 0
+name = "Море #9"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 10
+rgb = [
+    64,
+    88,
+    238,
+]
+is_sea = true
+owner_id = 0
+name = "Море #10"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 11
+rgb = [
+    18,
+    146,
+    177,
+]
+is_sea = true
+owner_id = 0
+name = "Море #11"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 12
+rgb = [
+    24,
+    99,
+    182,
+]
+is_sea = true
+owner_id = 0
+name = "Море #12"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 13
+rgb = [
+    27,
+    157,
+    215,
+]
+is_sea = true
+owner_id = 0
+name = "Море #13"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 14
+rgb = [
+    33,
+    111,
+    154,
+]
+is_sea = true
+owner_id = 0
+name = "Море #14"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 15
+rgb = [
+    35,
+    79,
+    188,
+]
+is_sea = true
+owner_id = 0
+name = "Море #15"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 16
+rgb = [
+    41,
+    123,
+    192,
+]
+is_sea = true
+owner_id = 0
+name = "Море #16"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 17
+rgb = [
+    47,
+    91,
+    226,
+]
+is_sea = true
+owner_id = 0
+name = "Море #17"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 18
+rgb = [
+    50,
+    135,
+    165,
+]
+is_sea = true
+owner_id = 0
+name = "Море #18"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 19
+rgb = [
+    56,
+    103,
+    198,
+]
+is_sea = true
+owner_id = 0
+name = "Море #19"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 20
+rgb = [
+    58,
+    147,
+    203,
+]
+is_sea = true
+owner_id = 0
+name = "Море #20"
+terrain = "sea"
+base_tax = 0
+
+[[provinces]]
+id = 21
+rgb = [
+    216,
+    178,
+    58,
+]
+is_sea = false
+owner_id = 2
+name = "Провинция #1"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 22
+rgb = [
+    118,
+    56,
+    162,
+]
+is_sea = false
+owner_id = 2
+name = "Провинция #2"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 23
+rgb = [
+    102,
+    190,
+    100,
+]
+is_sea = false
+owner_id = 2
+name = "Провинция #3"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 24
+rgb = [
+    179,
+    68,
+    39,
+]
+is_sea = false
+owner_id = 2
+name = "Провинция #4"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 25
+rgb = [
+    81,
+    201,
+    69,
+]
+is_sea = false
+owner_id = 2
+name = "Провинция #5"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 26
+rgb = [
+    64,
+    79,
+    172,
+]
+is_sea = false
+owner_id = 2
+name = "Провинция #6"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 27
+rgb = [
+    142,
+    213,
+    111,
+]
+is_sea = false
+owner_id = 2
+name = "Провинция #7"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 28
+rgb = [
+    125,
+    91,
+    50,
+]
+is_sea = false
+owner_id = 2
+name = "Провинция #8"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_tools"
+rgo_output = "0.8000"
+
+[[provinces]]
+id = 29
+rgb = [
+    202,
+    225,
+    79,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #9"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 30
+rgb = [
+    104,
+    103,
+    183,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #10"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 31
+rgb = [
+    87,
+    57,
+    122,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #11"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 32
+rgb = [
+    165,
+    115,
+    61,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #12"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 33
+rgb = [
+    67,
+    69,
+    90,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #13"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 34
+rgb = [
+    225,
+    127,
+    194,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #14"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 35
+rgb = [
+    127,
+    81,
+    133,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #15"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 36
+rgb = [
+    111,
+    139,
+    71,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #16"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 37
+rgb = [
+    188,
+    93,
+    101,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #17"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 38
+rgb = [
+    90,
+    150,
+    40,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #18"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 39
+rgb = [
+    73,
+    104,
+    143,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #19"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 40
+rgb = [
+    150,
+    162,
+    82,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #20"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 41
+rgb = [
+    134,
+    116,
+    112,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #21"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 42
+rgb = [
+    211,
+    174,
+    51,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #22"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 43
+rgb = [
+    113,
+    52,
+    154,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #23"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 44
+rgb = [
+    96,
+    186,
+    93,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #24"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 45
+rgb = [
+    173,
+    64,
+    123,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #25"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 46
+rgb = [
+    76,
+    198,
+    61,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #26"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 47
+rgb = [
+    234,
+    76,
+    165,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #27"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 48
+rgb = [
+    136,
+    210,
+    104,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #28"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 49
+rgb = [
+    119,
+    88,
+    42,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #29"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 50
+rgb = [
+    197,
+    221,
+    72,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #30"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 51
+rgb = [
+    99,
+    99,
+    176,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #31"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 52
+rgb = [
+    82,
+    53,
+    114,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #32"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 53
+rgb = [
+    159,
+    111,
+    53,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #33"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 54
+rgb = [
+    142,
+    65,
+    83,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #34"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 55
+rgb = [
+    220,
+    123,
+    187,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #35"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 56
+rgb = [
+    122,
+    77,
+    125,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #36"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 57
+rgb = [
+    105,
+    135,
+    64,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #37"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 58
+rgb = [
+    182,
+    89,
+    94,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #38"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 59
+rgb = [
+    85,
+    147,
+    197,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #39"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 60
+rgb = [
+    68,
+    101,
+    136,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #40"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 61
+rgb = [
+    145,
+    159,
+    75,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #41"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 62
+rgb = [
+    128,
+    113,
+    104,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #42"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 63
+rgb = [
+    205,
+    170,
+    43,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #43"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_tools"
+rgo_output = "0.8000"
+
+[[provinces]]
+id = 64
+rgb = [
+    108,
+    48,
+    147,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #44"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 65
+rgb = [
+    91,
+    182,
+    86,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #45"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 66
+rgb = [
+    168,
+    60,
+    115,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #46"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 67
+rgb = [
+    70,
+    194,
+    54,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #47"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 68
+rgb = [
+    228,
+    72,
+    158,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #48"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 69
+rgb = [
+    131,
+    206,
+    96,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #49"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 70
+rgb = [
+    114,
+    84,
+    126,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #50"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 71
+rgb = [
+    191,
+    218,
+    65,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #51"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 72
+rgb = [
+    93,
+    96,
+    168,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #52"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 73
+rgb = [
+    77,
+    50,
+    107,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #53"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 74
+rgb = [
+    154,
+    108,
+    46,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #54"
+terrain = "swamp"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 75
+rgb = [
+    137,
+    62,
+    76,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #55"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 76
+rgb = [
+    214,
+    119,
+    179,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #56"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 77
+rgb = [
+    116,
+    73,
+    118,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #57"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 78
+rgb = [
+    100,
+    131,
+    57,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #58"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 79
+rgb = [
+    177,
+    85,
+    86,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #59"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 80
+rgb = [
+    79,
+    143,
+    190,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #60"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 81
+rgb = [
+    237,
+    97,
+    129,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #61"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 82
+rgb = [
+    139,
+    155,
+    67,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #62"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 83
+rgb = [
+    123,
+    109,
+    97,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #63"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 84
+rgb = [
+    200,
+    167,
+    36,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #64"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 85
+rgb = [
+    102,
+    121,
+    140,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #65"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 86
+rgb = [
+    85,
+    179,
+    78,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #66"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 87
+rgb = [
+    163,
+    57,
+    108,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #67"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 88
+rgb = [
+    65,
+    190,
+    47,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #68"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 89
+rgb = [
+    223,
+    68,
+    150,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #69"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 90
+rgb = [
+    125,
+    202,
+    89,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #70"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 91
+rgb = [
+    108,
+    80,
+    119,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #71"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_tools"
+rgo_output = "0.8000"
+
+[[provinces]]
+id = 92
+rgb = [
+    186,
+    214,
+    57,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #72"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 93
+rgb = [
+    88,
+    92,
+    161,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #73"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 94
+rgb = [
+    71,
+    226,
+    100,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #74"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 95
+rgb = [
+    148,
+    104,
+    39,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #75"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 96
+rgb = [
+    132,
+    58,
+    68,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #76"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_materials"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 97
+rgb = [
+    209,
+    116,
+    172,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #77"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 98
+rgb = [
+    111,
+    70,
+    111,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #78"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 99
+rgb = [
+    94,
+    128,
+    49,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #79"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 100
+rgb = [
+    171,
+    82,
+    79,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #80"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 101
+rgb = [
+    74,
+    139,
+    183,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #81"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 102
+rgb = [
+    232,
+    93,
+    121,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #82"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 103
+rgb = [
+    134,
+    151,
+    60,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #83"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 104
+rgb = [
+    117,
+    105,
+    90,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #84"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 105
+rgb = [
+    194,
+    163,
+    193,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #85"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_tools"
+rgo_output = "0.8000"
+
+[[provinces]]
+id = 106
+rgb = [
+    97,
+    117,
+    132,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #86"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 107
+rgb = [
+    80,
+    175,
+    71,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #87"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 108
+rgb = [
+    157,
+    53,
+    101,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #88"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 109
+rgb = [
+    140,
+    187,
+    39,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #89"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 110
+rgb = [
+    218,
+    65,
+    143,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #90"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 111
+rgb = [
+    120,
+    199,
+    82,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #91"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 112
+rgb = [
+    103,
+    77,
+    111,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #92"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 113
+rgb = [
+    180,
+    211,
+    50,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #93"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 114
+rgb = [
+    82,
+    88,
+    154,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #94"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 115
+rgb = [
+    66,
+    222,
+    92,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #95"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 116
+rgb = [
+    143,
+    100,
+    122,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #96"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 117
+rgb = [
+    126,
+    54,
+    61,
+]
+is_sea = false
+owner_id = 3
+name = "Провинция #97"
+terrain = "mountains"
+base_tax = 6000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 118
+rgb = [
+    203,
+    112,
+    165,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #98"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 119
+rgb = [
+    106,
+    66,
+    103,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #99"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"
+
+[[provinces]]
+id = 120
+rgb = [
+    89,
+    124,
+    42,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #100"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_tools"
+rgo_output = "1.0000"
+
+[[provinces]]
+id = 121
+rgb = [
+    166,
+    78,
+    72,
+]
+is_sea = false
+owner_id = 1
+name = "Провинция #101"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 122
+rgb = [
+    68,
+    136,
+    175,
+]
+is_sea = false
+owner_id = 5
+name = "Провинция #102"
+terrain = "swamp"
+base_tax = 8000
+rgo_good = "good_food"
+rgo_output = "1.2000"
+
+[[provinces]]
+id = 123
+rgb = [
+    226,
+    90,
+    114,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #103"
+terrain = "plains"
+base_tax = 14000
+rgo_good = "good_food"
+rgo_output = "1.8000"
+
+[[provinces]]
+id = 124
+rgb = [
+    129,
+    148,
+    53,
+]
+is_sea = false
+owner_id = 4
+name = "Провинция #104"
+terrain = "hills"
+base_tax = 10000
+rgo_good = "good_materials"
+rgo_output = "1.5000"

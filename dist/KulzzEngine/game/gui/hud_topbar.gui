@@ -1,0 +1,71 @@
+include "styles.gui"
+
+panel {
+    id = "hud_topbar"
+    style = paradox_panel
+    position = absolute
+    top = 0
+    left = 0
+    right = 0
+    height = 58
+    padding_x = 10
+    row {
+        align = center
+        gap = 6
+        panel {
+            id = "country_medallion"
+            width = 82
+            height = 86
+            on_click = "toggle_country_picker"
+        }
+        col {
+            width = 148
+            text { bind = "country_name" font = display font_size = 17.5 text_shadow = true }
+            text { bind = "country_subtitle" font = ui font_size = 11 text_color = text_secondary }
+        }
+        button {
+            id = "stat_treasury"
+            style = brass_button
+            width = 128
+            height = 42
+            icon = "gfx/ui/icons/treasury.png"
+            icon_small = "gfx/ui/icons/treasury.png"
+            tooltip = "treasury"
+            on_click = "toggle_tab:country"
+        }
+        button {
+            id = "stat_population"
+            style = brass_button
+            width = 112
+            height = 42
+            icon = "gfx/ui/icons/population.png"
+            tooltip = "population"
+            on_click = "toggle_tab:population"
+        }
+        row {
+            id = "pinned_goods_row"
+            repeat = pinned_goods
+            gap = 5
+        }
+        bar {
+            id = "stability_bar"
+            style = gauge_bar
+            width = 184
+            height = 42
+            bind = "primary_gauge"
+            tooltip = "gauge_0"
+            on_click = "open_tab:mechanics"
+        }
+        spacer { flex_grow = 1 }
+        row {
+            id = "time_medallion"
+            width = 346
+            height = 44
+            gap = 4
+            text { bind = "game_date" font = ui font_size = 12 }
+            button { id = "btn_pause" width = 24 height = 26 on_click = "set_paused:true" }
+            button { id = "btn_play" width = 24 height = 26 on_click = "set_paused:false" }
+            button { id = "btn_to_editor" width = 82 height = 28 icon = "gfx/ui/icons/caliper.png" text = "Редактор" on_click = "switch_to_editor" }
+        }
+    }
+}

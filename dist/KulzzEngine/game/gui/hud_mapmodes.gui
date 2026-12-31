@@ -1,0 +1,31 @@
+include "styles.gui"
+
+panel {
+    id = "hud_mapmodes"
+    style = paradox_panel
+    position = absolute
+    right = 8
+    bottom = 8
+    width = 304
+    height = 96
+    padding = 8
+    col {
+        gap = 4
+        text { text = "Режимы карты и время" font = display font_size = 12.5 text_color = bronze_bright }
+        row {
+            gap = 4
+            button { style = brass_button width = 70 height = 24 text = "Ландшафт" on_click = "set_map_mode:0" }
+            button { style = brass_button width = 78 height = 24 text = "Смешанный" on_click = "set_map_mode:1" }
+            button { style = brass_button width = 68 height = 24 text = "Политика" on_click = "set_map_mode:2" }
+            button { style = brass_button width = 56 height = 24 text = "3D" on_click = "toggle_paper_mode" }
+        }
+        row {
+            gap = 4
+            button { style = brass_button width = 54 height = 22 text = "Утро" on_click = "set_time:0" }
+            button { style = brass_button width = 54 height = 22 text = "День" on_click = "set_time:1" }
+            button { style = brass_button width = 54 height = 22 text = "Закат" on_click = "set_time:2" }
+            button { style = brass_button width = 54 height = 22 text = "Ночь" on_click = "set_time:3" }
+            button { style = brass_button width = 56 height = 22 text = "Столица" on_click = "focus_capital" }
+        }
+    }
+}

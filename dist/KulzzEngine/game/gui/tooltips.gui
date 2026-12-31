@@ -1,0 +1,14 @@
+include "styles.gui"
+
+panel {
+    id = "tooltip_panel"
+    style = paradox_panel
+    width = 268
+    padding = 10
+    col {
+        gap = 4
+        text { bind = "tooltip_title" font = display font_size = 14 text_color = bronze_bright text_shadow = true }
+        divider { frame_3slice = "gfx/ui/frames/divider_ornate.png" height = 10 }
+        col { repeat = tooltip_rows }
+    }
+}

@@ -1,0 +1,26 @@
+include "styles.gui"
+
+panel {
+    id = "hud_outliner"
+    style = paradox_panel
+    position = absolute
+    top = 68
+    right = 8
+    width = 270
+    col {
+        panel {
+            style = ornate_header
+            height = 30
+            text { text = "Планировщик" font = display font_size = 13.5 text_shadow = true }
+            button { id = "btn_toggle_outliner" width = 20 height = 20 on_click = "toggle_outliner" }
+        }
+        scroll {
+            id = "scroll_outliner"
+            overflow = scroll
+            col {
+                repeat = provinces
+                button { style = brass_button height = 24 }
+            }
+        }
+    }
+}
