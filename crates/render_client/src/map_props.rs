@@ -585,6 +585,8 @@ mod tests {
                     name: "Sea".to_string(),
                     terrain: "sea".to_string(),
                     base_tax: 0,
+                    rgo_good: None,
+                    rgo_output: None,
                 },
                 ProvinceDef {
                     id: 2,
@@ -594,6 +596,8 @@ mod tests {
                     name: "Concave".to_string(),
                     terrain: "plains".to_string(),
                     base_tax: 10_000,
+                    rgo_good: None,
+                    rgo_output: None,
                 },
             ],
             adjacency_edges: Vec::new(),
@@ -625,6 +629,8 @@ mod tests {
                 name: "P".to_string(),
                 terrain: "plains".to_string(),
                 base_tax: 10_000,
+                rgo_good: None,
+                rgo_output: None,
             }],
             adjacency_edges: Vec::new(),
         };

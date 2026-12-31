@@ -947,6 +947,30 @@ impl EngineSession {
                     });
                 }
             }
+            let mut pop_totals = vec![0i64; self.catalog.pop_types.len()];
+            for c_idx in self.world.pops.province_slice(idx) {
+                let pt = self.world.pops.type_id[c_idx].0 as usize;
+                if pt < pop_totals.len() {
+                    pop_totals[pt] += self.world.pops.size[c_idx].max(0);
+                }
+            }
+            const POP_PALETTE: [[u8; 3]; 5] = [
+                [86, 156, 214],
+                [198, 134, 66],
+                [218, 178, 86],
+                [92, 194, 138],
+                [168, 118, 198],
+            ];
+            let pops = self
+                .catalog
+                .pop_types
+                .iter()
+                .enumerate()
+                .filter_map(|(pi, pt)| {
+                    let cnt = pop_totals.get(pi).copied().unwrap_or(0);
+                    (cnt > 0).then(|| (pt.name_ru.clone(), cnt, POP_PALETTE[pi % POP_PALETTE.len()]))
+                })
+                .collect();
             let (cx, cz) = self.province_centers.get(idx).copied().unwrap_or((0.0, 0.0));
             Some(game_ui::UiProvince {
                 id: def.id,
@@ -961,7 +985,7 @@ impl EngineSession {
                 population: pop,
                 rgo_label,
                 rgo_icon,
-                pops: Vec::new(),
+                pops,
                 buildings,
                 has_stalled: false,
                 center_x: cx,

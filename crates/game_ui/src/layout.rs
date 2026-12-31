@@ -116,7 +116,7 @@ impl GameUiEngine {
         let s = self.scale;
         let top_h = s.px(58.0);
         let rail_w = s.px(56.0);
-        let rail_top = top_h + s.px(48.0);
+        let rail_top = top_h + s.px(54.0);
         let rail_h = s.px(5.0 * 54.0 + 10.0);
 
         let root_node = self
@@ -168,7 +168,7 @@ impl GameUiEngine {
             None
         } else {
             let aw = (snap.alerts.len() as f32) * s.px(40.0);
-            Some(UiRect::new(s.px(108.0), top_h + s.px(6.0), aw, s.px(38.0)))
+            Some(UiRect::new(s.px(116.0), top_h + s.px(8.0), aw, s.px(38.0)))
         };
 
         let left_rail = UiRect::new(s.px(8.0), rail_top, rail_w, rail_h);
@@ -230,9 +230,9 @@ impl GameUiEngine {
             let ch = if sel.is_sea {
                 s.px(126.0)
             } else {
-                s.px(336.0).min(s.viewport_h - top_h - s.px(60.0))
+                s.px(368.0).min((s.viewport_h - top_h - s.px(64.0)).max(s.px(220.0)))
             };
-            Some(UiRect::new(px, s.viewport_h - ch - s.px(10.0), cw, ch))
+            Some(UiRect::new(px, s.viewport_h - ch - s.px(14.0), cw, ch))
         });
 
         let report = LayoutBoundsReport {
@@ -332,7 +332,7 @@ impl GameUiEngine {
         }
 
         if let (Some(pr), Some(sel)) = (bounds.province_card, &snap.selected_province) {
-            self.draw_province_card(&mut main_prims, &mut batches, pr, sel);
+            self.draw_province_card(&mut main_prims, &mut batches, pr, sel, snap.country_id);
         }
 
         if self.country_picker_open {
@@ -1259,6 +1259,7 @@ impl GameUiEngine {
         batches: &mut Vec<UiDrawBatch>,
         pr: UiRect,
         sel: &crate::snapshot::UiProvince,
+        player_country_id: u16,
     ) {
         let s = self.scale;
         self.emit_panel(out, pr, false);
@@ -1292,22 +1293,53 @@ impl GameUiEngine {
         }
 
         let body = UiRect::new(pr.x + s.px(10.0), hdr.y + hdr.h + s.px(6.0), pr.w - s.px(20.0), pr.h - hdr.h - s.px(14.0));
-        let mut inner = Vec::new();
         let mut y = body.y;
-        self.text.emit_text(&mut inner, &format!("{} • {} • Налог: {} • Нас.: {}", sel.owner_name, sel.terrain_ru, format_clean(sel.tax_raw), format_compact_pop(sel.population)), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
-        y += s.px(20.0);
+        self.text.emit_text(out, &format!("{} • {} • Налог: {} • Нас.: {}", sel.owner_name, sel.terrain_ru, format_clean(sel.tax_raw), format_compact_pop(sel.population)), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+        y += s.px(19.0);
 
         if let (Some(rgo), Some(rgo_icon)) = (&sel.rgo_label, &sel.rgo_icon) {
-            inner.push(UiPrimitive::sprite(UiRect::new(body.x, y, s.px(24.0), s.px(24.0)), rgo_icon.clone(), ColorRgba::WHITE, false));
-            self.text.emit_text(&mut inner, &format!("RGO: {rgo}"), UiRect::new(body.x + s.px(28.0), y + s.px(4.0), body.w - s.px(32.0), 0.0), (FontRole::Ui, s.px(11.5)), jade, false);
-            y += s.px(28.0);
+            out.push(UiPrimitive::sprite(UiRect::new(body.x, y, s.px(22.0), s.px(22.0)), rgo_icon.clone(), ColorRgba::WHITE, false));
+            self.text.emit_text(out, &format!("RGO: {rgo}"), UiRect::new(body.x + s.px(26.0), y + s.px(3.0), body.w - s.px(30.0), 0.0), (FontRole::Ui, s.px(11.5)), jade, false);
+            y += s.px(25.0);
         }
 
-        self.text.emit_text(&mut inner, "Слоты зданий", UiRect::new(body.x, y, body.w, 0.0), (FontRole::Display, s.px(13.0)), ivory, false);
-        y += s.px(20.0);
+        if !sel.pops.is_empty() && sel.population > 0 {
+            let bar_r = UiRect::new(body.x, y, body.w, s.px(8.0));
+            out.push(UiPrimitive::sdf_panel(bar_r, ColorRgba::from_rgba8(12, 16, 20, 255), ColorRgba::from_rgba8(12, 16, 20, 255), bronze, s.stroke_px(1.0)).with_style(s.px(1.0), false, 0.0));
+            let mut sx = bar_r.x + 1.0;
+            let usable_w = (bar_r.w - 2.0).max(1.0);
+            for (_, cnt, rgb) in &sel.pops {
+                let sw = (*cnt as f32 / sel.population as f32) * usable_w;
+                if sw >= 1.0 {
+                    let c = ColorRgba::from_rgba8(rgb[0], rgb[1], rgb[2], 255);
+                    out.push(UiPrimitive::sdf_panel(UiRect::new(sx, bar_r.y + 1.0, sw, bar_r.h - 2.0), c, c, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+                }
+                sx += sw;
+            }
+            y += s.px(11.0);
+            let summary: String = sel
+                .pops
+                .iter()
+                .map(|(n, cnt, _)| format!("{n}: {}", format_compact_pop(*cnt)))
+                .collect::<Vec<_>>()
+                .join(" • ");
+            self.text.emit_text(out, &summary, UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(10.0)), sec, false);
+            y += s.px(16.0);
+        }
+
+        self.text.emit_text(out, "Слоты зданий", UiRect::new(body.x, y, body.w, 0.0), (FontRole::Display, s.px(13.0)), ivory, false);
+        y += s.px(19.0);
+
+        let bld_area = UiRect::new(body.x, y, body.w, (body.y + body.h - y).max(s.px(44.0)));
+        let scroll_id = format!("scroll_prov_{}", sel.id);
+        let scroll_y = self.input.scroll_of(&scroll_id);
+        let mut inner = Vec::new();
+        let mut by = bld_area.y - scroll_y;
+        let is_own = sel.owner == player_country_id;
+        let bw = bld_area.w - s.px(8.0);
         for b in &sel.buildings {
             let bh = s.px(48.0);
-            let br = UiRect::new(body.x, y, body.w, bh);
+            let br = UiRect::new(bld_area.x, by, bw, bh);
             inner.push(UiPrimitive::sdf_panel(br, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
             inner.push(UiPrimitive::sprite(UiRect::new(br.x + s.px(6.0), br.y + s.px(7.0), s.px(34.0), s.px(34.0)), b.icon_path.clone(), ColorRgba::WHITE, false));
             self.text.emit_text(&mut inner, &b.name_ru, UiRect::new(br.x + s.px(46.0), br.y + s.px(6.0), br.w - s.px(130.0), 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
@@ -1323,13 +1355,30 @@ impl GameUiEngine {
 
             let plus_r = UiRect::new(br.x + br.w - s.px(56.0), br.y + s.px(22.0), s.px(24.0), s.px(20.0));
             let minus_r = UiRect::new(br.x + br.w - s.px(28.0), br.y + s.px(22.0), s.px(24.0), s.px(20.0));
-            self.emit_button(&mut inner, &format!("bld_plus_{}", b.building_id), plus_r, ("+", 12.0), (b.can_build && b.level < b.max_level, false), (Some(UiAction::BuildBuilding { country_id: sel.owner, province_id: sel.id as u32, building_id: b.building_id }), None));
-            self.emit_button(&mut inner, &format!("bld_minus_{}", b.building_id), minus_r, ("−", 12.0), (b.level > 0, false), (Some(UiAction::DemolishBuilding { country_id: sel.owner, province_id: sel.id as u32, building_id: b.building_id }), None));
-            y += bh + s.px(4.0);
+            let foreign_tip = (!is_own).then(|| TooltipTarget::Simple(
+                "Чужая провинция".to_string(),
+                "Строительство и снос доступны только в своих землях.".to_string(),
+            ));
+            let plus_enabled = is_own && b.can_build && b.level < b.max_level;
+            let minus_enabled = is_own && b.level > 0;
+            self.emit_button(&mut inner, &format!("bld_plus_{}", b.building_id), plus_r, ("+", 12.0), (plus_enabled, false), (Some(UiAction::BuildBuilding { country_id: sel.owner, province_id: sel.id as u32, building_id: b.building_id }), foreign_tip.clone()));
+            self.emit_button(&mut inner, &format!("bld_minus_{}", b.building_id), minus_r, ("−", 12.0), (minus_enabled, false), (Some(UiAction::DemolishBuilding { country_id: sel.owner, province_id: sel.id as u32, building_id: b.building_id }), foreign_tip));
+            by += bh + s.px(4.0);
+        }
+
+        let content_h = (by + scroll_y - bld_area.y).max(0.0);
+        let max_scroll = (content_h - bld_area.h).max(0.0);
+        self.input.scroll_regions.push((scroll_id, bld_area, max_scroll));
+        if max_scroll > 1.0 {
+            let sb_track = UiRect::new(bld_area.x + bld_area.w - s.px(5.0), bld_area.y, s.px(4.0), bld_area.h);
+            out.push(UiPrimitive::sdf_panel(sb_track, ColorRgba::from_rgba8(12, 16, 20, 255), ColorRgba::from_rgba8(12, 16, 20, 255), ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
+            let thumb_h = (bld_area.h * (bld_area.h / content_h)).max(s.px(18.0));
+            let thumb_y = bld_area.y + (scroll_y / max_scroll) * (bld_area.h - thumb_h);
+            out.push(UiPrimitive::sdf_panel(UiRect::new(sb_track.x, thumb_y, sb_track.w, thumb_h), bronze, bronze, ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
         }
 
         batches.push(UiDrawBatch {
-            scissor: Some([body.x.max(0.0) as u32, body.y.max(0.0) as u32, body.w.max(1.0) as u32, body.h.max(1.0) as u32]),
+            scissor: Some([bld_area.x.max(0.0) as u32, bld_area.y.max(0.0) as u32, bld_area.w.max(1.0) as u32, bld_area.h.max(1.0) as u32]),
             primitives: inner,
         });
     }

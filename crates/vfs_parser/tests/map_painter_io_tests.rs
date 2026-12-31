@@ -68,6 +68,8 @@ fn map_encode_atomic_write_and_reload_roundtrip_is_bitwise_exact() {
             name: "Море #1".to_string(),
             terrain: "sea".to_string(),
             base_tax: 0,
+            rgo_good: None,
+            rgo_output: None,
         },
         ProvinceDef {
             id: 2,
@@ -77,6 +79,8 @@ fn map_encode_atomic_write_and_reload_roundtrip_is_bitwise_exact() {
             name: "Провинция #2".to_string(),
             terrain: "plains".to_string(),
             base_tax: 12_500,
+            rgo_good: None,
+            rgo_output: None,
         },
         ProvinceDef {
             id: 5,
@@ -86,6 +90,8 @@ fn map_encode_atomic_write_and_reload_roundtrip_is_bitwise_exact() {
             name: "Провинция #5".to_string(),
             terrain: "mountains".to_string(),
             base_tax: 8_000,
+            rgo_good: None,
+            rgo_output: None,
         },
     ];
 
@@ -205,6 +211,8 @@ fn next_free_id_and_unique_rgb_avoid_collisions() {
             name: "A".to_string(),
             terrain: "plains".to_string(),
             base_tax: 10_000,
+            rgo_good: None,
+            rgo_output: None,
         },
         ProvinceDef {
             id: 3,
@@ -214,6 +222,8 @@ fn next_free_id_and_unique_rgb_avoid_collisions() {
             name: "B".to_string(),
             terrain: "plains".to_string(),
             base_tax: 10_000,
+            rgo_good: None,
+            rgo_output: None,
         },
     ];
     let map = LoadedMap {
@@ -243,6 +253,8 @@ fn next_free_id_and_unique_rgb_avoid_collisions() {
         name: "Empty".to_string(),
         terrain: "plains".to_string(),
         base_tax: 10_000,
+        rgo_good: None,
+        rgo_output: None,
     });
     let mut diag = DiagnosticReport::new();
     validate_map_before_save(&zero_map, &mut diag);
@@ -284,6 +296,8 @@ fn country_with_zero_provinces_is_allowed_while_collisions_and_missing_owners_fa
                 name: "P1".to_string(),
                 terrain: "plains".to_string(),
                 base_tax: 10_000,
+                rgo_good: None,
+                rgo_output: None,
             },
             ProvinceDef {
                 id: 2,
@@ -293,6 +307,8 @@ fn country_with_zero_provinces_is_allowed_while_collisions_and_missing_owners_fa
                 name: "Sea".to_string(),
                 terrain: "sea".to_string(),
                 base_tax: 0,
+                rgo_good: None,
+                rgo_output: None,
             },
         ],
         adjacency_edges: Vec::new(),

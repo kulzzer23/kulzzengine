@@ -76,6 +76,8 @@ fn dummy_map(owners: &[u16]) -> LoadedMap {
                 "plains".to_string()
             },
             base_tax: 10_000,
+            rgo_good: None,
+            rgo_output: None,
         })
         .collect();
     LoadedMap {

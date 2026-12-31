@@ -1100,6 +1100,8 @@ mod tests {
                 name: "Море #1".to_string(),
                 terrain: "sea".to_string(),
                 base_tax: 0,
+                rgo_good: None,
+                rgo_output: None,
             },
             ProvinceDef {
                 id: 2,
@@ -1109,6 +1111,8 @@ mod tests {
                 name: "Провинция #2".to_string(),
                 terrain: "plains".to_string(),
                 base_tax: 10_000,
+                rgo_good: None,
+                rgo_output: None,
             },
             ProvinceDef {
                 id: 3,
@@ -1118,6 +1122,8 @@ mod tests {
                 name: "Провинция #3".to_string(),
                 terrain: "hills".to_string(),
                 base_tax: 10_000,
+                rgo_good: None,
+                rgo_output: None,
             },
         ];
         let w = 16u32;
@@ -1259,6 +1265,8 @@ mod tests {
             name: "Провинция #4".to_string(),
             terrain: "plains".to_string(),
             base_tax: 10_000,
+            rgo_good: None,
+            rgo_output: None,
         };
         map.definitions.push(new_def.clone());
         map.definitions.sort_by_key(|d| d.id);

@@ -293,10 +293,8 @@ pub fn format_compact_pop(pop: i64) -> String {
     let abs = pop.abs();
     if abs >= 1_000_000 {
         format!("{:.2} млн", pop as f64 / 1_000_000.0)
-    } else if abs >= 10_000 {
-        format!("{:.1} тыс.", pop as f64 / 1_000.0)
     } else if abs >= 1_000 {
-        format!("{:.2} тыс.", pop as f64 / 1_000.0)
+        format!("{:.1} тыс.", pop as f64 / 1_000.0)
     } else {
         format!("{pop}")
     }

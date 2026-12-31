@@ -54,6 +54,7 @@ fn test_rules() -> SimRules {
             literacy_base: Fixed64::from_raw(2_500),
             tax_efficiency: Fixed64::from_raw(9_000),
             modifier_when_happy: Some(ModifierId(2)),
+            needs: Vec::new(),
         },
         PopTypeRule {
             id: PopTypeId(1),
@@ -61,6 +62,7 @@ fn test_rules() -> SimRules {
             literacy_base: Fixed64::from_raw(5_500),
             tax_efficiency: Fixed64::from_raw(11_500),
             modifier_when_happy: None,
+            needs: Vec::new(),
         },
     ];
     let mechanics = vec![
@@ -149,6 +151,7 @@ fn test_rules() -> SimRules {
         pop_types,
         modifiers,
         mechanics,
+        buildings: Vec::new(),
     }
 }
 
@@ -215,6 +218,16 @@ fn make_test_world(rules: SimRules) -> WorldState {
     ];
     let pops = PopStore::from_cohorts_grouped(5, cohorts).unwrap();
     world.configure_simulation(rules, pops);
+    world.set_province_rgos(
+        vec![None, Some(GoodId(0)), None, None, None],
+        vec![
+            Fixed64::ZERO,
+            Fixed64::from_int(1),
+            Fixed64::ZERO,
+            Fixed64::ZERO,
+            Fixed64::ZERO,
+        ],
+    );
     world
         .apply_command(&Command::SetCountryTaxRate {
             country_id: 1,

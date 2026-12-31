@@ -4,9 +4,9 @@ panel {
     id = "province_card"
     style = paradox_panel
     position = absolute
-    bottom = 10
+    bottom = 14
     width = 360
-    height = 336
+    max_height = 368
     col {
         panel { style = ornate_header height = 44 }
         row {
@@ -14,9 +14,12 @@ panel {
             text { bind = "province_meta" font = ui font_size = 11.5 }
         }
         rich_text { bind = "province_rgo" }
-        col {
-            repeat = buildings
-            panel { style = brass_button height = 48 }
+        scroll {
+            flex_grow = 1
+            col {
+                repeat = buildings
+                panel { style = brass_button height = 48 }
+            }
         }
     }
 }
