@@ -126,11 +126,13 @@ pub struct MapGpu {
     biomes_tex_view: wgpu::TextureView,
     #[cfg(feature = "editor")]
     terrain_textures: TerrainTexturesGpu,
+    #[cfg(feature = "editor")]
+    forest: ForestModels,
     pub shadow_quad_vb: wgpu::Buffer,
     pub shadow_quad_ib: wgpu::Buffer,
     pub spruces: InstancedPropMesh,
     pub pines: InstancedPropMesh,
-    pub deciduous: InstancedPropMesh,
+    pub deciduous: Vec<InstancedPropMesh>,
     pub boulders: InstancedPropMesh,
     pub markers: InstancedPropMesh,
     pub camera_buffer: wgpu::Buffer,
@@ -245,8 +247,9 @@ impl MapGpu {
         let spruces = create_instanced_prop_mesh(device, "spruces", &sv_mesh, &si_mesh, &props_data.spruces);
         let (pv_mesh, pi_mesh) = build_pine_mesh();
         let pines = create_instanced_prop_mesh(device, "pines", &pv_mesh, &pi_mesh, &props_data.pines);
-        let (dv, di) = build_deciduous_mesh();
-        let deciduous = create_instanced_prop_mesh(device, "deciduous", &dv, &di, &props_data.deciduous);
+        let terrain_textures = TerrainTexturesGpu::new(device, queue, vfs);
+        let forest = ForestModels::load(device, queue, vfs);
+        let deciduous = forest.instances(device, &props_data.deciduous);
         let (bv, bi) = build_boulder_mesh();
         let boulders = create_instanced_prop_mesh(device, "boulders", &bv, &bi, &props_data.boulders);
         let (mv, mi) = build_marker_mesh();
@@ -289,7 +292,7 @@ impl MapGpu {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
-        let terrain_textures = TerrainTexturesGpu::new(device, queue, vfs);
+
         let style_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render_style_buffer"),
             contents: bytemuck::bytes_of(&style),
@@ -349,7 +352,7 @@ impl MapGpu {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Uint,
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -379,6 +382,16 @@ impl MapGpu {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -447,6 +460,10 @@ impl MapGpu {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&terrain_textures.normal_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&forest.view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 7,
@@ -547,7 +564,7 @@ impl MapGpu {
         let prop_vertex_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<PropVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32, 5 => Float32x2],
         };
 
         let prop_instance_layout = wgpu::VertexBufferLayout {
@@ -726,7 +743,7 @@ impl MapGpu {
                 entry_point: Some("fs_prop"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: surface_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -734,7 +751,7 @@ impl MapGpu {
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
+                cull_mode: None,
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -900,6 +917,8 @@ impl MapGpu {
             biomes_tex_view,
             #[cfg(feature = "editor")]
             terrain_textures,
+            #[cfg(feature = "editor")]
+            forest,
             shadow_quad_vb,
             shadow_quad_ib,
             spruces,
@@ -1023,6 +1042,10 @@ impl MapGpu {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&self.terrain_textures.normal_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&self.forest.view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 7,
@@ -1342,9 +1365,7 @@ impl MapGpu {
         let (pv_mesh, pi_mesh) = build_pine_mesh();
         self.pines =
             create_instanced_prop_mesh(device, "pines", &pv_mesh, &pi_mesh, &props_data.pines);
-        let (dv, di) = build_deciduous_mesh();
-        self.deciduous =
-            create_instanced_prop_mesh(device, "deciduous", &dv, &di, &props_data.deciduous);
+        self.deciduous = self.forest.instances(device, &props_data.deciduous);
         let (bv, bi) = build_boulder_mesh();
         self.boulders =
             create_instanced_prop_mesh(device, "boulders", &bv, &bi, &props_data.boulders);
@@ -1593,6 +1614,89 @@ fn compute_owner_border_band_mask(
             ((vf.max(vc)).clamp(0.0, 1.0) * 255.0).round() as u8
         })
         .collect()
+}
+
+struct ForestModels {
+    meshes: Vec<(Vec<PropVertex>, Vec<u32>)>,
+    view: wgpu::TextureView,
+}
+
+impl ForestModels {
+    fn load(device: &wgpu::Device, queue: &wgpu::Queue, vfs: &VfsRoot) -> Self {
+        use image::imageops::{resize, FilterType};
+        use wgpu::util::TextureDataOrder;
+        let mut meshes = Vec::new();
+        let mut pixels = Vec::new();
+        let mut layers = 0;
+        for species in ["old_oak", "copper_maple", "golden_aspen"] {
+            let path = format!("gfx/models/trees/{species}.glb");
+            let Some(primitives) = vfs.read_bytes(&path).ok()
+                .and_then(|b| crate::gltf_loader::parse_glb_bytes(&b).ok()) else {
+                continue;
+            };
+            let mut verts = Vec::new();
+            let mut indices = Vec::new();
+            for prim in primitives {
+                let Some(img) = prim.png.as_deref().and_then(|b| image::load_from_memory(b).ok()) else {
+                    continue;
+                };
+                let base = verts.len() as u32;
+                for (i,p) in prim.positions.iter().enumerate() {
+                    verts.push(PropVertex {
+                        pos: p.map(|x| x * 0.53),
+                        normal: prim.normals.get(i).copied().unwrap_or([0.0,1.0,0.0]),
+                        uv: prim.texcoords.get(i).copied().unwrap_or_default(),
+                        // Negative values encode the material layer for textured props.
+                        ao_factor: -(layers as f32 + if img.color().has_alpha() { 1.0 } else { 1.25 }),
+                    });
+                }
+                indices.extend(prim.indices.iter().map(|idx| base + idx));
+                let mut mip = resize(&img.to_rgba8(), 512, 512, FilterType::Triangle);
+                loop {
+                    pixels.extend_from_slice(mip.as_raw());
+                    let n = mip.width()/2;
+                    if n == 0 { break; }
+                    mip = resize(&mip, n, n, FilterType::Triangle);
+                }
+                layers += 1;
+            }
+            if !indices.is_empty() {
+                meshes.push((verts, indices));
+            }
+        }
+        let size: u32 = if meshes.is_empty() {
+            meshes.push(build_deciduous_mesh());
+            pixels = vec![255;4];
+            layers = 1;
+            1
+        } else { 512 };
+        let texture = device.create_texture_with_data(queue, &wgpu::TextureDescriptor {
+            label: Some("forest materials"),
+            size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
+            mip_level_count: size.ilog2()+1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        }, TextureDataOrder::LayerMajor, &pixels);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        Self { meshes, view }
+    }
+
+    fn instances(&self, device: &wgpu::Device, trees: &[PropInstance]) -> Vec<InstancedPropMesh> {
+        let mut groups = vec![Vec::new(); self.meshes.len()];
+        for tree in trees {
+            let index = ((tree.color_rot[3]*13.91).fract()*groups.len() as f32) as usize;
+            groups[index].push(*tree);
+        }
+        self.meshes.iter().zip(groups).map(|((v,i), group)| {
+            create_instanced_prop_mesh(device, "forest species", v, i, &group)
+        }).collect()
+    }
 }
 
 fn create_instanced_prop_mesh(

@@ -1,8 +1,9 @@
 //! Zero-Panic парсер декларативного `.gui`-формата в духе Jomini с точными ошибками `(file, line, col, msg)`.
 
 use crate::style::{
-    AlignKind, ColorRgba, DimValue, Edges, FontRole, JustifyKind, LayoutProps, NamedStyle,
-    OverflowKind, StyleSheet, VisualProps,
+    AlignKind, AttachmentAnchor, AttachmentSpec, AxisStretchMode, ColorRgba, DimValue, Edges,
+    FontRole, JustifyKind, LayoutProps, NamedStyle, OverflowKind, StyleBox, StyleSheet,
+    VisualProps,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -110,6 +111,9 @@ impl GuiDocumentSet {
             for (sname, st) in &doc.styles.styles {
                 set.styles.styles.insert(sname.clone(), st.clone());
             }
+            for (svg_key, svg_xml) in &doc.styles.inline_svgs {
+                set.styles.inline_svgs.insert(svg_key.clone(), svg_xml.clone());
+            }
             let file_key = path
                 .rsplit(['/', '\\'])
                 .next()
@@ -127,6 +131,8 @@ enum TokenKind {
     Str(String),
     LBrace,
     RBrace,
+    LBracket,
+    RBracket,
     Eq,
 }
 
@@ -183,6 +189,31 @@ fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, GuiParseError> {
             col += 1;
             continue;
         }
+        if ch == ',' {
+            col += 1;
+            i += 1;
+            continue;
+        }
+        if ch == '[' {
+            tokens.push(Token {
+                kind: TokenKind::LBracket,
+                line,
+                col,
+            });
+            i += 1;
+            col += 1;
+            continue;
+        }
+        if ch == ']' {
+            tokens.push(Token {
+                kind: TokenKind::RBracket,
+                line,
+                col,
+            });
+            i += 1;
+            col += 1;
+            continue;
+        }
         if ch == '=' {
             tokens.push(Token {
                 kind: TokenKind::Eq,
@@ -191,6 +222,100 @@ fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, GuiParseError> {
             });
             i += 1;
             col += 1;
+            continue;
+        }
+        if ch == '`' && i + 2 < chars.len() && chars[i + 1] == '`' && chars[i + 2] == '`' {
+            let start_line = line;
+            let start_col = col;
+            i += 3;
+            col += 3;
+            let mut s = String::new();
+            let mut closed = false;
+            while i < chars.len() {
+                if chars[i] == '`'
+                    && i + 2 < chars.len()
+                    && chars[i + 1] == '`'
+                    && chars[i + 2] == '`'
+                {
+                    closed = true;
+                    i += 3;
+                    col += 3;
+                    break;
+                }
+                if chars[i] == '\n' {
+                    line += 1;
+                    col = 1;
+                } else {
+                    col += 1;
+                }
+                s.push(chars[i]);
+                i += 1;
+            }
+            if !closed {
+                return Err(GuiParseError {
+                    file: file.to_string(),
+                    line: start_line,
+                    col: start_col,
+                    message: "unterminated fenced block".to_string(),
+                });
+            }
+            let trimmed = s.trim_start();
+            let cleaned = if let Some(rest) = trimmed.strip_prefix("svg") {
+                if rest.starts_with(char::is_whitespace) {
+                    rest.trim().to_string()
+                } else {
+                    s.trim().to_string()
+                }
+            } else {
+                s.trim().to_string()
+            };
+            tokens.push(Token {
+                kind: TokenKind::Str(cleaned),
+                line: start_line,
+                col: start_col,
+            });
+            continue;
+        }
+        if ch == '"' && i + 2 < chars.len() && chars[i + 1] == '"' && chars[i + 2] == '"' {
+            let start_line = line;
+            let start_col = col;
+            i += 3;
+            col += 3;
+            let mut s = String::new();
+            let mut closed = false;
+            while i < chars.len() {
+                if chars[i] == '"'
+                    && i + 2 < chars.len()
+                    && chars[i + 1] == '"'
+                    && chars[i + 2] == '"'
+                {
+                    closed = true;
+                    i += 3;
+                    col += 3;
+                    break;
+                }
+                if chars[i] == '\n' {
+                    line += 1;
+                    col = 1;
+                } else {
+                    col += 1;
+                }
+                s.push(chars[i]);
+                i += 1;
+            }
+            if !closed {
+                return Err(GuiParseError {
+                    file: file.to_string(),
+                    line: start_line,
+                    col: start_col,
+                    message: "unterminated triple-quoted string".to_string(),
+                });
+            }
+            tokens.push(Token {
+                kind: TokenKind::Str(s.trim().to_string()),
+                line: start_line,
+                col: start_col,
+            });
             continue;
         }
         if ch == '"' {
@@ -253,7 +378,7 @@ fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, GuiParseError> {
         let mut ident = String::new();
         while i < chars.len() {
             let c = chars[i];
-            if c.is_whitespace() || matches!(c, '{' | '}' | '=' | '"' | '#') {
+            if c.is_whitespace() || matches!(c, '{' | '}' | '[' | ']' | ',' | '=' | '"' | '#' | '`') {
                 break;
             }
             ident.push(c);
@@ -270,11 +395,26 @@ fn tokenize(file: &str, src: &str) -> Result<Vec<Token>, GuiParseError> {
     Ok(tokens)
 }
 
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn validate_svg_xml(src: &str) -> bool {
+    let t = src.trim();
+    t.contains("<svg") && (t.contains("</svg>") || t.contains("/>"))
+}
+
 struct Parser<'a> {
     file: &'a str,
     tokens: &'a [Token],
     pos: usize,
     colors: &'a mut BTreeMap<String, ColorRgba>,
+    inline_svgs: &'a mut BTreeMap<String, String>,
 }
 
 impl<'a> Parser<'a> {
@@ -400,8 +540,130 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn apply_prop(
+    fn parse_axis_stretch(
         &self,
+        s: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<AxisStretchMode, GuiParseError> {
+        match s {
+            "stretch" => Ok(AxisStretchMode::Stretch),
+            "tile" => Ok(AxisStretchMode::Tile),
+            _ => Err(GuiParseError {
+                file: self.file.to_string(),
+                line,
+                col,
+                message: format!("invalid axis_stretch '{s}' (expected stretch or tile)"),
+            }),
+        }
+    }
+
+    fn parse_f32_list(&mut self, expected_max: usize) -> Result<Vec<f32>, GuiParseError> {
+        if self.peek().is_some_and(|t| matches!(t.kind, TokenKind::LBracket)) {
+            let lb = self.next().unwrap();
+            let mut vals = Vec::new();
+            while let Some(t) = self.peek() {
+                if matches!(t.kind, TokenKind::RBracket) {
+                    self.next();
+                    if vals.is_empty() || vals.len() > expected_max {
+                        return Err(GuiParseError {
+                            file: self.file.to_string(),
+                            line: lb.line,
+                            col: lb.col,
+                            message: format!("expected 1..={expected_max} numbers in [...]"),
+                        });
+                    }
+                    return Ok(vals);
+                }
+                let (line, col) = (t.line, t.col);
+                let s = self.expect_ident_or_str()?;
+                vals.push(self.parse_f32(&s, line, col)?);
+            }
+            Err(GuiParseError {
+                file: self.file.to_string(),
+                line: lb.line,
+                col: lb.col,
+                message: "unclosed '[' list".to_string(),
+            })
+        } else {
+            let t = self.peek().ok_or_else(|| self.err_here("expected number or '['"))?;
+            let (line, col) = (t.line, t.col);
+            let s = self.expect_ident_or_str()?;
+            Ok(vec![self.parse_f32(&s, line, col)?])
+        }
+    }
+
+    fn parse_edges_value(&mut self) -> Result<Edges, GuiParseError> {
+        let pos = self.peek().map(|t| (t.line, t.col)).unwrap_or((1, 1));
+        let vals = self.parse_f32_list(4)?;
+        match vals.as_slice() {
+            [v] => Ok(Edges::all(*v)),
+            [x, y] => Ok(Edges::xy(*x, *y)),
+            [l, t, r, b] => Ok(Edges {
+                left: *l,
+                top: *t,
+                right: *r,
+                bottom: *b,
+            }),
+            _ => Err(GuiParseError {
+                file: self.file.to_string(),
+                line: pos.0,
+                col: pos.1,
+                message: "expected 1, 2, or 4 margin values [left, top, right, bottom]".to_string(),
+            }),
+        }
+    }
+
+    fn parse_slice4_value(&mut self) -> Result<[f32; 4], GuiParseError> {
+        let pos = self.peek().map(|t| (t.line, t.col)).unwrap_or((1, 1));
+        let vals = self.parse_f32_list(4)?;
+        match vals.as_slice() {
+            [v] => Ok([*v, *v, *v, *v]),
+            [h, v] => Ok([*h, *v, *h, *v]),
+            [l, t, r, b] => Ok([*l, *t, *r, *b]),
+            _ => Err(GuiParseError {
+                file: self.file.to_string(),
+                line: pos.0,
+                col: pos.1,
+                message: "expected 1, 2, or 4 slice values [left, top, right, bottom]".to_string(),
+            }),
+        }
+    }
+
+    fn parse_vec2_value(&mut self) -> Result<[f32; 2], GuiParseError> {
+        let vals = self.parse_f32_list(2)?;
+        match vals.as_slice() {
+            [v] => Ok([*v, *v]),
+            [x, y] => Ok([*x, *y]),
+            _ => unreachable!(),
+        }
+    }
+
+    fn resolve_asset_source(
+        &mut self,
+        val: &str,
+        line: usize,
+        col: usize,
+    ) -> Result<String, GuiParseError> {
+        let trimmed = val.trim();
+        if trimmed.starts_with('<') || trimmed.contains("<svg") {
+            if !validate_svg_xml(trimmed) {
+                return Err(GuiParseError {
+                    file: self.file.to_string(),
+                    line,
+                    col,
+                    message: "invalid inline SVG block: expected <svg ...>...</svg>".to_string(),
+                });
+            }
+            let key = format!("inline_svg:{:016x}", fnv1a_64(trimmed.as_bytes()));
+            self.inline_svgs.insert(key.clone(), trimmed.to_string());
+            return Ok(key);
+        }
+        Ok(val.to_string())
+    }
+
+    fn apply_prop(
+        &mut self,
         key: &str,
         val: &str,
         pos: (usize, usize),
@@ -492,10 +754,10 @@ impl<'a> Parser<'a> {
             "bg_color" => visual.bg_color = Some(self.parse_color_val(val, line, col)?),
             "bg_grad_top" => visual.bg_grad_top = Some(self.parse_color_val(val, line, col)?),
             "bg_grad_bottom" => visual.bg_grad_bottom = Some(self.parse_color_val(val, line, col)?),
-            "bg_tex" => visual.bg_tex = Some(val.to_string()),
+            "bg_tex" => visual.bg_tex = Some(self.resolve_asset_source(val, line, col)?),
             "bg_tile_px" => visual.bg_tile_px = Some(self.parse_f32(val, line, col)?),
-            "frame_9slice" => visual.frame_9slice = Some(val.to_string()),
-            "frame_3slice" => visual.frame_3slice = Some(val.to_string()),
+            "frame_9slice" => visual.frame_9slice = Some(self.resolve_asset_source(val, line, col)?),
+            "frame_3slice" => visual.frame_3slice = Some(self.resolve_asset_source(val, line, col)?),
             "border_width" => visual.border_width = Some(self.parse_f32(val, line, col)?),
             "border_color" => visual.border_color = Some(self.parse_color_val(val, line, col)?),
             "bevel" => visual.bevel = Some(self.parse_bool(val, line, col)?),
@@ -522,14 +784,22 @@ impl<'a> Parser<'a> {
             "text_shadow" => visual.text_shadow = Some(self.parse_bool(val, line, col)?),
             "opacity" => visual.opacity = Some(self.parse_f32(val, line, col)?),
             "clip_children" => visual.clip_children = Some(self.parse_bool(val, line, col)?),
+            "inner_vignette" => {
+                visual.inner_vignette = Some(self.parse_f32(val, line, col)?.clamp(0.0, 1.0));
+            }
+            "grain" => {
+                visual.grain = Some(self.parse_f32(val, line, col)?.clamp(0.0, 1.0));
+            }
             other => {
                 if let Some(node) = node_opt {
                     match other {
                         "id" => node.id = Some(val.to_string()),
                         "style" => node.style_name = Some(val.to_string()),
                         "text" => node.text = Some(val.to_string()),
-                        "icon" => node.icon = Some(val.to_string()),
-                        "icon_small" => node.icon_small = Some(val.to_string()),
+                        "icon" => node.icon = Some(self.resolve_asset_source(val, line, col)?),
+                        "icon_small" => {
+                            node.icon_small = Some(self.resolve_asset_source(val, line, col)?);
+                        }
                         "bind" => node.bind = Some(val.to_string()),
                         "repeat" => node.repeat = Some(val.to_string()),
                         "visible_if" => node.visible_if = Some(val.to_string()),
@@ -558,6 +828,187 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    fn parse_attach_block(&mut self, pos: (usize, usize)) -> Result<AttachmentSpec, GuiParseError> {
+        let anchor_tok = self.peek().cloned().ok_or_else(|| self.err_here("expected attachment anchor"))?;
+        let anchor_kw = self.expect_ident_or_str()?;
+        let anchor = AttachmentAnchor::from_kw(&anchor_kw).ok_or_else(|| GuiParseError {
+            file: self.file.to_string(),
+            line: anchor_tok.line,
+            col: anchor_tok.col,
+            message: format!("unknown attach anchor '{anchor_kw}'"),
+        })?;
+        self.expect_lbrace()?;
+        let mut spec = AttachmentSpec::new(anchor, String::new());
+        let mut has_source = false;
+        while let Some(t) = self.peek() {
+            if matches!(t.kind, TokenKind::RBrace) {
+                self.next();
+                if !has_source || spec.source.is_empty() {
+                    return Err(GuiParseError {
+                        file: self.file.to_string(),
+                        line: pos.0,
+                        col: pos.1,
+                        message: "attach block requires non-empty 'source'".to_string(),
+                    });
+                }
+                return Ok(spec);
+            }
+            let line = t.line;
+            let col = t.col;
+            let key = self.expect_ident_or_str()?;
+            self.expect_eq()?;
+            match key.as_str() {
+                "source" => {
+                    let val = self.expect_ident_or_str()?;
+                    spec.source = self.resolve_asset_source(&val, line, col)?;
+                    has_source = true;
+                }
+                "size" => spec.size = self.parse_vec2_value()?,
+                "offset" => spec.offset = self.parse_vec2_value()?,
+                "z_bias" => {
+                    let val = self.expect_ident_or_str()?;
+                    spec.z_bias = val.parse::<i32>().map_err(|_| GuiParseError {
+                        file: self.file.to_string(),
+                        line,
+                        col,
+                        message: format!("invalid z_bias '{val}'"),
+                    })?;
+                }
+                "opacity" => {
+                    let val = self.expect_ident_or_str()?;
+                    spec.opacity = self.parse_f32(&val, line, col)?.clamp(0.0, 1.0);
+                }
+                "interactive" => {
+                    let val = self.expect_ident_or_str()?;
+                    spec.interactive = self.parse_bool(&val, line, col)?;
+                }
+                "on_click" => {
+                    spec.on_click = Some(self.expect_ident_or_str()?);
+                }
+                "tooltip" => {
+                    spec.tooltip = Some(self.expect_ident_or_str()?);
+                }
+                other => {
+                    return Err(GuiParseError {
+                        file: self.file.to_string(),
+                        line,
+                        col,
+                        message: format!("unknown attach property '{other}'"),
+                    });
+                }
+            }
+        }
+        Err(self.err_here("unclosed attach block"))
+    }
+
+    fn parse_stylebox_block(&mut self) -> Result<StyleBox, GuiParseError> {
+        self.expect_lbrace()?;
+        let mut sb = StyleBox::default();
+        while let Some(t) = self.peek() {
+            if matches!(t.kind, TokenKind::RBrace) {
+                self.next();
+                return Ok(sb);
+            }
+            let line = t.line;
+            let col = t.col;
+            let key = self.expect_ident_or_str()?;
+            if key == "attach" {
+                sb.attachments.push(self.parse_attach_block((line, col))?);
+                continue;
+            }
+            self.expect_eq()?;
+            match key.as_str() {
+                "texture" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.texture = Some(self.resolve_asset_source(&val, line, col)?);
+                }
+                "slice" => sb.slice = self.parse_slice4_value()?,
+                "tex_slice" => sb.tex_slice = Some(self.parse_slice4_value()?),
+                "axis_stretch" => {
+                    let val = self.expect_ident_or_str()?;
+                    let m = self.parse_axis_stretch(&val, line, col)?;
+                    sb.axis_stretch_h = m;
+                    sb.axis_stretch_v = m;
+                    sb.axis_stretch_center_h = m;
+                    sb.axis_stretch_center_v = m;
+                }
+                "axis_stretch_h" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.axis_stretch_h = self.parse_axis_stretch(&val, line, col)?;
+                }
+                "axis_stretch_v" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.axis_stretch_v = self.parse_axis_stretch(&val, line, col)?;
+                }
+                "axis_stretch_center" => {
+                    let val = self.expect_ident_or_str()?;
+                    let m = self.parse_axis_stretch(&val, line, col)?;
+                    sb.axis_stretch_center_h = m;
+                    sb.axis_stretch_center_v = m;
+                }
+                "axis_stretch_center_h" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.axis_stretch_center_h = self.parse_axis_stretch(&val, line, col)?;
+                }
+                "axis_stretch_center_v" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.axis_stretch_center_v = self.parse_axis_stretch(&val, line, col)?;
+                }
+                "content_margin" => sb.content_margin = self.parse_edges_value()?,
+                "expand_margin" => sb.expand_margin = self.parse_edges_value()?,
+                "inner_vignette" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.inner_vignette = Some(self.parse_f32(&val, line, col)?.clamp(0.0, 1.0));
+                }
+                "grain" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.grain = Some(self.parse_f32(&val, line, col)?.clamp(0.0, 1.0));
+                }
+                "shadow" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.shadow = Some(self.parse_f32(&val, line, col)?);
+                }
+                "bevel" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.bevel = Some(self.parse_bool(&val, line, col)?);
+                }
+                "bg_color" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.bg_color = Some(self.parse_color_val(&val, line, col)?);
+                }
+                "bg_grad_top" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.bg_grad_top = Some(self.parse_color_val(&val, line, col)?);
+                }
+                "bg_grad_bottom" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.bg_grad_bottom = Some(self.parse_color_val(&val, line, col)?);
+                }
+                "border_width" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.border_width = Some(self.parse_f32(&val, line, col)?);
+                }
+                "border_color" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.border_color = Some(self.parse_color_val(&val, line, col)?);
+                }
+                "radius" => {
+                    let val = self.expect_ident_or_str()?;
+                    sb.radius = Some(self.parse_f32(&val, line, col)?);
+                }
+                other => {
+                    return Err(GuiParseError {
+                        file: self.file.to_string(),
+                        line,
+                        col,
+                        message: format!("unknown stylebox property '{other}'"),
+                    });
+                }
+            }
+        }
+        Err(self.err_here("unclosed stylebox block"))
+    }
+
     fn parse_style_block(&mut self) -> Result<NamedStyle, GuiParseError> {
         self.expect_lbrace()?;
         let mut st = NamedStyle::default();
@@ -569,6 +1020,14 @@ impl<'a> Parser<'a> {
             let line = t.line;
             let col = t.col;
             let key = self.expect_ident_or_str()?;
+            if key == "stylebox" {
+                st.visual.stylebox = Some(self.parse_stylebox_block()?);
+                continue;
+            }
+            if key == "attach" {
+                st.visual.attachments.push(self.parse_attach_block((line, col))?);
+                continue;
+            }
             self.expect_eq()?;
             let val = self.expect_ident_or_str()?;
             self.apply_prop(&key, &val, (line, col), &mut st.layout, &mut st.visual, None)?;
@@ -590,6 +1049,14 @@ impl<'a> Parser<'a> {
             let line = t.line;
             let col = t.col;
             let kw = self.expect_ident_or_str()?;
+            if kw == "stylebox" {
+                node.visual.stylebox = Some(self.parse_stylebox_block()?);
+                continue;
+            }
+            if kw == "attach" {
+                node.visual.attachments.push(self.parse_attach_block((line, col))?);
+                continue;
+            }
             let next_is_lbrace = self.peek().is_some_and(|nt| matches!(nt.kind, TokenKind::LBrace));
             if next_is_lbrace && let Some(child_kind) = WidgetKind::from_kw(&kw) {
                 let child = self.parse_widget(child_kind)?;
@@ -626,6 +1093,7 @@ pub fn parse_gui_document_with_colors(
         tokens: &tokens,
         pos: 0,
         colors: &mut doc.styles.colors,
+        inline_svgs: &mut doc.styles.inline_svgs,
     };
 
     while let Some(t) = parser.peek() {
@@ -639,6 +1107,22 @@ pub fn parse_gui_document_with_colors(
                 let hex = parser.expect_ident_or_str()?;
                 let c = parser.parse_color_val(&hex, line, col)?;
                 parser.colors.insert(name, c);
+            }
+            "svg" => {
+                let name = parser.expect_ident_or_str()?;
+                if parser.peek().is_some_and(|nt| matches!(nt.kind, TokenKind::Eq)) {
+                    parser.next();
+                }
+                let xml = parser.expect_ident_or_str()?;
+                if !validate_svg_xml(&xml) {
+                    return Err(GuiParseError {
+                        file: file.to_string(),
+                        line,
+                        col,
+                        message: format!("invalid inline SVG '{name}': expected <svg ...>...</svg>"),
+                    });
+                }
+                parser.inline_svgs.insert(format!("svg:{name}"), xml.trim().to_string());
             }
             "style" => {
                 let name = parser.expect_ident_or_str()?;

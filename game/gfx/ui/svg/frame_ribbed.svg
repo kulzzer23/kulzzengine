@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <!-- 9-slice бронзово-стальная рамка (slice = 24): углы [0..24] и [72..96], тайловые рёбра [24..72] -->
+  <!-- Верхний и нижний борт (тайлится по X в [24..72]) -->
+  <rect x="24" y="2" width="48" height="12" fill="#4A5258" stroke="#0A0E10" stroke-width="2"/>
+  <rect x="24" y="4" width="48" height="3" fill="#B08B4F"/>
+  <line x1="24" y1="3" x2="72" y2="3" stroke="#DFC286" stroke-width="1.5"/>
+  <line x1="24" y1="13" x2="72" y2="13" stroke="#755A31" stroke-width="1.5"/>
+  <!-- Косые рёбра/насечки (шаг 12, кратно 48 для бесшовного tile) -->
+  <g stroke="#0A0E10" stroke-width="2" stroke-linecap="square">
+    <line x1="24" y1="13" x2="30" y2="3"/>
+    <line x1="36" y1="13" x2="42" y2="3"/>
+    <line x1="48" y1="13" x2="54" y2="3"/>
+    <line x1="60" y1="13" x2="66" y2="3"/>
+  </g>
+  <g stroke="#DFC286" stroke-width="1.2" opacity="0.7">
+    <line x1="26" y1="12" x2="31" y2="4"/>
+    <line x1="38" y1="12" x2="43" y2="4"/>
+    <line x1="50" y1="12" x2="55" y2="4"/>
+    <line x1="62" y1="12" x2="67" y2="4"/>
+  </g>
+
+  <rect x="24" y="82" width="48" height="12" fill="#4A5258" stroke="#0A0E10" stroke-width="2"/>
+  <rect x="24" y="85" width="48" height="4" fill="#755A31"/>
+  <line x1="24" y1="83" x2="72" y2="83" stroke="#B08B4F" stroke-width="1.5"/>
+  <g stroke="#0A0E10" stroke-width="2" stroke-linecap="square">
+    <line x1="24" y1="93" x2="30" y2="83"/>
+    <line x1="36" y1="93" x2="42" y2="83"/>
+    <line x1="48" y1="93" x2="54" y2="83"/>
+    <line x1="60" y1="93" x2="66" y2="83"/>
+  </g>
+
+  <!-- Левый и правый борт (тайлится по Y в [24..72]) -->
+  <rect x="2" y="24" width="12" height="48" fill="#4A5258" stroke="#0A0E10" stroke-width="2"/>
+  <rect x="4" y="24" width="3" height="48" fill="#B08B4F"/>
+  <line x1="3" y1="24" x2="3" y2="72" stroke="#DFC286" stroke-width="1.5"/>
+  <g stroke="#0A0E10" stroke-width="2" stroke-linecap="square">
+    <line x1="3" y1="24" x2="13" y2="30"/>
+    <line x1="3" y1="36" x2="13" y2="42"/>
+    <line x1="3" y1="48" x2="13" y2="54"/>
+    <line x1="3" y1="60" x2="13" y2="66"/>
+  </g>
+
+  <rect x="82" y="24" width="12" height="48" fill="#4A5258" stroke="#0A0E10" stroke-width="2"/>
+  <rect x="85" y="24" width="4" height="48" fill="#755A31"/>
+  <line x1="83" y1="24" x2="83" y2="72" stroke="#B08B4F" stroke-width="1.5"/>
+  <g stroke="#0A0E10" stroke-width="2" stroke-linecap="square">
+    <line x1="83" y1="24" x2="93" y2="30"/>
+    <line x1="83" y1="36" x2="93" y2="42"/>
+    <line x1="83" y1="48" x2="93" y2="54"/>
+    <line x1="83" y1="60" x2="93" y2="66"/>
+  </g>
+
+  <!-- 4 клёпаных уголка -->
+  <g stroke="#0A0E10" stroke-width="2">
+    <!-- TL -->
+    <polygon points="2,2 22,2 22,12 12,12 12,22 2,22" fill="#B08B4F"/>
+    <polygon points="2,2 22,2 20,5 5,5 5,20 2,22" fill="#DFC286" stroke="none"/>
+    <circle cx="8" cy="8" r="2.6" fill="#ECE4D2"/>
+    <!-- TR -->
+    <polygon points="74,2 94,2 94,22 84,22 84,12 74,12" fill="#B08B4F"/>
+    <circle cx="88" cy="8" r="2.6" fill="#ECE4D2"/>
+    <!-- BL -->
+    <polygon points="2,74 12,74 12,84 22,84 22,94 2,94" fill="#755A31"/>
+    <circle cx="8" cy="88" r="2.6" fill="#DFC286"/>
+    <!-- BR -->
+    <polygon points="84,74 94,74 94,94 74,94 74,84 84,84" fill="#755A31"/>
+    <circle cx="88" cy="88" r="2.6" fill="#DFC286"/>
+  </g>
+</svg>

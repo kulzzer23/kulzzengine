@@ -31,6 +31,23 @@
 - **Графика и Look-Dev (Этап 2.3 + 2.4, без изменений):**
   - `game/map/mirror_basin` (`1024×512`, 124 пров., 328 рёбер), `game/gfx/terrain/`, шейдеры `*.wgsl` и `borders.rs` не тронуты (`client_assets_checksum = 0xb9994b92f1ed3a86` неизменен).
 - **Тесты (`just verify`):** **75 passed, 0 failed** (включая `writer_tests.rs`, `camera_raycast_respects_offset_viewport_rect`, `dirty_queue_conflict_never_overwrites_buffer`, `hot_reload_keeps_last_valid_catalog_on_syntax_error`).
+- **`just verify` — GREEN:** `cargo test --workspace --all-targets` — 75 passed / 0 failed, 0 ошибок и 0 предупреждений; `cargo clippy --workspace --all-targets -- -D warnings` — чист; `cargo check --workspace --no-default-features` и `cargo check -p core_sim --no-default-features` — чист; внешние `lint` и `test` — чист.
+
+### Беззависимости и зависимости крейтов
+
+- `core_sim` — **ноль зависимостей** от графики (`wgpu`, `winit`, `egui`), сети, окна и файловой системы.
+- `vfs_parser` и `net_lockstep` зависят только от `core_sim`.
+- `editor_ui` зависит от `core_sim` и `vfs_parser`; подключается в `render_client` строго за флагом `default = ["editor"]` и полностью вырезается при `--no-default-features`.
+
+## Чемпионы зависимостей
+
+- `Cargo.toml` (workspace): `slotmap`, `zstd`, `tracing`, `thiserror`, `postcard`, `tracing-subscriber` (всего 6, все `workspace = true`).
+- `crates/core_sim/Cargo.toml`: `tracing` — единственный `workspace = true` (вместо `thiserror`, который был до).
+- `crates/net_lockstep/Cargo.toml`: `core_sim`, `postcard`.
+- `crates/render_client/Cargo.toml`: `net_lockstep.workspace = true`.
+- `crates/sim_observer/Cargo.toml`: `net_lockstep`, `tracing-subscriber`.
+
+### Следующий логичный шаг: Задача #11 (RGO провинций, здания и баланс товаров)
 
 ## В работе прямо сейчас
 - Нет активного незавершённого кода.
@@ -41,6 +58,16 @@
 - Manifest-предупреждения Cargo о заранее добавленных в workspace/крейты неиспользуемых зависимостях (`slotmap`, `zstd`, `cosmic-text`, `taffy`, `notify`, `net_lockstep` и др.).
 
 ## Последний Handoff
+
+### Модели деревьев
+
+Генератор `tools/blender/trees.py` собирает дуб, клён и осину в Blender 5.3.1. Player загружает три GLB через VFS и рисует лиственные рощи экземплярами мешей по 4272 треугольника. Встроенные текстуры коры и побегов имеют размер 512×512. Проверочные кадры — `docs/forest-in-game.png` и `docs/forest-close.png`. Проверка производительности большого леса остаётся открытой.
+
+### SVG-пайплайн, StyleBox / NinePatch, `clip_children: false` и `attachments` в `game_ui` + `render_client`
+- В `crates/game_ui` (`style.rs`, `dsl.rs`, `draw_list.rs`, `layout.rs`): добавлены `StyleBox` / `NinePatch` (`texture`, `slice`, `axis_stretch` `stretch | tile` отдельно для краёв и центра, `content_margin`, `expand_margin`, `inner_vignette`, `grain`), `clip_children: false`, декларативные слоты `attach <anchor>` (без перехвата кликов по умолчанию, с учётом `expand_margin` и `UiScale`), а также поддержка SVG-путей (`gfx/ui/svg/*.svg`) и инлайн-блоков `svg <name> = """..."""`. `game_ui` по-прежнему имеет 0 зависимостей от `resvg`, `wgpu`, `winit`, `egui*`, `notify`.
+- В `crates/render_client`: добавлен `svg_cache.rs` на `resvg 0.51.0` (`default-features = false`, без текстового пайплайна/системных шрифтов) с кэшем `(asset_key, w, h)`, полной цепочкой mipmap'ов + `Trilinear`, поддержкой `VfsRoot` (включая `mods/`) и Zero-Panic Hot-Reload (`hot_reload.rs` расширен на `.gui` и `.svg` с сохранением старой текстуры при ошибке). В `shaders/ui.wgsl` добавлены `kind == 6u` (`Slice9` с `fract()` и `textureSampleGrad` для бесшовного тайлинга) и процедурные `inner_vignette` + `grain` (без слова `meta`).
+- Создан гайд [STYLE.md](file:///d:/kulzzengine/game/gfx/ui/svg/STYLE.md) и 5 тестовых SVG в `game/gfx/ui/svg/` (`frame_ribbed.svg`, `finial_astrolabe.svg`, `good_food.svg`, `good_materials.svg`, `good_ore.svg`), подключённых в `game/gui/styles.gui`, `game/gui/province_card.gui` и `game/gui/hud_topbar.gui`.
+- Проверки: `cargo test -p game_ui` (`8 passed`), `cargo test -p render_client svg_cache` (`2 passed`), `cargo clippy -p game_ui -p editor_ui -p render_client --lib --bins -- -D warnings` (чист), `cargo check -p render_client --no-default-features` (чист), `build_release.bat --no-pause` (`KulzzEngine.exe`: 19 889 152 → 21 280 768 байт; `KulzzEngine-win64.zip`: 92 943 473 → 93 560 410 байт), визуальная проверка скриншотов на `1280×720` (и с масштабом `Ctrl+=`).
 
 ### Стол главного картографа
 

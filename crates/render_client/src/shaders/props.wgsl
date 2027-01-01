@@ -36,10 +36,14 @@ var<uniform> u_cam: CameraUniform;
 @group(0) @binding(4)
 var<uniform> u_style: RenderStyleParams;
 
+@group(0) @binding(10) var forest_materials: texture_2d_array<f32>;
+@group(0) @binding(7) var forest_sampler: sampler;
+
 struct PropVertexIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) ao_factor: f32,
+    @location(5) uv: vec2<f32>,
     @location(3) inst_pos_scale: vec4<f32>,
     @location(4) inst_color_rot: vec4<f32>,
 };
@@ -137,6 +141,12 @@ fn vs_prop(in: PropVertexIn) -> PropVertexOut {
     out.ao_factor = in.ao_factor;
     out.local_uv = in.pos.xz;
     out.screen_uv = (clip.xy / max(clip.w, 0.0001)) * 0.5 + vec2<f32>(0.5);
+    if (in.ao_factor < 0.0) {
+        out.local_uv = in.uv;
+        let radial = length(in.pos.xz);
+        let exposure = clamp(radial*0.52 + in.pos.y*0.24 - 0.25, 0.0, 1.0);
+        out.color = vec3<f32>(mix(0.45,0.94,exposure)*(0.88+0.12*abs(sa)));
+    }
     return out;
 }
 
@@ -169,7 +179,24 @@ fn fs_prop(in: PropVertexOut) -> @location(0) vec4<f32> {
         * (hemi + sun_col * (ndl * 0.92 * cloud + sss))
         * mix(1.0, in.ao_factor, clamp(u_style.ao_strength, 0.45, 0.95));
 
+    var coverage = 1.0;
     // Высотный туман + воздушная дымка (синхронно с map.wgsl).
+    if (in.ao_factor < 0.0) {
+        let leaf = textureSample(forest_materials, forest_sampler, in.local_uv, i32(round(-in.ao_factor))-1);
+        let fringe = clamp(fwidth(leaf.a)*0.65, 0.06, 0.24);
+        coverage = smoothstep(0.28-fringe, 0.28+fringe, leaf.a);
+        if (coverage < 0.02) { discard; }
+        lit = leaf.rgb * in.color * (hemi + sun_col * cloud * (0.20 + 0.64*max(dot(n,sun_dir), 0.0) + 0.16*abs(dot(n,sun_dir))));
+        if (fract(-in.ao_factor + 0.01) > 0.15) {
+            let layer = i32(round(-in.ao_factor))-1;
+            let groove = textureSample(forest_materials, forest_sampler, in.local_uv + vec2<f32>(1.0/512.0,0.0), layer);
+            let slope = dot(groove.rgb-leaf.rgb, vec3<f32>(0.21,0.72,0.07));
+            let tangent = normalize(cross(n,vec3<f32>(0.001,1.0,0.0)));
+            let bark_normal = normalize(n - tangent * clamp(slope*16.0,-0.48,0.48));
+            lit = leaf.rgb * in.color * (hemi + sun_col*cloud*(0.19+0.81*max(dot(bark_normal,sun_dir),0.0)));
+        }
+    }
+
     let frag_dist = length(u_cam.camera_pos.xyz - in.world_pos);
     let fog_density = u_style.fog_strength * 0.0014;
     let dist_fog = 1.0 - exp(-frag_dist * fog_density);
@@ -188,10 +215,29 @@ fn fs_prop(in: PropVertexOut) -> @location(0) vec4<f32> {
     mapped *= clamp(vig, 0.68, 1.0);
 
     let final_col = select(linear_to_srgb(mapped), mapped, u_style.is_srgb_surface >= 0.5);
-    return vec4<f32>(final_col, 1.0);
+    return vec4<f32>(final_col, coverage);
 }
 
 // Вытянутые направленные тени под деревьями и валунами (смещены от направления солнца).
+@group(0) @binding(3) var t_height: texture_2d<u32>;
+
+fn shadow_ground_y(xz: vec2<f32>) -> f32 {
+    let edge = vec2<i32>(textureDimensions(t_height)) - 1;
+    let pixel = clamp(xz - 0.5, vec2<f32>(0), vec2<f32>(edge));
+    let lo = vec2<i32>(floor(pixel));
+    let hi = min(lo+1, edge);
+    let f = fract(pixel);
+    let row0 = mix(f32(textureLoad(t_height, lo, 0).r),
+                   f32(textureLoad(t_height, vec2<i32>(hi.x,lo.y), 0).r), f.x);
+    let row1 = mix(f32(textureLoad(t_height, vec2<i32>(lo.x,hi.y), 0).r),
+                   f32(textureLoad(t_height, hi, 0).r), f.x);
+    let h = mix(row0,row1,f.y)/65535.0;
+    let sea = f32(u_cam.sea_level)/65535.0;
+    let t = max(0.0, h-sea)/max(0.0001,1.0-sea);
+    let relief = sea + (1.0-sea)*(0.65*t + 1.15*pow(t,2.25));
+    return select(h, relief, h > sea)*u_cam.height_scale;
+}
+
 @vertex
 fn vs_contact_shadow(in: PropVertexIn) -> PropVertexOut {
     let paper_t = compute_paper_blend();
@@ -206,11 +252,11 @@ fn vs_contact_shadow(in: PropVertexIn) -> PropVertexOut {
     // Ориентируем теневой эллипс вдоль направления солнечного луча.
     let lx = in.pos.x;
     let lz = in.pos.z;
-    let along = lz * stretch * s;
+    let along = lz * min(stretch, 1.55) * s;
     let across = lx * 0.88 * s;
     let offset_xz = dir_xz * (0.95 * stretch * 0.42 * s);
     let world_xz = in.inst_pos_scale.xz + offset_xz + dir_xz * along + perp_xz * across;
-    let world_pos = vec3<f32>(world_xz.x, in.inst_pos_scale.y + in.pos.y, world_xz.y);
+    let world_pos = vec3<f32>(world_xz.x, shadow_ground_y(world_xz) + 0.42, world_xz.y);
 
     var out: PropVertexOut;
     out.clip_pos = u_cam.view_proj * vec4<f32>(world_pos, 1.0);
@@ -230,7 +276,9 @@ fn fs_contact_shadow(in: PropVertexOut) -> @location(0) vec4<f32> {
         discard;
     }
     let r = length(in.local_uv);
-    let a = (1.0 - smoothstep(0.15, 0.96, r)) * 0.56 * (1.0 - paper_t);
+    let contact = exp(-24.0*dot(in.local_uv+vec2<f32>(0.0,0.20),in.local_uv+vec2<f32>(0.0,0.20)));
+    let canopy = 1.0-smoothstep(0.14, 0.98, r);
+    let a = (0.25*contact + 0.25*canopy)*(1.0-paper_t);
     if (a < 0.01) {
         discard;
     }

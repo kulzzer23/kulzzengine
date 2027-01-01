@@ -21,6 +21,7 @@ pub struct PropVertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub ao_factor: f32,
+    pub uv: [f32; 2],
 }
 
 /// Один инстанс дерева, валуна или маркера провинции (32 байта → кратно 16).
@@ -426,9 +427,9 @@ fn push_cone(
         let p1 = [a1.cos() * radius, y_base, a1.sin() * radius];
         let tip = [0.0, y_tip, 0.0];
         let base = verts.len() as u32;
-        verts.push(PropVertex { pos: p0, normal: n, ao_factor: ao_base });
-        verts.push(PropVertex { pos: tip, normal: n, ao_factor: ao_tip });
-        verts.push(PropVertex { pos: p1, normal: n, ao_factor: ao_base });
+        verts.push(PropVertex { uv: [0.0; 2], pos: p0, normal: n, ao_factor: ao_base });
+        verts.push(PropVertex { uv: [0.0; 2], pos: tip, normal: n, ao_factor: ao_tip });
+        verts.push(PropVertex { uv: [0.0; 2], pos: p1, normal: n, ao_factor: ao_base });
         inds.extend_from_slice(&[base, base + 1, base + 2]);
     }
 }
@@ -471,15 +472,15 @@ pub fn build_deciduous_mesh() -> (Vec<PropVertex>, Vec<u32>) {
         let p0 = [a0.cos() * r_mid, y_mid, a0.sin() * r_mid];
         let p1 = [a1.cos() * r_mid, y_mid, a1.sin() * r_mid];
         let b = v.len() as u32;
-        v.push(PropVertex { pos: p0, normal: n_low, ao_factor: 0.62 });
-        v.push(PropVertex { pos: p1, normal: n_low, ao_factor: 0.62 });
-        v.push(PropVertex { pos: [0.0, y_bot, 0.0], normal: n_low, ao_factor: 0.40 });
+        v.push(PropVertex { uv: [0.0; 2], pos: p0, normal: n_low, ao_factor: 0.62 });
+        v.push(PropVertex { uv: [0.0; 2], pos: p1, normal: n_low, ao_factor: 0.62 });
+        v.push(PropVertex { uv: [0.0; 2], pos: [0.0, y_bot, 0.0], normal: n_low, ao_factor: 0.40 });
         inds.extend_from_slice(&[b, b + 1, b + 2]);
 
         let t = v.len() as u32;
-        v.push(PropVertex { pos: p0, normal: n_hi, ao_factor: 0.88 });
-        v.push(PropVertex { pos: [0.0, y_top, 0.0], normal: n_hi, ao_factor: 1.22 });
-        v.push(PropVertex { pos: p1, normal: n_hi, ao_factor: 0.88 });
+        v.push(PropVertex { uv: [0.0; 2], pos: p0, normal: n_hi, ao_factor: 0.88 });
+        v.push(PropVertex { uv: [0.0; 2], pos: [0.0, y_top, 0.0], normal: n_hi, ao_factor: 1.22 });
+        v.push(PropVertex { uv: [0.0; 2], pos: p1, normal: n_hi, ao_factor: 0.88 });
         inds.extend_from_slice(&[t, t + 1, t + 2]);
     }
     push_cone(&mut v, &mut inds, 5, [0.0, 1.05], 0.24, 0.0, [0.40, 0.62]);
@@ -500,9 +501,9 @@ pub fn build_boulder_mesh() -> (Vec<PropVertex>, Vec<u32>) {
         let r1 = r * if (k + 1) % 2 == 0 { 1.08 } else { 0.88 };
         let n = glam::Vec3::new(am.cos(), 0.65, am.sin()).normalize().to_array();
         let b = v.len() as u32;
-        v.push(PropVertex { pos: [a0.cos() * r0, 0.0, a0.sin() * r0], normal: n, ao_factor: 0.50 });
-        v.push(PropVertex { pos: [0.0, 0.92, 0.0], normal: n, ao_factor: 1.08 });
-        v.push(PropVertex { pos: [a1.cos() * r1, 0.0, a1.sin() * r1], normal: n, ao_factor: 0.50 });
+        v.push(PropVertex { uv: [0.0; 2], pos: [a0.cos() * r0, 0.0, a0.sin() * r0], normal: n, ao_factor: 0.50 });
+        v.push(PropVertex { uv: [0.0; 2], pos: [0.0, 0.92, 0.0], normal: n, ao_factor: 1.08 });
+        v.push(PropVertex { uv: [0.0; 2], pos: [a1.cos() * r1, 0.0, a1.sin() * r1], normal: n, ao_factor: 0.50 });
         inds.extend_from_slice(&[b, b + 1, b + 2]);
     }
     (v, inds)
@@ -512,10 +513,10 @@ pub fn build_boulder_mesh() -> (Vec<PropVertex>, Vec<u32>) {
 pub fn build_shadow_quad_mesh() -> (Vec<PropVertex>, Vec<u32>) {
     let r = 2.05;
     let v = vec![
-        PropVertex { pos: [-r, 0.36, -r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
-        PropVertex { pos: [r, 0.36, -r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
-        PropVertex { pos: [-r, 0.36, r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
-        PropVertex { pos: [r, 0.36, r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
+        PropVertex { uv: [0.0; 2], pos: [-r, 0.36, -r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
+        PropVertex { uv: [0.0; 2], pos: [r, 0.36, -r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
+        PropVertex { uv: [0.0; 2], pos: [-r, 0.36, r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
+        PropVertex { uv: [0.0; 2], pos: [r, 0.36, r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
     ];
     let i = vec![0, 2, 1, 1, 2, 3];
     (v, i)
@@ -526,10 +527,10 @@ pub fn build_marker_mesh() -> (Vec<PropVertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut inds = Vec::new();
     let sides = 14usize;
-    v.push(PropVertex { pos: [0.0, 0.05, 0.0], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 });
+    v.push(PropVertex { uv: [0.0; 2], pos: [0.0, 0.05, 0.0], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 });
     for k in 0..sides {
         let a = (k as f32 / sides as f32) * TAU;
-        v.push(PropVertex { pos: [a.cos(), 0.05, a.sin()], normal: [0.0, 1.0, 0.0], ao_factor: 0.0 });
+        v.push(PropVertex { uv: [0.0; 2], pos: [a.cos(), 0.05, a.sin()], normal: [0.0, 1.0, 0.0], ao_factor: 0.0 });
     }
     for k in 0..sides {
         let cur = 1 + k as u32;
@@ -548,7 +549,7 @@ mod tests {
     fn prop_structs_are_16_byte_aligned_instances() {
         assert_eq!(std::mem::size_of::<PropInstance>(), 32);
         assert_eq!(std::mem::size_of::<PropInstance>() % 16, 0);
-        assert_eq!(std::mem::size_of::<PropVertex>(), 28);
+        assert_eq!(std::mem::size_of::<PropVertex>(), 36);
     }
 
     #[test]

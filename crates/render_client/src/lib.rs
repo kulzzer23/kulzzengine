@@ -13,6 +13,7 @@ pub mod map_gpu;
 pub mod map_painter;
 pub mod map_props;
 pub mod session;
+pub mod svg_cache;
 pub mod terrain_textures;
 pub mod ui_gpu;
 

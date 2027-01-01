@@ -1,9 +1,12 @@
 //! Прямой `wgpu`-рендерер для `game_ui` (работает даже при `--no-default-features`).
 
+use crate::svg_cache::{GpuUiTexture, SvgCache, SvgGpuCtx, probe_svg_size};
 use bytemuck::{Pod, Zeroable};
 use game_ui::{PrimitiveKind, UiDrawList, UiPrimitive, UiTextEngine};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
+use vfs_parser::VfsRoot;
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -24,11 +27,6 @@ struct UiInstanceGpu {
     extra: [f32; 4],
 }
 
-struct GpuUiTexture {
-    _tex: wgpu::Texture,
-    bind_group: wgpu::BindGroup,
-}
-
 pub struct UiGpuRenderer {
     pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
@@ -37,6 +35,7 @@ pub struct UiGpuRenderer {
     sampler_clamp: wgpu::Sampler,
     sampler_repeat: wgpu::Sampler,
     textures: BTreeMap<String, GpuUiTexture>,
+    svg_cache: SvgCache,
     fallback_tex: GpuUiTexture,
     glyph_tex: wgpu::Texture,
     glyph_bg: wgpu::BindGroup,
@@ -257,6 +256,7 @@ impl UiGpuRenderer {
             sampler_clamp,
             sampler_repeat,
             textures: BTreeMap::new(),
+            svg_cache: SvgCache::new(),
             fallback_tex,
             glyph_tex,
             glyph_bg,
@@ -275,9 +275,11 @@ impl UiGpuRenderer {
         project_dir: &Path,
     ) {
         self.textures.clear();
+        self.svg_cache.invalidate_for_hot_reload();
         let game_dir = project_dir.join("game");
         let keys: &[(&str, bool)] = &[
             ("gfx/ui/bg_slate.png", true),
+            ("gfx/ui/frame_ribbed_proc.png", false),
             ("gfx/ui/frames/header_banner.png", false),
             ("gfx/ui/frames/divider_ornate.png", false),
             ("gfx/ui/frames/corner_tl.png", false),
@@ -349,6 +351,7 @@ impl UiGpuRenderer {
         println!("===============================================");
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_and_render(
         &mut self,
         device: &wgpu::Device,
@@ -356,6 +359,7 @@ impl UiGpuRenderer {
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         screen_size: [u32; 2],
+        vfs: &VfsRoot,
         (draw_list, text_engine): (&UiDrawList, &UiTextEngine),
     ) {
         let [width, height] = screen_size;
@@ -406,9 +410,70 @@ impl UiGpuRenderer {
         }
 
         let mut instances = Vec::with_capacity(total_prims);
+        let mut resolved_svgs: Vec<Option<Arc<GpuUiTexture>>> = Vec::with_capacity(total_prims);
         for b in &draw_list.batches {
             for p in &b.primitives {
                 instances.push(to_gpu_instance(p));
+                let svg_tex = if let Some(key) = p.texture_key.as_deref()
+                    && is_svg_asset_key(key)
+                {
+                    let (tw, th) = if p.kind == PrimitiveKind::Slice9 {
+                        let scale = p.extra[0].max(0.5);
+                        let natural = draw_list
+                            .inline_svgs
+                            .get(key)
+                            .and_then(|s| probe_svg_size(s.as_bytes()))
+                            .or_else(|| vfs.read_bytes(key).ok().and_then(|b| probe_svg_size(&b)))
+                            .unwrap_or((96, 96));
+                        (
+                            ((natural.0 as f32) * scale).round().max(1.0) as u32,
+                            ((natural.1 as f32) * scale).round().max(1.0) as u32,
+                        )
+                    } else {
+                        (
+                            p.rect.w.round().max(1.0) as u32,
+                            p.rect.h.round().max(1.0) as u32,
+                        )
+                    };
+                    let svg_ctx = SvgGpuCtx {
+                        device,
+                        queue,
+                        bgl: &self.tex_bgl,
+                        sampler: &self.sampler_clamp,
+                    };
+                    self.svg_cache.get_or_rasterize(
+                        &svg_ctx,
+                        vfs,
+                        key,
+                        &draw_list.inline_svgs,
+                        (tw, th),
+                        create_rgba_mip_texture,
+                    )
+                } else {
+                    if let Some(key) = p.texture_key.as_deref()
+                        && !self.textures.contains_key(key)
+                        && let Ok(bytes) = vfs.read_bytes(key)
+                        && let Ok(img) = image::load_from_memory(&bytes)
+                    {
+                        let rgba = img.to_rgba8();
+                        let (w, h) = (rgba.width(), rgba.height());
+                        let mips = mip_count_for(w, h);
+                        let gpu_tex = create_rgba_mip_texture(
+                            device,
+                            queue,
+                            &self.tex_bgl,
+                            &self.sampler_clamp,
+                            key,
+                            rgba.as_raw(),
+                            w,
+                            h,
+                        );
+                        self.textures.insert(key.to_string(), gpu_tex);
+                        println!("  [GPU UI TEX] {key:<36} : OK {w}x{h} (mips={mips})");
+                    }
+                    None
+                };
+                resolved_svgs.push(svg_tex);
             }
         }
         queue.write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&instances));
@@ -450,15 +515,19 @@ impl UiGpuRenderer {
             while idx < b.primitives.len() {
                 let p0 = &b.primitives[idx];
                 let key0 = tex_key_for(p0);
+                let svg0 = resolved_svgs[offset as usize].as_ref();
                 let mut run_len = 1usize;
                 while idx + run_len < b.primitives.len()
                     && tex_key_for(&b.primitives[idx + run_len]) == key0
+                    && same_opt_arc(svg0, resolved_svgs[offset as usize + run_len].as_ref())
                 {
                     run_len += 1;
                 }
 
                 let bg = if p0.kind == PrimitiveKind::Glyph {
                     &self.glyph_bg
+                } else if let Some(svg_tex) = svg0 {
+                    &svg_tex.bind_group
                 } else if let Some(k) = key0 {
                     &self
                         .textures
@@ -474,6 +543,18 @@ impl UiGpuRenderer {
                 idx += run_len;
             }
         }
+    }
+}
+
+fn is_svg_asset_key(key: &str) -> bool {
+    key.ends_with(".svg") || key.starts_with("svg:") || key.starts_with("inline_svg:")
+}
+
+fn same_opt_arc<T>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => Arc::ptr_eq(x, y),
+        (None, None) => true,
+        _ => false,
     }
 }
 

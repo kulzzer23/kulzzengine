@@ -169,6 +169,96 @@ pub struct LayoutProps {
     pub overflow: Option<OverflowKind>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AxisStretchMode {
+    #[default]
+    Stretch,
+    Tile,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentAnchor {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MidLeft,
+    MidRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+impl AttachmentAnchor {
+    pub fn from_kw(s: &str) -> Option<Self> {
+        match s {
+            "top_left" => Some(Self::TopLeft),
+            "top_center" => Some(Self::TopCenter),
+            "top_right" => Some(Self::TopRight),
+            "mid_left" => Some(Self::MidLeft),
+            "mid_right" => Some(Self::MidRight),
+            "bottom_left" => Some(Self::BottomLeft),
+            "bottom_center" => Some(Self::BottomCenter),
+            "bottom_right" => Some(Self::BottomRight),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttachmentSpec {
+    pub anchor: AttachmentAnchor,
+    pub source: String,
+    pub size: [f32; 2],
+    pub offset: [f32; 2],
+    pub z_bias: i32,
+    pub opacity: f32,
+    pub interactive: bool,
+    pub on_click: Option<String>,
+    pub tooltip: Option<String>,
+}
+
+impl AttachmentSpec {
+    pub fn new(anchor: AttachmentAnchor, source: String) -> Self {
+        Self {
+            anchor,
+            source,
+            size: [24.0, 24.0],
+            offset: [0.0, 0.0],
+            z_bias: 1,
+            opacity: 1.0,
+            interactive: false,
+            on_click: None,
+            tooltip: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StyleBox {
+    pub texture: Option<String>,
+    /// `[left, top, right, bottom]` в логических px.
+    pub slice: [f32; 4],
+    /// Опциональный срез в пикселях текстуры `[left, top, right, bottom]` (для HiDPI/supersampled PNG).
+    pub tex_slice: Option<[f32; 4]>,
+    pub axis_stretch_h: AxisStretchMode,
+    pub axis_stretch_v: AxisStretchMode,
+    pub axis_stretch_center_h: AxisStretchMode,
+    pub axis_stretch_center_v: AxisStretchMode,
+    pub content_margin: Edges,
+    pub expand_margin: Edges,
+    pub inner_vignette: Option<f32>,
+    pub grain: Option<f32>,
+    pub shadow: Option<f32>,
+    pub bevel: Option<bool>,
+    pub bg_color: Option<ColorRgba>,
+    pub bg_grad_top: Option<ColorRgba>,
+    pub bg_grad_bottom: Option<ColorRgba>,
+    pub border_width: Option<f32>,
+    pub border_color: Option<ColorRgba>,
+    pub radius: Option<f32>,
+    pub attachments: Vec<AttachmentSpec>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VisualProps {
     pub bg_color: Option<ColorRgba>,
@@ -190,6 +280,10 @@ pub struct VisualProps {
     pub text_shadow: Option<bool>,
     pub opacity: Option<f32>,
     pub clip_children: Option<bool>,
+    pub inner_vignette: Option<f32>,
+    pub grain: Option<f32>,
+    pub stylebox: Option<StyleBox>,
+    pub attachments: Vec<AttachmentSpec>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -202,4 +296,5 @@ pub struct NamedStyle {
 pub struct StyleSheet {
     pub colors: BTreeMap<String, ColorRgba>,
     pub styles: BTreeMap<String, NamedStyle>,
+    pub inline_svgs: BTreeMap<String, String>,
 }

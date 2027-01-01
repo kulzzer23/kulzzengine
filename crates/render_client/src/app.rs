@@ -636,9 +636,9 @@ impl App {
                             rpass.set_vertex_buffer(1, gpu.map_gpu.pines.instance_buffer.slice(..));
                             rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.pines.instance_count);
                         }
-                        if gpu.map_gpu.deciduous.instance_count > 0 {
-                            rpass.set_vertex_buffer(1, gpu.map_gpu.deciduous.instance_buffer.slice(..));
-                            rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.deciduous.instance_count);
+                        for tree in &gpu.map_gpu.deciduous {
+                            rpass.set_vertex_buffer(1, tree.instance_buffer.slice(..));
+                            rpass.draw_indexed(0..6, 0, 0..tree.instance_count);
                         }
                     }
                     if self.session.show_rocks && gpu.map_gpu.boulders.instance_count > 0 {
@@ -674,17 +674,17 @@ impl App {
                                 0..gpu.map_gpu.pines.instance_count,
                             );
                         }
-                        if gpu.map_gpu.deciduous.instance_count > 0 {
-                            rpass.set_vertex_buffer(0, gpu.map_gpu.deciduous.vertex_buffer.slice(..));
-                            rpass.set_vertex_buffer(1, gpu.map_gpu.deciduous.instance_buffer.slice(..));
+                        for tree in &gpu.map_gpu.deciduous {
+                            rpass.set_vertex_buffer(0, tree.vertex_buffer.slice(..));
+                            rpass.set_vertex_buffer(1, tree.instance_buffer.slice(..));
                             rpass.set_index_buffer(
-                                gpu.map_gpu.deciduous.index_buffer.slice(..),
+                                tree.index_buffer.slice(..),
                                 wgpu::IndexFormat::Uint32,
                             );
                             rpass.draw_indexed(
-                                0..gpu.map_gpu.deciduous.index_count,
+                                0..tree.index_count,
                                 0,
-                                0..gpu.map_gpu.deciduous.instance_count,
+                                0..tree.instance_count,
                             );
                         }
                     }
@@ -747,6 +747,7 @@ impl App {
                 &mut encoder,
                 &view,
                 [gpu.config.width, gpu.config.height],
+                &self.session.vfs,
                 (draw_list, &self.game_ui.text),
             );
         }

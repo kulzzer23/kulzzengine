@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Угловое навершие астролябии: выступает за верхний-правый угол панели -->
+  <!-- Внешняя дуга и стрелка -->
+  <path d="M14,48 A24,24 0 0,1 48,14" fill="none" stroke="#0A0E10" stroke-width="9" stroke-linecap="round"/>
+  <path d="M14,48 A24,24 0 0,1 48,14" fill="none" stroke="#B08B4F" stroke-width="5" stroke-linecap="round"/>
+  <path d="M15,46 A24,24 0 0,1 46,15" fill="none" stroke="#DFC286" stroke-width="1.6" stroke-linecap="round"/>
+
+  <!-- Диагональная стрела-указатель к северо-востоку -->
+  <polygon points="18,46 52,12 56,8 52,22 46,18 22,50" fill="#B08B4F" stroke="#0A0E10" stroke-width="2.8" stroke-linejoin="round"/>
+  <polygon points="22,44 51,14 54,10 47,17" fill="#DFC286"/>
+
+  <!-- Кольцо астролябии с бирюзовой эмалью -->
+  <circle cx="32" cy="32" r="14" fill="#172025" stroke="#0A0E10" stroke-width="3.2"/>
+  <circle cx="32" cy="32" r="11" fill="none" stroke="#B08B4F" stroke-width="2.8"/>
+  <circle cx="32" cy="32" r="7" fill="#3C8B84" stroke="#0A0E10" stroke-width="2"/>
+  <path d="M27,29 A6,6 0 0,1 35,27" fill="none" stroke="#59ABA2" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="30" cy="30" r="2" fill="#ECE4D2"/>
+
+  <!-- Клёпаные ушки крепления -->
+  <circle cx="14" cy="48" r="4.5" fill="#755A31" stroke="#0A0E10" stroke-width="2.2"/>
+  <circle cx="14" cy="48" r="1.6" fill="#ECE4D2"/>
+  <circle cx="48" cy="14" r="4.5" fill="#DFC286" stroke="#0A0E10" stroke-width="2.2"/>
+  <circle cx="48" cy="14" r="1.6" fill="#0A0E10"/>
+</svg>

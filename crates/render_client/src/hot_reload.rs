@@ -128,6 +128,8 @@ impl HotReloadWatcher {
                         e.eq_ignore_ascii_case("dsl")
                             || e.eq_ignore_ascii_case("toml")
                             || e.eq_ignore_ascii_case("png")
+                            || e.eq_ignore_ascii_case("gui")
+                            || e.eq_ignore_ascii_case("svg")
                     });
                 if !ext_ok {
                     continue;

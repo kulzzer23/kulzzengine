@@ -2,11 +2,18 @@ include "styles.gui"
 
 panel {
     id = "province_card"
-    style = paradox_panel
+    style = bronze_ribbed_card
+    clip_children = false
     position = absolute
     bottom = 14
     width = 360
     max_height = 368
+    attach top_right {
+        source = "gfx/ui/svg/finial_astrolabe.svg"
+        size = [42, 42]
+        offset = [-2, 2]
+        z_bias = 5
+    }
     col {
         panel { style = ornate_header height = 44 }
         row {

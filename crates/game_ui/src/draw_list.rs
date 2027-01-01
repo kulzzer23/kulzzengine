@@ -1,6 +1,7 @@
 //! Компактный GPU-дружелюбный список команд отрисовки `UiDrawList`.
 
-use crate::style::ColorRgba;
+use crate::style::{AxisStretchMode, ColorRgba};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UiRect {
@@ -47,6 +48,7 @@ pub enum PrimitiveKind {
     Sprite = 3,
     Glyph = 4,
     CoatOfArms = 5,
+    Slice9 = 6,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +93,49 @@ impl UiPrimitive {
         self.extra[0] = shadow_size;
         self.extra[1] = if shadow_size > 0.0 { 0.45 } else { 0.0 };
         self
+    }
+
+    pub fn with_surface_fx(mut self, inner_vignette: f32, grain: f32) -> Self {
+        self.params[1] = inner_vignette.clamp(0.0, 1.0);
+        self.extra[2] = grain.clamp(0.0, 1.0);
+        self
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn slice_9(
+        rect: UiRect,
+        tex_key: String,
+        slice_px: [f32; 4],
+        tex_slice_px: Option<[f32; 4]>,
+        axis_h: AxisStretchMode,
+        axis_v: AxisStretchMode,
+        center_h: AxisStretchMode,
+        center_v: AxisStretchMode,
+        tex_scale: f32,
+        tint: ColorRgba,
+    ) -> Self {
+        let ts = tex_slice_px.unwrap_or([0.0; 4]);
+        Self {
+            kind: PrimitiveKind::Slice9,
+            rect,
+            uv: slice_px,
+            color_top: tint,
+            color_bot: tint,
+            border_color: ColorRgba {
+                r: ts[0],
+                g: ts[1],
+                b: ts[2],
+                a: ts[3],
+            },
+            params: [
+                if axis_h == AxisStretchMode::Tile { 1.0 } else { 0.0 },
+                if axis_v == AxisStretchMode::Tile { 1.0 } else { 0.0 },
+                if center_h == AxisStretchMode::Tile { 1.0 } else { 0.0 },
+                if center_v == AxisStretchMode::Tile { 1.0 } else { 0.0 },
+            ],
+            extra: [tex_scale.max(0.1), tint.a, 0.0, 6.0],
+            texture_key: Some(tex_key),
+        }
     }
 
     pub fn tiled_tex(rect: UiRect, tex_key: String, tile_px: f32, tint: ColorRgba, vignette: f32) -> Self {
@@ -176,4 +221,5 @@ pub struct UiDrawBatch {
 pub struct UiDrawList {
     pub batches: Vec<UiDrawBatch>,
     pub atlas_version: u64,
+    pub inline_svgs: BTreeMap<String, String>,
 }

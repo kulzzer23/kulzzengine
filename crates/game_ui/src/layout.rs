@@ -1,16 +1,63 @@
 //! `GameUiEngine`: интеграция `.gui` DSL + `taffy` + `cosmic-text` + `UiDrawList` + `UiInputState`.
 
 use crate::draw_list::{UiDrawBatch, UiDrawList, UiPrimitive, UiRect};
-use crate::dsl::GuiDocumentSet;
+use crate::dsl::{GuiDocumentSet, GuiNode};
 use crate::input::{HitRegion, TooltipTarget, UiInputState};
 use crate::scale::UiScale;
 use crate::snapshot::{
     UiAction, UiAlertSeverity, UiDrawerTab, UiSnapshot, format_clean, format_compact_pop,
     format_game_date, format_signed_clean, format_signed_percent,
 };
-use crate::style::{ColorRgba, FontRole};
+use crate::style::{AttachmentAnchor, AttachmentSpec, ColorRgba, Edges, FontRole, StyleBox};
 use crate::text::UiTextEngine;
 use taffy::prelude::*;
+
+/// Вычисляет физический прямоугольник навесного элемента (`attach`) относительно панели
+/// с учётом `expand_margin` и текущего `UiScale`.
+pub fn compute_attachment_rect(
+    panel_rect: UiRect,
+    expand_margin: Edges,
+    scale: UiScale,
+    spec: &AttachmentSpec,
+) -> UiRect {
+    let el = scale.px(expand_margin.left);
+    let et = scale.px(expand_margin.top);
+    let er = scale.px(expand_margin.right);
+    let eb = scale.px(expand_margin.bottom);
+    let expanded = UiRect::new(
+        panel_rect.x - el,
+        panel_rect.y - et,
+        panel_rect.w + el + er,
+        panel_rect.h + et + eb,
+    );
+    let (ax, ay) = match spec.anchor {
+        AttachmentAnchor::TopLeft => (expanded.x, expanded.y),
+        AttachmentAnchor::TopCenter => (expanded.x + expanded.w * 0.5, expanded.y),
+        AttachmentAnchor::TopRight => (expanded.x + expanded.w, expanded.y),
+        AttachmentAnchor::MidLeft => (expanded.x, expanded.y + expanded.h * 0.5),
+        AttachmentAnchor::MidRight => (expanded.x + expanded.w, expanded.y + expanded.h * 0.5),
+        AttachmentAnchor::BottomLeft => (expanded.x, expanded.y + expanded.h),
+        AttachmentAnchor::BottomCenter => (expanded.x + expanded.w * 0.5, expanded.y + expanded.h),
+        AttachmentAnchor::BottomRight => (expanded.x + expanded.w, expanded.y + expanded.h),
+    };
+    let w = scale.px(spec.size[0]).max(1.0);
+    let h = scale.px(spec.size[1]).max(1.0);
+    let ox = scale.px(spec.offset[0]);
+    let oy = scale.px(spec.offset[1]);
+    UiRect::new(ax - w * 0.5 + ox, ay - h * 0.5 + oy, w, h)
+}
+
+fn find_node_by_id<'a>(nodes: &'a [GuiNode], id: &str) -> Option<&'a GuiNode> {
+    for n in nodes {
+        if n.id.as_deref() == Some(id) {
+            return Some(n);
+        }
+        if let Some(found) = find_node_by_id(&n.children, id) {
+            return Some(found);
+        }
+    }
+    None
+}
 
 /// Результат проверки геометрии панелей на экране (для тестов на 4 разрешениях).
 #[derive(Clone, Debug)]
@@ -360,9 +407,195 @@ impl GameUiEngine {
             UiDrawList {
                 batches,
                 atlas_version: self.text.atlas_version,
+                inline_svgs: self.docs.styles.inline_svgs.clone(),
             },
             out_actions,
         )
+    }
+
+    fn resolve_panel_props(
+        &self,
+        screen_file: &str,
+        node_id: &str,
+    ) -> (Option<StyleBox>, bool, Vec<AttachmentSpec>, f32, f32) {
+        let node = self
+            .docs
+            .screens
+            .get(screen_file)
+            .and_then(|roots| find_node_by_id(roots, node_id));
+        let named = node
+            .and_then(|n| n.style_name.as_deref())
+            .and_then(|sn| self.docs.styles.styles.get(sn));
+
+        let stylebox = node
+            .and_then(|n| n.visual.stylebox.clone())
+            .or_else(|| named.and_then(|s| s.visual.stylebox.clone()));
+        let clip_children = node
+            .and_then(|n| n.visual.clip_children)
+            .or_else(|| named.and_then(|s| s.visual.clip_children))
+            .unwrap_or(true);
+
+        let inner_vignette = node
+            .and_then(|n| n.visual.inner_vignette)
+            .or_else(|| stylebox.as_ref().and_then(|sb| sb.inner_vignette))
+            .or_else(|| named.and_then(|s| s.visual.inner_vignette))
+            .unwrap_or(0.0);
+        let grain = node
+            .and_then(|n| n.visual.grain)
+            .or_else(|| stylebox.as_ref().and_then(|sb| sb.grain))
+            .or_else(|| named.and_then(|s| s.visual.grain))
+            .unwrap_or(0.0);
+
+        let mut attachments = Vec::new();
+        if let Some(sb) = &stylebox {
+            attachments.extend(sb.attachments.iter().cloned());
+        }
+        if let Some(st) = named {
+            attachments.extend(st.visual.attachments.iter().cloned());
+        }
+        if let Some(n) = node {
+            attachments.extend(n.visual.attachments.iter().cloned());
+        }
+        attachments.sort_by_key(|a| a.z_bias);
+
+        (stylebox, clip_children, attachments, inner_vignette, grain)
+    }
+
+    fn emit_styled_panel(
+        &mut self,
+        out: &mut Vec<UiPrimitive>,
+        screen_file: &str,
+        node_id: &str,
+        rect: UiRect,
+        ornate: bool,
+    ) -> (Edges, Vec<AttachmentSpec>, bool) {
+        let (stylebox_opt, clip_children, attachments, inner_vignette, grain) =
+            self.resolve_panel_props(screen_file, node_id);
+
+        if let Some(sb) = stylebox_opt {
+            self.input.blocking_rects.push(rect);
+            let s = self.scale;
+            let el = s.px(sb.expand_margin.left);
+            let et = s.px(sb.expand_margin.top);
+            let er = s.px(sb.expand_margin.right);
+            let eb = s.px(sb.expand_margin.bottom);
+            let expanded = UiRect::new(rect.x - el, rect.y - et, rect.w + el + er, rect.h + et + eb);
+
+            let bg_top = sb
+                .bg_grad_top
+                .or(sb.bg_color)
+                .unwrap_or_else(|| self.style_color("slate_mid", ColorRgba::from_rgba8(23, 32, 37, 255)));
+            let bg_bot = sb
+                .bg_grad_bottom
+                .or(sb.bg_color)
+                .unwrap_or_else(|| self.style_color("slate_deep", ColorRgba::from_rgba8(18, 25, 28, 255)));
+            let border = sb
+                .border_color
+                .unwrap_or_else(|| self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255)));
+            let border_w = sb.border_width.unwrap_or(0.0);
+            let radius = sb.radius.unwrap_or(2.0);
+            let bevel = sb.bevel.unwrap_or(false);
+            let shadow = sb.shadow.unwrap_or(4.0);
+
+            out.push(
+                UiPrimitive::sdf_panel(expanded, bg_top, bg_bot, border, if border_w > 0.0 { s.stroke_px(border_w) } else { 0.0 })
+                    .with_style(s.px(radius), bevel, s.px(shadow))
+                    .with_surface_fx(inner_vignette, grain),
+            );
+
+            if let Some(tex) = sb.texture {
+                let slice_px = [
+                    s.px(sb.slice[0]),
+                    s.px(sb.slice[1]),
+                    s.px(sb.slice[2]),
+                    s.px(sb.slice[3]),
+                ];
+                out.push(UiPrimitive::slice_9(
+                    expanded,
+                    tex,
+                    slice_px,
+                    sb.tex_slice,
+                    sb.axis_stretch_h,
+                    sb.axis_stretch_v,
+                    sb.axis_stretch_center_h,
+                    sb.axis_stretch_center_v,
+                    s.effective_scale,
+                    ColorRgba::WHITE,
+                ));
+            }
+
+            (sb.expand_margin, attachments, clip_children)
+        } else {
+            self.emit_panel(out, rect, ornate);
+            (Edges::default(), attachments, clip_children)
+        }
+    }
+
+    fn emit_attachments(
+        &mut self,
+        out: &mut Vec<UiPrimitive>,
+        batches: &mut Vec<UiDrawBatch>,
+        panel_bounds: (UiRect, Edges, bool),
+        attachments: &[AttachmentSpec],
+        id_prefix: &str,
+    ) {
+        if attachments.is_empty() {
+            return;
+        }
+        let (panel_rect, expand_margin, clip_children) = panel_bounds;
+        let mut unclipped = Vec::new();
+        for (idx, att) in attachments.iter().enumerate() {
+            let ar = compute_attachment_rect(panel_rect, expand_margin, self.scale, att);
+            let prim = UiPrimitive::sprite(
+                ar,
+                att.source.clone(),
+                ColorRgba::WHITE.with_alpha(att.opacity),
+                false,
+            );
+            if !clip_children {
+                unclipped.push(prim);
+            } else {
+                out.push(prim);
+            }
+            if att.interactive || att.on_click.is_some() {
+                let region_id = if let Some(cmd) = &att.on_click {
+                    format!("cmd:{cmd}")
+                } else {
+                    format!("{id_prefix}_att_{idx}")
+                };
+                self.input.hit_regions.push(HitRegion {
+                    id: region_id,
+                    rect: ar,
+                    action: None,
+                    tooltip: att
+                        .tooltip
+                        .as_ref()
+                        .map(|t| TooltipTarget::Simple(t.clone(), String::new())),
+                    scroll_container_id: None,
+                    slider_country_id: None,
+                });
+            }
+        }
+        if !unclipped.is_empty() {
+            batches.push(UiDrawBatch {
+                scissor: None,
+                primitives: unclipped,
+            });
+        }
+    }
+
+    fn resolve_good_icon(&self, good_id: &str, default_path: &str) -> String {
+        if let Some(roots) = self.docs.screens.get("hud_topbar.gui") {
+            let candidates = [format!("good_{good_id}"), good_id.to_string()];
+            for cid in &candidates {
+                if let Some(n) = find_node_by_id(roots, cid)
+                    && let Some(ic) = n.icon_small.as_deref().or(n.icon.as_deref())
+                {
+                    return ic.to_string();
+                }
+            }
+        }
+        default_path.to_string()
     }
 
     fn emit_panel(&mut self, out: &mut Vec<UiPrimitive>, rect: UiRect, ornate: bool) {
@@ -628,9 +861,10 @@ impl GameUiEngine {
             }
             let r = UiRect::new(cur_x, bar.y + s.px(8.0), gw, s.px(42.0));
             out.push(UiPrimitive::sdf_panel(r, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
+            let icon_src = self.resolve_good_icon(&g.id, &g.icon_path);
             out.push(UiPrimitive::sprite(
-                UiRect::new(r.x + s.px(4.0), r.y + s.px(5.0), s.px(30.0), s.px(30.0)),
-                g.icon_path.clone(),
+                UiRect::new(r.x + s.px(4.0), r.y + s.px(5.0), s.px(24.0), s.px(24.0)),
+                icon_src,
                 ColorRgba::WHITE,
                 false,
             ));
@@ -1262,7 +1496,8 @@ impl GameUiEngine {
         player_country_id: u16,
     ) {
         let s = self.scale;
-        self.emit_panel(out, pr, false);
+        let (expand_margin, attachments, clip_children) =
+            self.emit_styled_panel(out, "province_card.gui", "province_card", pr, false);
         let ivory = self.style_color("ivory", ColorRgba::IVORY);
         let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
         let sec = self.style_color("text_secondary", ColorRgba::from_rgba8(169, 164, 151, 255));
@@ -1289,6 +1524,7 @@ impl GameUiEngine {
 
         if sel.is_sea {
             self.text.emit_text(out, "Морская акватория. Судоходство и флот.", UiRect::new(pr.x + s.px(12.0), hdr.y + hdr.h + s.px(12.0), pr.w - s.px(24.0), 0.0), (FontRole::Ui, s.px(12.0)), ColorRgba::from_rgba8(94, 158, 214, 255), false);
+            self.emit_attachments(out, batches, (pr, expand_margin, clip_children), &attachments, "province_card");
             return;
         }
 
@@ -1381,6 +1617,7 @@ impl GameUiEngine {
             scissor: Some([bld_area.x.max(0.0) as u32, bld_area.y.max(0.0) as u32, bld_area.w.max(1.0) as u32, bld_area.h.max(1.0) as u32]),
             primitives: inner,
         });
+        self.emit_attachments(out, batches, (pr, expand_margin, clip_children), &attachments, "province_card");
     }
 
     fn draw_country_picker(&mut self, out: &mut Vec<UiPrimitive>, _b: &LayoutBoundsReport, snap: &UiSnapshot) {

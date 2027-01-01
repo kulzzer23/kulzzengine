@@ -1,6 +1,7 @@
 use game_ui::{
-    GameUiEngine, GuiDocumentSet, UiAlert, UiAlertKind, UiAlertSeverity, UiDrawerTab, UiGood,
-    UiProvince, UiRect, UiSnapshot, parse_gui_document,
+    AttachmentAnchor, AttachmentSpec, AxisStretchMode, Edges, GameUiEngine, GuiDocumentSet,
+    UiAlert, UiAlertKind, UiAlertSeverity, UiDrawerTab, UiGood, UiProvince, UiRect, UiScale,
+    UiSnapshot, compute_attachment_rect, parse_gui_document,
 };
 use std::path::PathBuf;
 
@@ -150,10 +151,80 @@ fn game_ui_has_no_windowing_or_gpu_dependencies() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
     )
     .unwrap();
-    for forbidden in ["wgpu", "winit", "egui", "notify"] {
+    for forbidden in ["resvg", "wgpu", "winit", "egui", "notify"] {
         assert!(
             !cargo_toml.contains(forbidden),
             "game_ui/Cargo.toml must not depend on {forbidden}"
         );
+    }
+}
+
+#[test]
+fn parses_stylebox_attachments_and_inline_svg() {
+    let docs = load_real_gui_docs();
+    let card_style = docs
+        .styles
+        .styles
+        .get("bronze_ribbed_card")
+        .expect("bronze_ribbed_card style must exist");
+    assert_eq!(card_style.visual.clip_children, Some(false));
+    let sb = card_style
+        .visual
+        .stylebox
+        .as_ref()
+        .expect("bronze_ribbed_card must have stylebox");
+    assert_eq!(sb.texture.as_deref(), Some("gfx/ui/frame_ribbed_proc.png"));
+    assert_eq!(sb.slice, [24.0, 24.0, 24.0, 24.0]);
+    assert_eq!(sb.tex_slice, Some([96.0, 96.0, 96.0, 96.0]));
+    assert_eq!(sb.axis_stretch_h, AxisStretchMode::Tile);
+    assert_eq!(sb.axis_stretch_v, AxisStretchMode::Tile);
+    assert_eq!(sb.expand_margin, Edges::all(14.0));
+    assert!(docs.styles.inline_svgs.contains_key("svg:rivet_dot"));
+
+    let prov_nodes = docs.screens.get("province_card.gui").unwrap();
+    let prov = &prov_nodes[0];
+    assert_eq!(prov.visual.clip_children, Some(false));
+    assert_eq!(prov.visual.attachments.len(), 1);
+    assert_eq!(prov.visual.attachments[0].anchor, AttachmentAnchor::TopRight);
+    assert_eq!(
+        prov.visual.attachments[0].source,
+        "gfx/ui/svg/finial_astrolabe.svg"
+    );
+}
+
+#[test]
+fn stylebox_and_attach_syntax_errors_return_err_without_panic() {
+    assert!(parse_gui_document("bad_sb.gui", "style s { stylebox { axis_stretch = bogus } }").is_err());
+    assert!(parse_gui_document("bad_att.gui", "panel { attach nowhere { source = \"a.svg\" } }").is_err());
+    assert!(parse_gui_document("bad_att2.gui", "panel { attach top_right { size = [16, 16] } }").is_err());
+    assert!(parse_gui_document("bad_svg.gui", "svg broken = \"<svg><rect\"").is_err());
+}
+
+#[test]
+fn attachment_positions_across_resolutions_and_ui_scale() {
+    let spec = AttachmentSpec {
+        anchor: AttachmentAnchor::TopRight,
+        source: "gfx/ui/svg/finial_astrolabe.svg".to_string(),
+        size: [40.0, 40.0],
+        offset: [-2.0, 2.0],
+        z_bias: 5,
+        opacity: 1.0,
+        interactive: false,
+        on_click: None,
+        tooltip: None,
+    };
+    let expand = Edges::all(4.0);
+    for (vw, vh) in [(1280, 720), (1920, 1080)] {
+        for us in [1.0f32, 1.25] {
+            let scale = UiScale::compute(vw, vh, 1.0, us);
+            let panel = UiRect::new(100.0, 200.0, scale.px(360.0), scale.px(320.0));
+            let att = compute_attachment_rect(panel, expand, scale, &spec);
+            let expected_w = scale.px(40.0);
+            assert_eq!(att.w, expected_w);
+            assert_eq!(att.h, expected_w);
+            // Навершие должно выступать выше верхней кромки панели и правее правой кромки.
+            assert!(att.y < panel.y, "att.y={} should be above panel.y={}", att.y, panel.y);
+            assert!(att.x + att.w > panel.x + panel.w, "att right should protrude past panel right");
+        }
     }
 }

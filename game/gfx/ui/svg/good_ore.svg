@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Контрастная иконка: кристалл руды / слиток (good_ore) -->
+  <!-- Каменная порода в основании -->
+  <polygon points="8,48 16,34 48,34 56,48 44,56 18,56" fill="#4A5258" stroke="#0A0E10" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Главный кристалл -->
+  <polygon points="32,6 46,20 42,46 22,46 18,20" fill="#3C8B84" stroke="#0A0E10" stroke-width="3.2" stroke-linejoin="round"/>
+  <!-- Левая освещённая грань -->
+  <polygon points="32,6 18,20 22,46 32,46" fill="#59ABA2" stroke="#0A0E10" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Малый правый кристалл -->
+  <polygon points="46,24 56,30 52,48 40,48" fill="#3C8B84" stroke="#0A0E10" stroke-width="2.8" stroke-linejoin="round"/>
+  <!-- Блик на ребре -->
+  <line x1="32" y1="9" x2="23" y2="21" stroke="#ECE4D2" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

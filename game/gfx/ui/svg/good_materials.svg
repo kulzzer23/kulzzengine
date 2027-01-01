@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Контрастная иконка: брёвна / стройматериалы (good_materials) -->
+  <!-- Заднее верхнее бревно -->
+  <path d="M18,22 L40,10 C45,8 52,13 52,19 C52,22 50,24 47,26 L25,38 Z" fill="#B08B4F" stroke="#0A0E10" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="21" cy="30" rx="7" ry="9" fill="#DFC286" stroke="#0A0E10" stroke-width="3"/>
+  <circle cx="21" cy="30" r="2.5" fill="#755A31"/>
+
+  <!-- Нижнее левое бревно -->
+  <path d="M12,38 L34,26 C39,24 46,29 46,35 C46,38 44,40 41,42 L19,54 Z" fill="#755A31" stroke="#0A0E10" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="15" cy="46" rx="7" ry="9" fill="#B08B4F" stroke="#0A0E10" stroke-width="3"/>
+  <circle cx="15" cy="46" r="2.5" fill="#172025"/>
+
+  <!-- Нижнее правое бревно -->
+  <path d="M28,42 L50,30 C55,28 58,33 58,39 C58,42 56,44 53,46 L35,56 Z" fill="#B08B4F" stroke="#0A0E10" stroke-width="3" stroke-linejoin="round"/>
+  <ellipse cx="32" cy="48" rx="7" ry="9" fill="#ECE4D2" stroke="#0A0E10" stroke-width="3"/>
+  <circle cx="32" cy="48" r="2.6" fill="#755A31"/>
+
+  <!-- Стальная стяжка -->
+  <path d="M32,16 L46,36" stroke="#4A5258" stroke-width="4" stroke-linecap="round"/>
+</svg>

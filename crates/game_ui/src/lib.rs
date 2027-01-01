@@ -12,7 +12,7 @@ pub mod text;
 pub use draw_list::{PrimitiveKind, UiDrawBatch, UiDrawList, UiPrimitive, UiRect};
 pub use dsl::{GuiDocument, GuiDocumentSet, GuiNode, GuiParseError, WidgetKind, parse_gui_document};
 pub use input::{HitRegion, TooltipTarget, UiInputState};
-pub use layout::{GameUiEngine, LayoutBoundsReport};
+pub use layout::{GameUiEngine, LayoutBoundsReport, compute_attachment_rect};
 pub use scale::UiScale;
 pub use snapshot::{
     UiAction, UiAlert, UiAlertKind, UiAlertSeverity, UiBuilding, UiCountryChoice, UiDecree,
@@ -20,5 +20,8 @@ pub use snapshot::{
     UiProvince, UiSnapshot, UiThreshold, format_clean, format_compact_pop, format_game_date,
     format_signed_clean, format_signed_percent,
 };
-pub use style::{ColorRgba, FontRole, LayoutProps, NamedStyle, StyleSheet, VisualProps};
+pub use style::{
+    AttachmentAnchor, AttachmentSpec, AxisStretchMode, ColorRgba, Edges, FontRole, LayoutProps,
+    NamedStyle, StyleBox, StyleSheet, VisualProps,
+};
 pub use text::UiTextEngine;

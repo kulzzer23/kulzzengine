@@ -46,6 +46,9 @@ panel {
             id = "pinned_goods_row"
             repeat = pinned_goods
             gap = 5
+            icon { id = "good_food" icon_small = "gfx/ui/svg/good_food.svg" }
+            icon { id = "good_materials" icon_small = "gfx/ui/svg/good_materials.svg" }
+            icon { id = "good_ore" icon_small = "gfx/ui/svg/good_ore.svg" }
         }
         bar {
             id = "stability_bar"
