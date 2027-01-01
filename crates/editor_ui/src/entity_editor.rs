@@ -273,26 +273,74 @@ impl EntityFormState {
                             s.thresholds = thresholds.iter().map(threshold_to_form).collect();
                             s.actions = actions.iter().map(action_to_form).collect();
                         }
-                        MechanicArchetype::Pool { actions, .. } | MechanicArchetype::ButtonSet { actions } => {
+                        MechanicArchetype::Pool {
+                            min,
+                            max,
+                            initial,
+                            monthly_income,
+                            actions,
+                        } => {
                             s.strings
-                                .insert("archetype".to_string(), "button_set".to_string());
-                            s.strings.insert("min".to_string(), "0.0".to_string());
-                            s.strings.insert("max".to_string(), "100.0".to_string());
-                            s.strings.insert("initial".to_string(), "50.0".to_string());
+                                .insert("archetype".to_string(), "pool".to_string());
+                            s.strings.insert("min".to_string(), format_fixed64(*min));
+                            s.strings.insert("max".to_string(), format_fixed64(*max));
                             s.strings
-                                .insert("monthly_drift".to_string(), "0.0".to_string());
+                                .insert("initial".to_string(), format_fixed64(*initial));
+                            s.strings.insert(
+                                "monthly_income".to_string(),
+                                format_fixed64(*monthly_income),
+                            );
                             s.actions = actions.iter().map(action_to_form).collect();
                         }
-                        MechanicArchetype::Council { .. }
-                        | MechanicArchetype::Situation { .. } => {
+                        MechanicArchetype::ButtonSet { actions } => {
                             s.strings
                                 .insert("archetype".to_string(), "button_set".to_string());
-                            s.strings.insert("min".to_string(), "0.0".to_string());
-                            s.strings.insert("max".to_string(), "100.0".to_string());
-                            s.strings.insert("initial".to_string(), "50.0".to_string());
+                            s.actions = actions.iter().map(action_to_form).collect();
+                        }
+                        MechanicArchetype::Council {
+                            initial_influence,
+                            initial_loyalty,
+                            actions,
+                            ..
+                        } => {
                             s.strings
-                                .insert("monthly_drift".to_string(), "0.0".to_string());
-                            s.actions = m.archetype.actions().iter().map(action_to_form).collect();
+                                .insert("archetype".to_string(), "council".to_string());
+                            s.strings.insert(
+                                "initial_influence".to_string(),
+                                format_fixed64(*initial_influence),
+                            );
+                            s.strings.insert(
+                                "initial_loyalty".to_string(),
+                                format_fixed64(*initial_loyalty),
+                            );
+                            s.actions = actions.iter().map(action_to_form).collect();
+                        }
+                        MechanicArchetype::Situation {
+                            min,
+                            max,
+                            initial,
+                            monthly_drift,
+                            actions,
+                            auto_complete,
+                            auto_complete_at,
+                            ..
+                        } => {
+                            s.strings
+                                .insert("archetype".to_string(), "situation".to_string());
+                            s.strings.insert("min".to_string(), format_fixed64(*min));
+                            s.strings.insert("max".to_string(), format_fixed64(*max));
+                            s.strings
+                                .insert("initial".to_string(), format_fixed64(*initial));
+                            s.strings.insert(
+                                "monthly_drift".to_string(),
+                                format_fixed64(*monthly_drift),
+                            );
+                            s.bools.insert("auto_complete".to_string(), *auto_complete);
+                            if let Some(at) = auto_complete_at {
+                                s.strings
+                                    .insert("auto_complete_at".to_string(), format_fixed64(*at));
+                            }
+                            s.actions = actions.iter().map(action_to_form).collect();
                         }
                     }
                 }
@@ -314,16 +362,18 @@ impl EntityFormState {
         let mut updates: BTreeMap<String, DslValue> = BTreeMap::new();
         let mut remove_keys: BTreeSet<String> = BTreeSet::new();
 
-        let is_gauge = kind == EntityKind::Mechanic
-            && self.strings.get("archetype").map(String::as_str) == Some("gauge");
+        let mechanic_archetype = if kind == EntityKind::Mechanic {
+            self.strings
+                .get("archetype")
+                .cloned()
+                .unwrap_or_else(|| "gauge".to_string())
+        } else {
+            String::new()
+        };
 
         for field_spec in spec.fields {
             if kind == EntityKind::Mechanic
-                && !is_gauge
-                && matches!(
-                    field_spec.key,
-                    "min" | "max" | "initial" | "monthly_drift" | "thresholds"
-                )
+                && !mechanic_field_applies_to(&mechanic_archetype, field_spec.key)
             {
                 remove_keys.insert(field_spec.key.to_string());
                 continue;
@@ -379,6 +429,11 @@ impl EntityFormState {
                         .map(String::as_str)
                         .unwrap_or("0")
                         .trim();
+                    // Пустое необязательное поле не пишем в `.dsl` вовсе.
+                    if raw.is_empty() && !field_spec.required {
+                        remove_keys.insert(field_spec.key.to_string());
+                        continue;
+                    }
                     let parsed = parse_fixed64(raw).map_err(|err| {
                         format!(
                             "Поле '{}': некорректный Fixed64 '{}': {}",
@@ -645,19 +700,22 @@ pub fn draw_entity_editor(
 
     ui.separator();
 
-    let is_gauge = kind == EntityKind::Mechanic
-        && state.strings.get("archetype").map(String::as_str) == Some("gauge");
+    let mechanic_archetype = if kind == EntityKind::Mechanic {
+        state
+            .strings
+            .get("archetype")
+            .cloned()
+            .unwrap_or_else(|| "gauge".to_string())
+    } else {
+        String::new()
+    };
 
     egui::ScrollArea::vertical()
         .id_salt("entity_editor_scroll")
         .show(ui, |ui| {
             for field_spec in spec.fields {
                 if kind == EntityKind::Mechanic
-                    && !is_gauge
-                    && matches!(
-                        field_spec.key,
-                        "min" | "max" | "initial" | "monthly_drift" | "thresholds"
-                    )
+                    && !mechanic_field_applies_to(&mechanic_archetype, field_spec.key)
                 {
                     continue;
                 }
@@ -714,7 +772,10 @@ fn draw_field_control(
                 {
                     state.dirty = true;
                 }
-                if parse_fixed64(buf.trim()).is_err() {
+                // Пустое необязательное поле — это «не задано», а не ошибка формата.
+                if !(buf.trim().is_empty() && !spec.required)
+                    && parse_fixed64(buf.trim()).is_err()
+                {
                     ui.colored_label(egui::Color32::from_rgb(240, 100, 100), "неверный Fixed64");
                 }
             });
@@ -1015,6 +1076,25 @@ fn draw_actions_editor(
         .filter(|m| matches!(m.archetype, MechanicArchetype::Gauge { .. }))
         .map(|m| m.id.clone())
         .collect();
+    let pool_ids: Vec<String> = catalog
+        .mechanics
+        .iter()
+        .filter(|m| matches!(m.archetype, MechanicArchetype::Pool { .. }))
+        .map(|m| m.id.clone())
+        .collect();
+    let situation_ids: Vec<String> = catalog
+        .mechanics
+        .iter()
+        .filter(|m| matches!(m.archetype, MechanicArchetype::Situation { .. }))
+        .map(|m| m.id.clone())
+        .collect();
+    let council_ids: Vec<String> = catalog
+        .mechanics
+        .iter()
+        .filter(|m| matches!(m.archetype, MechanicArchetype::Council { .. }))
+        .map(|m| m.id.clone())
+        .collect();
+    let var_ids: Vec<String> = catalog.dynamic_vars.iter().map(|v| v.id.clone()).collect();
 
     egui::CollapsingHeader::new(spec.label_ru)
         .default_open(true)
@@ -1172,6 +1252,142 @@ fn draw_actions_editor(
                                     }
                                     ui.label("дн.");
                                 }
+                                "add_var" | "set_var" => {
+                                    egui::ComboBox::from_id_salt(("eff_var", a_idx, e_idx))
+                                        .selected_text(eff.target.as_str())
+                                        .show_ui(ui, |ui| {
+                                            for vid in &var_ids {
+                                                if ui
+                                                    .selectable_label(&eff.target == vid, vid)
+                                                    .clicked()
+                                                {
+                                                    eff.target = vid.clone();
+                                                    state.dirty = true;
+                                                }
+                                            }
+                                        });
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut eff.amount)
+                                                .desired_width(75.0),
+                                        )
+                                        .changed()
+                                    {
+                                        state.dirty = true;
+                                    }
+                                }
+                                "add_pool" | "add_situation" => {
+                                    let candidates = if eff.kind == "add_pool" {
+                                        &pool_ids
+                                    } else {
+                                        &situation_ids
+                                    };
+                                    egui::ComboBox::from_id_salt(("eff_mech", a_idx, e_idx))
+                                        .selected_text(eff.target.as_str())
+                                        .show_ui(ui, |ui| {
+                                            for mid in candidates {
+                                                if ui
+                                                    .selectable_label(&eff.target == mid, mid)
+                                                    .clicked()
+                                                {
+                                                    eff.target = mid.clone();
+                                                    state.dirty = true;
+                                                }
+                                            }
+                                        });
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut eff.amount)
+                                                .desired_width(75.0),
+                                        )
+                                        .changed()
+                                    {
+                                        state.dirty = true;
+                                    }
+                                }
+                                "add_council" | "add_council_influence"
+                                | "add_council_loyalty" => {
+                                    egui::ComboBox::from_id_salt(("eff_council", a_idx, e_idx))
+                                        .selected_text(eff.target.as_str())
+                                        .show_ui(ui, |ui| {
+                                            for cid in &council_ids {
+                                                if ui
+                                                    .selectable_label(&eff.target == cid, cid)
+                                                    .clicked()
+                                                {
+                                                    eff.target = cid.clone();
+                                                    state.dirty = true;
+                                                }
+                                            }
+                                        });
+                                    if eff.kind == "add_council" {
+                                        // Место совета (пусто = все места).
+                                        egui::ComboBox::from_id_salt(("eff_seat", a_idx, e_idx))
+                                            .selected_text(if eff.modifier.is_empty() {
+                                                "все места"
+                                            } else {
+                                                eff.modifier.as_str()
+                                            })
+                                            .show_ui(ui, |ui| {
+                                                if ui
+                                                    .selectable_label(
+                                                        eff.modifier.is_empty(),
+                                                        "все места",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    eff.modifier.clear();
+                                                    state.dirty = true;
+                                                }
+                                                for seat in council_seat_ids(
+                                                    catalog, &eff.target,
+                                                ) {
+                                                    if ui
+                                                        .selectable_label(
+                                                            eff.modifier == seat,
+                                                            seat.as_str(),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        eff.modifier = seat;
+                                                        state.dirty = true;
+                                                    }
+                                                }
+                                            });
+                                        // Влияние.
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut eff.amount)
+                                                    .desired_width(65.0),
+                                            )
+                                            .changed()
+                                        {
+                                            state.dirty = true;
+                                        }
+                                        ui.label("влияние");
+                                        // Лояльность.
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut eff.days)
+                                                    .desired_width(65.0),
+                                            )
+                                            .changed()
+                                        {
+                                            state.dirty = true;
+                                        }
+                                        ui.label("лояльность");
+                                    } else {
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut eff.amount)
+                                                    .desired_width(75.0),
+                                            )
+                                            .changed()
+                                        {
+                                            state.dirty = true;
+                                        }
+                                    }
+                                }
                                 _ => {}
                             }
 
@@ -1218,6 +1434,23 @@ fn draw_actions_editor(
                 state.dirty = true;
             }
         });
+}
+
+/// Возвращает `true`, если поле механики относится к выбранному архетипу.
+///
+/// Поля, не принадлежащие архетипу, не показываются и не пишутся в `.dsl`,
+/// чтобы пустое опциональное поле не подсвечивалось как «неверный Fixed64».
+fn mechanic_field_applies_to(archetype: &str, key: &str) -> bool {
+    let scale = |a: &str| matches!(a, "gauge" | "pool" | "situation");
+    match key {
+        "min" | "max" | "initial" => scale(archetype),
+        "monthly_drift" => matches!(archetype, "gauge" | "situation"),
+        "monthly_income" => archetype == "pool",
+        "thresholds" => archetype == "gauge",
+        "seats" | "initial_influence" | "initial_loyalty" => archetype == "council",
+        "phases" | "auto_complete" | "auto_complete_at" => archetype == "situation",
+        _ => true,
+    }
 }
 
 fn format_effect_preview(registry: &SchemaRegistry, eff: &EffectForm) -> String {
@@ -1356,7 +1589,7 @@ fn action_to_form(a: &MechanicActionDef) -> ActionForm {
                     target: target.clone(),
                     modifier: seat.clone().unwrap_or_default(),
                     amount: format_fixed64(*influence),
-                    days: loyalty.raw().to_string(),
+                    days: format_fixed64(*loyalty),
                 },
             })
             .collect(),
@@ -1449,6 +1682,147 @@ fn action_from_form(a: &ActionForm) -> Result<DslValue, String> {
                     span: Span::default(),
                 }
             }
+            "add_var" => {
+                let amount = parse_fixed64(eff.amount.trim())
+                    .map_err(|e| format!("Действие '{}', add_var: {}", a.id, e))?;
+                DslField {
+                    leading_comments: Vec::new(),
+                    key: "add_var".to_string(),
+                    value: DslValue::Block(vec![
+                        DslField {
+                            leading_comments: Vec::new(),
+                            key: "var".to_string(),
+                            value: DslValue::String(eff.target.clone()),
+                            span: Span::default(),
+                        },
+                        DslField {
+                            leading_comments: Vec::new(),
+                            key: "amount".to_string(),
+                            value: DslValue::Fixed(amount),
+                            span: Span::default(),
+                        },
+                    ]),
+                    span: Span::default(),
+                }
+            }
+            "set_var" => {
+                let value = parse_fixed64(eff.amount.trim())
+                    .map_err(|e| format!("Действие '{}', set_var: {}", a.id, e))?;
+                DslField {
+                    leading_comments: Vec::new(),
+                    key: "set_var".to_string(),
+                    value: DslValue::Block(vec![
+                        DslField {
+                            leading_comments: Vec::new(),
+                            key: "var".to_string(),
+                            value: DslValue::String(eff.target.clone()),
+                            span: Span::default(),
+                        },
+                        DslField {
+                            leading_comments: Vec::new(),
+                            key: "value".to_string(),
+                            value: DslValue::Fixed(value),
+                            span: Span::default(),
+                        },
+                    ]),
+                    span: Span::default(),
+                }
+            }
+            "add_pool" | "add_situation" => {
+                let amount = parse_fixed64(eff.amount.trim())
+                    .map_err(|e| format!("Действие '{}', {}: {}", a.id, eff.kind, e))?;
+                DslField {
+                    leading_comments: Vec::new(),
+                    key: eff.kind.clone(),
+                    value: DslValue::Block(vec![
+                        DslField {
+                            leading_comments: Vec::new(),
+                            key: "target".to_string(),
+                            value: DslValue::String(eff.target.clone()),
+                            span: Span::default(),
+                        },
+                        DslField {
+                            leading_comments: Vec::new(),
+                            key: "amount".to_string(),
+                            value: DslValue::Fixed(amount),
+                            span: Span::default(),
+                        },
+                    ]),
+                    span: Span::default(),
+                }
+            }
+            "add_council" => {
+                let influence = parse_fixed64(eff.amount.trim())
+                    .map_err(|e| format!("Действие '{}', add_council влияние: {}", a.id, e))?;
+                let loyalty = parse_fixed64(eff.days.trim())
+                    .map_err(|e| format!("Действие '{}', add_council лояльность: {}", a.id, e))?;
+                let mut fields = vec![DslField {
+                    leading_comments: Vec::new(),
+                    key: "target".to_string(),
+                    value: DslValue::String(eff.target.clone()),
+                    span: Span::default(),
+                }];
+                if !eff.modifier.trim().is_empty() {
+                    fields.push(DslField {
+                        leading_comments: Vec::new(),
+                        key: "seat".to_string(),
+                        value: DslValue::String(eff.modifier.clone()),
+                        span: Span::default(),
+                    });
+                }
+                if influence.raw() != 0 {
+                    fields.push(DslField {
+                        leading_comments: Vec::new(),
+                        key: "influence".to_string(),
+                        value: DslValue::Fixed(influence),
+                        span: Span::default(),
+                    });
+                }
+                if loyalty.raw() != 0 {
+                    fields.push(DslField {
+                        leading_comments: Vec::new(),
+                        key: "loyalty".to_string(),
+                        value: DslValue::Fixed(loyalty),
+                        span: Span::default(),
+                    });
+                }
+                DslField {
+                    leading_comments: Vec::new(),
+                    key: "add_council".to_string(),
+                    value: DslValue::Block(fields),
+                    span: Span::default(),
+                }
+            }
+            "add_council_influence" | "add_council_loyalty" => {
+                let amount = parse_fixed64(eff.amount.trim())
+                    .map_err(|e| format!("Действие '{}', {}: {}", a.id, eff.kind, e))?;
+                let mut fields = vec![DslField {
+                    leading_comments: Vec::new(),
+                    key: "target".to_string(),
+                    value: DslValue::String(eff.target.clone()),
+                    span: Span::default(),
+                }];
+                if !eff.modifier.trim().is_empty() {
+                    fields.push(DslField {
+                        leading_comments: Vec::new(),
+                        key: "seat".to_string(),
+                        value: DslValue::String(eff.modifier.clone()),
+                        span: Span::default(),
+                    });
+                }
+                fields.push(DslField {
+                    leading_comments: Vec::new(),
+                    key: "amount".to_string(),
+                    value: DslValue::Fixed(amount),
+                    span: Span::default(),
+                });
+                DslField {
+                    leading_comments: Vec::new(),
+                    key: eff.kind.clone(),
+                    value: DslValue::Block(fields),
+                    span: Span::default(),
+                }
+            }
             other => return Err(format!("Неизвестный эффект '{}'", other)),
         };
         eff_items.push(DslValue::Block(vec![inner]));
@@ -1486,6 +1860,21 @@ fn action_from_form(a: &ActionForm) -> Result<DslValue, String> {
             span: Span::default(),
         },
     ]))
+}
+
+/// Возвращает id мест совета для указанной механики-совета (пустой список, если её нет).
+fn council_seat_ids(catalog: &CompiledCatalog, council_id: &str) -> Vec<String> {
+    catalog
+        .mechanics
+        .iter()
+        .find(|m| m.id == council_id)
+        .and_then(|m| match &m.archetype {
+            MechanicArchetype::Council { seats, .. } => {
+                Some(seats.iter().map(|s| s.id.clone()).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 fn catalog_ids(catalog: &CompiledCatalog, kind: EntityKind) -> Vec<String> {

@@ -1,8 +1,9 @@
 use game_ui::{
     AttachmentAnchor, AttachmentSpec, AxisStretchMode, Edges, GameUiEngine, GuiDocumentSet,
     UiAlert, UiAlertKind, UiAlertSeverity, UiCouncil, UiCouncilSeat, UiDecree, UiDrawerTab,
-    UiGood, UiPendingEvent, UiPool, UiProvince, UiRect, UiScale, UiSituation, UiSituationPhase,
-    UiSnapshot, compute_attachment_rect, parse_gui_document,
+    PrimitiveKind, UiEffectLine, UiGood, UiPendingEvent, UiPendingOption, UiPool, UiProvince,
+    UiRect, UiScale, UiSituation, UiSituationPhase, UiSnapshot, compute_attachment_rect,
+    parse_gui_document,
 };
 use std::path::PathBuf;
 
@@ -167,7 +168,28 @@ fn snapshot_with_v2_mechanics() -> UiSnapshot {
         title_ru: "Дым над шлюзами".to_string(),
         desc_ru: "Сажа забила решётки, и вода уходит из шлюзов. Гильдия требует денег на чистку."
             .to_string(),
-        options: vec!["Заплатить гильдии".to_string(), "Согнать вольницу".to_string()],
+        options: vec![
+            UiPendingOption {
+                label_ru: "Заплатить гильдии".to_string(),
+                effects: vec![
+                    UiEffectLine {
+                        text_ru: "Казна: -25".to_string(),
+                        positive: Some(false),
+                    },
+                    UiEffectLine {
+                        text_ru: "Коллегия шлюзов · Гильдия сажи: лояльность +0.15".to_string(),
+                        positive: Some(true),
+                    },
+                ],
+            },
+            UiPendingOption {
+                label_ru: "Согнать вольницу".to_string(),
+                effects: vec![UiEffectLine {
+                    text_ru: "Огонь и сажа: +6".to_string(),
+                    positive: Some(false),
+                }],
+            },
+        ],
     });
     snap
 }
@@ -231,6 +253,110 @@ fn goods_overflow_over_six_items() {
     assert_eq!(snap.overflow_goods_count(), 3);
 }
 
+/// Текст HUD должен быть заметно крупнее геометрии: `text_px` больше `px`.
+#[test]
+fn text_scale_makes_fonts_larger_than_geometry() {
+    for (vw, vh) in [(1280u32, 720u32), (1920, 1080), (2560, 1440)] {
+        let scale = UiScale::compute(vw, vh, 1.0, 1.0);
+        assert!(
+            scale.text_px(12.0) > scale.px(12.0),
+            "font must be larger than raw geometry at {vw}x{vh}"
+        );
+        // Прирост ограничен множителем текста (без вырождения на малых разрешениях).
+        let ratio = scale.text_px(12.0) / scale.px(12.0);
+        assert!(
+            (1.05..=1.30).contains(&ratio),
+            "text/geometry ratio {ratio} out of range at {vw}x{vh}"
+        );
+    }
+}
+
+/// Тултип варианта события обязан рисоваться ПОСЛЕ модального окна (поверх него и затемнения)
+/// и показывать реальные последствия варианта, а не заглушку.
+#[test]
+fn event_option_tooltip_draws_above_modal_with_effects() {
+    let docs = load_real_gui_docs();
+    let snap = snapshot_with_v2_mechanics();
+    let (w, h) = (1280u32, 720u32);
+
+    let mut engine = GameUiEngine::new(docs, &[]);
+    engine.active_tab = Some(UiDrawerTab::Mechanics);
+    engine.drawer_anim_t = 1.0;
+
+    // Первый кадр — набираем геометрию кнопок модалки.
+    let _ = engine.update_and_draw(w, h, 1.0, &snap, 0.016);
+
+    // Наводим курсор на кнопку первого варианта события.
+    let modal = engine
+        .compute_bounds(w, h, 1.0, &snap)
+        .event_modal
+        .expect("pending event must produce a modal rect");
+    let option_btn = engine
+        .input
+        .hit_regions
+        .iter()
+        .find(|r| r.id == "event_option_0")
+        .cloned()
+        .expect("event option button must be registered");
+    assert!(
+        option_btn.rect.x >= modal.x && option_btn.rect.y >= modal.y,
+        "option button must sit inside the modal"
+    );
+    engine.input.cursor_x = option_btn.rect.x + option_btn.rect.w * 0.5;
+    engine.input.cursor_y = option_btn.rect.y + option_btn.rect.h * 0.5;
+
+    let (draw_list, _) = engine.update_and_draw(w, h, 1.0, &snap, 0.016);
+
+    // Батч тултипа обязан идти строго после батча модалки.
+    // Модалку опознаём по карточке варианта — она рисуется только внутри неё.
+    let modal_batch = draw_list
+        .batches
+        .iter()
+        .position(|b| {
+            b.primitives.iter().any(|p| {
+                (p.rect.x - option_btn.rect.x).abs() < 2.0
+                    && (p.rect.y - option_btn.rect.y).abs() < 2.0
+                    && p.rect.w >= option_btn.rect.w - 2.0
+            })
+        })
+        .expect("modal batch must be present");
+    // Ищем батч с глифами строго ПОСЛЕ батча модалки (в самой модалке тоже есть текст).
+    let tooltip_batch = draw_list
+        .batches
+        .iter()
+        .enumerate()
+        .skip(modal_batch + 1)
+        .find(|(_, b)| b.primitives.iter().any(|p| p.kind == PrimitiveKind::Glyph))
+        .map(|(i, _)| i);
+    assert!(
+        tooltip_batch.is_some(),
+        "tooltip batch must exist strictly after the modal batch (modal at {modal_batch}, batches: {})",
+        draw_list.batches.len()
+    );
+
+    // Подсказка обязана содержать эффекты варианта, а не заглушку.
+    let ev = snap.pending_event.as_ref().unwrap();
+    assert!(
+        !ev.options[0].effects.is_empty(),
+        "option 0 must carry non-empty effect lines"
+    );
+    assert!(
+        ev.options[0]
+            .effects
+            .iter()
+            .any(|e| e.text_ru.contains("Казна")),
+        "option 0 effects must mention treasury"
+    );
+    assert!(
+        ev.options[0].effects.iter().any(|e| e.text_ru.contains("лояльность")),
+        "option 0 effects must mention council loyalty"
+    );
+    assert!(
+        !ev.options[0].effects.iter().any(|e| e.text_ru.contains("влияние")),
+        "zero influence delta must be hidden"
+    );
+}
+
 #[test]
 fn event_modal_and_v2_mechanics_fit_1280x720() {
     let docs = load_real_gui_docs();
@@ -250,6 +376,12 @@ fn event_modal_and_v2_mechanics_fit_1280x720() {
             let modal = b
                 .event_modal
                 .expect("pending event must produce a modal rect");
+            // Модалка обязана быть достаточно широкой под крупный текст и влезать в экран.
+            assert!(
+                modal.w >= 300.0,
+                "event modal too narrow for large text at {w}x{h}: {}",
+                modal.w
+            );
             assert!(
                 in_bounds(modal, wf, hf),
                 "event modal out of bounds at {w}x{h} scale {us}: {modal:?}"

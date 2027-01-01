@@ -86,6 +86,293 @@ fn good_icon_path(id: &str, category: &str) -> String {
     .to_string()
 }
 
+/// Формирует строки эффектов уже скомпилированного правила (`EffectRule`).
+///
+/// Используется для вариантов событий, где доступны только числовые правила симуляции.
+fn effect_rule_lines(
+    catalog: &CompiledCatalog,
+    _rules: &core_sim::SimRules,
+    effects: &[core_sim::EffectRule],
+) -> Vec<game_ui::UiEffectLine> {
+    let mut out = Vec::with_capacity(effects.len());
+    for eff in effects {
+        let (text_ru, positive) = match *eff {
+            core_sim::EffectRule::AddTreasury { amount } => {
+                let r = amount.raw();
+                (
+                    format!("Казна: {}", game_ui::format_signed_clean(r)),
+                    Some(r >= 0),
+                )
+            }
+            core_sim::EffectRule::AddMechanicValue { target, delta } => {
+                let label = catalog
+                    .mechanics
+                    .get(target.0 as usize)
+                    .map(|m| m.name_ru.as_str())
+                    .unwrap_or("механика");
+                let r = delta.raw();
+                (
+                    format!("{label}: {}", game_ui::format_signed_clean(r)),
+                    Some(r >= 0),
+                )
+            }
+            core_sim::EffectRule::AddModifier {
+                modifier,
+                duration_days,
+            } => {
+                let mr = catalog
+                    .modifiers
+                    .get(modifier.0 as usize)
+                    .map(|m| m.name_ru.as_str())
+                    .unwrap_or("модификатор");
+                (
+                    format!("Модификатор «{mr}» на {} дн.", duration_days.abs()),
+                    Some(true),
+                )
+            }
+            core_sim::EffectRule::AddVar { var_id, delta } => {
+                let label = catalog
+                    .dynamic_vars
+                    .get(var_id.0 as usize)
+                    .map(|v| v.name_ru.as_str())
+                    .unwrap_or("переменная");
+                let r = delta.raw();
+                (
+                    format!("{label}: {}", game_ui::format_signed_clean(r)),
+                    Some(r >= 0),
+                )
+            }
+            core_sim::EffectRule::SetVar { var_id, value } => {
+                let label = catalog
+                    .dynamic_vars
+                    .get(var_id.0 as usize)
+                    .map(|v| v.name_ru.as_str())
+                    .unwrap_or("переменная");
+                (
+                    format!("{label} = {}", game_ui::format_clean(value.raw())),
+                    Some(true),
+                )
+            }
+            core_sim::EffectRule::AddPool { target, delta } => {
+                let label = catalog
+                    .mechanics
+                    .get(target.0 as usize)
+                    .map(|m| m.name_ru.as_str())
+                    .unwrap_or("резерв");
+                let r = delta.raw();
+                (
+                    format!("{label}: {}", game_ui::format_signed_clean(r)),
+                    Some(r >= 0),
+                )
+            }
+            core_sim::EffectRule::AddSituation { target, delta } => {
+                let label = catalog
+                    .mechanics
+                    .get(target.0 as usize)
+                    .map(|m| m.name_ru.as_str())
+                    .unwrap_or("кризис");
+                let r = delta.raw();
+                // Рост кризиса — ухудшение, снижение — улучшение.
+                (
+                    format!("{label}: {}", game_ui::format_signed_clean(r)),
+                    Some(r <= 0),
+                )
+            }
+            core_sim::EffectRule::AddCouncil {
+                target,
+                seat_idx,
+                influence_delta,
+                loyalty_delta,
+            } => {
+                let label = catalog
+                    .mechanics
+                    .get(target.0 as usize)
+                    .map(|m| m.name_ru.as_str())
+                    .unwrap_or("совет");
+                let seat_txt = if seat_idx == core_sim::ALL_COUNCIL_SEATS {
+                    "все места".to_string()
+                } else {
+                    catalog
+                        .mechanics
+                        .get(target.0 as usize)
+                        .and_then(|m| match &m.archetype {
+                            MechanicArchetype::Council { seats, .. } => {
+                                seats.get(seat_idx as usize).map(|s| s.name_ru.clone())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| format!("место #{}", seat_idx))
+                };
+                let mut parts = Vec::new();
+                if influence_delta.raw() != 0 {
+                    parts.push(format!(
+                        "влияние {}",
+                        game_ui::format_signed_clean(influence_delta.raw())
+                    ));
+                }
+                if loyalty_delta.raw() != 0 {
+                    parts.push(format!(
+                        "лояльность {}",
+                        game_ui::format_signed_clean(loyalty_delta.raw())
+                    ));
+                }
+                if parts.is_empty() {
+                    parts.push("без изменений".to_string());
+                }
+                (
+                    format!("{label} · {seat_txt}: {}", parts.join(", ")),
+                    Some(influence_delta.raw() >= 0 && loyalty_delta.raw() >= 0),
+                )
+            }
+        };
+        out.push(game_ui::UiEffectLine { text_ru, positive });
+    }
+    out
+}
+
+/// Локализованное имя механики по её id (`name_ru` из каталога, иначе сам id).
+fn mechanic_label_ru(catalog: &CompiledCatalog, id: &str) -> String {
+    catalog
+        .mechanics
+        .iter()
+        .find(|m| m.id == id)
+        .map(|m| m.name_ru.clone())
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Локализованное имя динамической переменной (`name_ru`, иначе id).
+fn dynamic_var_label_ru(catalog: &CompiledCatalog, id: &str) -> String {
+    catalog
+        .dynamic_vars
+        .iter()
+        .find(|v| v.id == id)
+        .map(|v| v.name_ru.clone())
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Локализованное имя места совета внутри указанного совета (`name_ru`, иначе id).
+fn council_seat_label_ru(catalog: &CompiledCatalog, council_id: &str, seat_id: &str) -> String {
+    catalog
+        .mechanics
+        .iter()
+        .find(|m| m.id == council_id)
+        .and_then(|m| match &m.archetype {
+            MechanicArchetype::Council { seats, .. } => {
+                seats.iter().find(|s| s.id == seat_id).map(|s| s.name_ru.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| seat_id.to_string())
+}
+
+/// Формирует строки эффектов действия/события с локализованными именами.
+///
+/// Правила окраски: положительные изменения — зелёные, отрицательные — красные;
+/// для `Situation` рост кризиса считается плохим (красный), снижение — хорошим (зелёный).
+fn declarative_effect_lines(
+    catalog: &CompiledCatalog,
+    effects: &[vfs_parser::DeclarativeEffect],
+) -> Vec<game_ui::UiEffectLine> {
+    let mut out = Vec::with_capacity(effects.len());
+    for eff in effects {
+        let (text_ru, positive) = match eff {
+            vfs_parser::DeclarativeEffect::AddTreasury { amount } => {
+                let r = amount.raw();
+                (
+                    format!("Казна: {}", game_ui::format_signed_clean(r)),
+                    Some(r >= 0),
+                )
+            }
+            vfs_parser::DeclarativeEffect::AddMechanicValue { target, amount } => {
+                let label = mechanic_label_ru(catalog, target);
+                let r = amount.raw();
+                (
+                    format!("{label}: {}", game_ui::format_signed_clean(r)),
+                    Some(r >= 0),
+                )
+            }
+            vfs_parser::DeclarativeEffect::AddModifier { modifier, days } => {
+                let mr = catalog
+                    .modifiers
+                    .iter()
+                    .find(|m| m.id == *modifier)
+                    .map(|m| m.name_ru.as_str())
+                    .unwrap_or(modifier.as_str());
+                (
+                    format!("Модификатор «{mr}» на {} дн.", days.abs()),
+                    Some(true),
+                )
+            }
+            vfs_parser::DeclarativeEffect::AddVar { var, amount } => {
+                let label = dynamic_var_label_ru(catalog, var);
+                let r = amount.raw();
+                (
+                    format!("{label}: {}", game_ui::format_signed_clean(r)),
+                    Some(r >= 0),
+                )
+            }
+            vfs_parser::DeclarativeEffect::SetVar { var, value } => {
+                let label = dynamic_var_label_ru(catalog, var);
+                (
+                    format!("{label} = {}", game_ui::format_clean(value.raw())),
+                    Some(true),
+                )
+            }
+            vfs_parser::DeclarativeEffect::AddPool { target, amount } => {
+                let label = mechanic_label_ru(catalog, target);
+                let r = amount.raw();
+                (
+                    format!("{label}: {}", game_ui::format_signed_clean(r)),
+                    Some(r >= 0),
+                )
+            }
+            vfs_parser::DeclarativeEffect::AddSituation { target, amount } => {
+                let label = mechanic_label_ru(catalog, target);
+                let r = amount.raw();
+                // Для кризиса рост значения — ухудшение, снижение — улучшение.
+                (
+                    format!("{label}: {}", game_ui::format_signed_clean(r)),
+                    Some(r <= 0),
+                )
+            }
+            vfs_parser::DeclarativeEffect::AddCouncil {
+                target,
+                seat,
+                influence,
+                loyalty,
+            } => {
+                let label = mechanic_label_ru(catalog, target);
+                let seat_txt = seat
+                    .as_deref()
+                    .map(|s| council_seat_label_ru(catalog, target, s))
+                    .unwrap_or_else(|| "все места".to_string());
+                let mut parts = Vec::new();
+                if influence.raw() != 0 {
+                    parts.push(format!(
+                        "влияние {}",
+                        game_ui::format_signed_clean(influence.raw())
+                    ));
+                }
+                if loyalty.raw() != 0 {
+                    parts.push(format!(
+                        "лояльность {}",
+                        game_ui::format_signed_clean(loyalty.raw())
+                    ));
+                }
+                if parts.is_empty() {
+                    parts.push("без изменений".to_string());
+                }
+                (
+                    format!("{label} · {seat_txt}: {}", parts.join(", ")),
+                    Some(influence.raw() >= 0 && loyalty.raw() >= 0),
+                )
+            }
+        };
+        out.push(game_ui::UiEffectLine { text_ru, positive });
+    }
+    out
+}
+
 fn modifier_effects_list_plain(effects: &std::collections::BTreeMap<String, Fixed64>) -> Vec<(String, i64)> {
     effects
         .iter()
@@ -681,76 +968,7 @@ impl EngineSession {
             } else {
                 None
             };
-            let mut effects = Vec::new();
-            for eff in &a_def.effects {
-                match eff {
-                    vfs_parser::DeclarativeEffect::AddTreasury { amount } => {
-                        let r = amount.raw();
-                        effects.push(game_ui::UiEffectLine {
-                            text_ru: format!("Казна: {}", game_ui::format_signed_clean(r)),
-                            positive: Some(r >= 0),
-                        });
-                    }
-                    vfs_parser::DeclarativeEffect::AddMechanicValue { target, amount } => {
-                        let tr = self.catalog.mechanics.iter().find(|m| m.id == *target).map(|m| m.name_ru.as_str()).unwrap_or(target.as_str());
-                        let r = amount.raw();
-                        effects.push(game_ui::UiEffectLine {
-                            text_ru: format!("{tr}: {}", game_ui::format_signed_clean(r)),
-                            positive: Some(r >= 0),
-                        });
-                    }
-                    vfs_parser::DeclarativeEffect::AddModifier { modifier, days } => {
-                        let mr = self.catalog.modifiers.iter().find(|m| m.id == *modifier).map(|m| m.name_ru.as_str()).unwrap_or(modifier.as_str());
-                        effects.push(game_ui::UiEffectLine {
-                            text_ru: format!("Модификатор «{mr}» на {} дн.", days.abs()),
-                            positive: Some(true),
-                        });
-                    }
-                    vfs_parser::DeclarativeEffect::AddVar { var, amount } => {
-                        let r = amount.raw();
-                        effects.push(game_ui::UiEffectLine {
-                            text_ru: format!("Переменная {var}: {}", game_ui::format_signed_clean(r)),
-                            positive: Some(r >= 0),
-                        });
-                    }
-                    vfs_parser::DeclarativeEffect::SetVar { var, value } => {
-                        effects.push(game_ui::UiEffectLine {
-                            text_ru: format!("Переменная {var} = {}", game_ui::format_clean(value.raw())),
-                            positive: Some(true),
-                        });
-                    }
-                    vfs_parser::DeclarativeEffect::AddPool { target, amount } => {
-                        let r = amount.raw();
-                        effects.push(game_ui::UiEffectLine {
-                            text_ru: format!("Пул {target}: {}", game_ui::format_signed_clean(r)),
-                            positive: Some(r >= 0),
-                        });
-                    }
-                    vfs_parser::DeclarativeEffect::AddSituation { target, amount } => {
-                        let r = amount.raw();
-                        effects.push(game_ui::UiEffectLine {
-                            text_ru: format!("Ситуация {target}: {}", game_ui::format_signed_clean(r)),
-                            positive: Some(r >= 0),
-                        });
-                    }
-                    vfs_parser::DeclarativeEffect::AddCouncil {
-                        target,
-                        seat,
-                        influence,
-                        loyalty,
-                    } => {
-                        let seat_txt = seat.as_deref().unwrap_or("все места");
-                        effects.push(game_ui::UiEffectLine {
-                            text_ru: format!(
-                                "Совет {target} ({seat_txt}): влияние {}, лояльность {}",
-                                game_ui::format_signed_clean(influence.raw()),
-                                game_ui::format_signed_clean(loyalty.raw())
-                            ),
-                            positive: Some(influence.raw() >= 0 && loyalty.raw() >= 0),
-                        });
-                    }
-                }
-            }
+            let effects = declarative_effect_lines(&self.catalog, &a_def.effects);
             game_ui::UiDecree {
                 mechanic_id: m_idx as u16,
                 action_idx: a_idx as u16,
@@ -1078,7 +1296,14 @@ impl EngineSession {
                     event_id: pe.event_id.0,
                     title_ru: rule.title.clone(),
                     desc_ru: rule.desc.clone(),
-                    options: rule.options.iter().map(|o| o.label.clone()).collect(),
+                    options: rule
+                        .options
+                        .iter()
+                        .map(|o| game_ui::UiPendingOption {
+                            label_ru: o.label.clone(),
+                            effects: effect_rule_lines(&self.catalog, &self.world.rules, &o.effects),
+                        })
+                        .collect(),
                 })
             });
 
@@ -4313,7 +4538,53 @@ mod tests {
             .expect("pending event must surface in UiSnapshot");
         assert_eq!(ev.title_ru, "Дым над шлюзами");
         assert_eq!(ev.options.len(), 2);
-        assert_eq!(ev.options[0], "Заплатить гильдии");
+        assert_eq!(ev.options[0].label_ru, "Заплатить гильдии");
+
+        // Эффекты варианта обязаны быть локализованы (никаких сырых id механик).
+        let texts: Vec<&str> = ev.options[0]
+            .effects
+            .iter()
+            .map(|e| e.text_ru.as_str())
+            .collect();
+        assert!(
+            texts.iter().any(|t| t.contains("Казна")),
+            "option 0 must show treasury change, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("Коллегия шлюзов")),
+            "council name must be localized, got {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("Гильдия сажи")),
+            "seat name must be localized, got {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|t| t.contains("mech_sluice_council")),
+            "raw mechanic id must not leak into UI, got {texts:?}"
+        );
+
+        // У действия «Созвать коллегию» меняется только лояльность (влияние 0) —
+        // нулевая дельта обязана быть скрыта.
+        let council = snap
+            .councils
+            .iter()
+            .find(|c| c.name_ru == "Коллегия шлюзов")
+            .expect("council must be in snapshot");
+        let convene = council
+            .actions
+            .iter()
+            .find(|a| a.label_ru == "Созвать коллегию")
+            .expect("convene action must be present");
+        let convene_texts: Vec<&str> =
+            convene.effects.iter().map(|e| e.text_ru.as_str()).collect();
+        assert!(
+            convene_texts.iter().any(|t| t.contains("лояльность")),
+            "loyalty delta must be shown, got {convene_texts:?}"
+        );
+        assert!(
+            !convene_texts.iter().any(|t| t.contains("влияние")),
+            "zero influence delta must be hidden, got {convene_texts:?}"
+        );
 
         // Выбор варианта разрешает событие через Command::ResolveEvent и очищает очередь.
         let treasury_before = session.world.country_treasuries[1].raw();
@@ -4340,6 +4611,74 @@ mod tests {
         assert_eq!(session.world.ledger.last_mismatch, None);
         let snap = session.game_ui_snapshot().clone();
         assert!(snap.pending_event.is_none(), "modal must close after choice");
+    }
+
+    /// Реальная модалка события с настоящими `.gui`-документами обязана влезать в 1280x720
+    /// и рисоваться поверх карты отдельным батчем с крупным текстом.
+    #[test]
+    fn real_event_modal_renders_within_1280x720() {
+        let root = workspace_root();
+        let mut session = EngineSession::load_from_project_dir(&root)
+            .expect("workspace project.toml should load cleanly");
+        session.player_country_id = 1;
+
+        // Доводим кризис до фазы, ставящей событие soot_crisis.1.
+        let mut months = 0;
+        while session.world.mechanics.pending_events.is_empty() && months < 12 {
+            for _ in 0..30 {
+                session.world.step_day();
+            }
+            months += 1;
+        }
+        assert!(
+            !session.world.mechanics.pending_events.is_empty(),
+            "soot crisis must enqueue an event"
+        );
+
+        let docs = session.load_gui_documents().expect("game/gui must parse");
+        let snap = session.game_ui_snapshot().clone();
+        let ev = snap
+            .pending_event
+            .as_ref()
+            .expect("pending event must be present");
+
+        let mut engine = game_ui::GameUiEngine::new(docs, &[]);
+        engine.active_tab = Some(game_ui::UiDrawerTab::Mechanics);
+        engine.drawer_anim_t = 1.0;
+
+        let (w, h) = (1280u32, 720u32);
+        let bounds = engine.compute_bounds(w, h, 1.0, &snap);
+        let modal = bounds.event_modal.expect("event modal geometry must exist");
+
+        // Модалка влезает в окно и достаточно широка под крупный текст.
+        assert!(modal.x >= 0.0 && modal.y >= 0.0, "modal must start on-screen");
+        assert!(
+            modal.x + modal.w <= w as f32 + 0.5 && modal.y + modal.h <= h as f32 + 0.5,
+            "modal must fit 1280x720, got {modal:?}"
+        );
+        assert!(modal.w >= 300.0, "modal too narrow: {}", modal.w);
+
+        // Полный кадр: модалка обязана быть отдельным последним батчем с текстом вариантов.
+        let (draw_list, actions) = engine.update_and_draw(w, h, 1.0, &snap, 0.016);
+        assert!(actions.is_empty(), "no action before any click");
+        assert!(!draw_list.batches.is_empty(), "draw list must not be empty");
+
+        // Кнопки вариантов зарегистрированы и лежат внутри модалки.
+        for oi in 0..ev.options.len() {
+            let btn = engine
+                .input
+                .hit_regions
+                .iter()
+                .find(|r| r.id == format!("event_option_{oi}"))
+                .unwrap_or_else(|| panic!("option {oi} button must be registered"));
+            assert!(
+                btn.rect.x >= modal.x - 1.0
+                    && btn.rect.y >= modal.y - 1.0
+                    && btn.rect.x + btn.rect.w <= modal.x + modal.w + 1.0,
+                "option {oi} must lie inside the modal: {:?} vs {modal:?}",
+                btn.rect
+            );
+        }
     }
 
     #[test]

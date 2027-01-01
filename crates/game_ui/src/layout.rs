@@ -59,6 +59,17 @@ fn find_node_by_id<'a>(nodes: &'a [GuiNode], id: &str) -> Option<&'a GuiNode> {
     None
 }
 
+/// Геометрия модального окна события: прямоугольник и высоты блоков.
+#[derive(Clone, Copy, Debug)]
+struct EventModalGeometry {
+    rect: UiRect,
+    pad: f32,
+    title_h: f32,
+    desc_h: f32,
+    option_h: f32,
+    option_gap: f32,
+}
+
 /// Результат проверки геометрии панелей на экране (для тестов на 4 разрешениях).
 #[derive(Clone, Debug)]
 pub struct LayoutBoundsReport {
@@ -285,24 +296,10 @@ impl GameUiEngine {
             Some(UiRect::new(px, s.viewport_h - ch - s.px(14.0), cw, ch))
         });
 
-        let event_modal = snap.pending_event.as_ref().map(|ev| {
-            let modal_w = s.px(430.0).min(s.viewport_w - s.px(24.0)).max(s.px(260.0));
-            let btn_h = s.px(30.0);
-            let option_count = ev.options.len().max(1) as f32;
-            let desc_h = self
-                .text
-                .measure(&ev.desc_ru, FontRole::Ui, s.px(12.0), modal_w - s.px(28.0))
-                .1
-                .max(s.px(16.0));
-            let modal_h = (s.px(46.0) + desc_h + s.px(14.0) + option_count * (btn_h + s.px(6.0)))
-                .min(s.viewport_h - s.px(20.0));
-            UiRect::new(
-                ((s.viewport_w - modal_w) * 0.5).max(s.px(8.0)),
-                ((s.viewport_h - modal_h) * 0.5).max(s.px(8.0)),
-                modal_w,
-                modal_h,
-            )
-        });
+        let event_modal = snap
+            .pending_event
+            .as_ref()
+            .map(|ev| self.event_modal_geometry(ev).rect);
 
         let report = LayoutBoundsReport {
             top_bar,
@@ -412,9 +409,6 @@ impl GameUiEngine {
         // Медальон державы поверх топ-бара и рельса.
         self.draw_medallion(&mut main_prims, snap);
 
-        // Всплывающий тултип поверх всего.
-        self.draw_tooltip(&mut main_prims, snap);
-
         if !main_prims.is_empty() {
             batches.insert(
                 0,
@@ -435,6 +429,17 @@ impl GameUiEngine {
                     primitives: modal_prims,
                 });
             }
+        }
+
+        // Всплывающий тултип — строго последним батчем, чтобы его не перекрывала
+        // ни модалка события, ни её затемнение.
+        let mut tooltip_prims = Vec::new();
+        self.draw_tooltip(&mut tooltip_prims, snap);
+        if !tooltip_prims.is_empty() {
+            batches.push(UiDrawBatch {
+                scissor: None,
+                primitives: tooltip_prims,
+            });
         }
 
         self.input.end_frame();
@@ -710,7 +715,7 @@ impl GameUiEngine {
         ));
         out.push(UiPrimitive::sdf_panel(UiRect::new(rect.x + s.px(10.0), rect.y + s.px(5.0), rect.w - s.px(38.0), rect.h - s.px(10.0)), ColorRgba::from_rgba8(12, 16, 20, 140), ColorRgba::from_rgba8(12, 16, 20, 140), ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
         let ivory = self.style_color("ivory", ColorRgba::IVORY);
-        let fsz = s.px(font_size);
+        let fsz = s.text_px(font_size);
         self.text.emit_text(out, title, UiRect::new(rect.x + s.px(18.0), rect.y + (rect.h - fsz * 1.15) * 0.5, rect.w - s.px(44.0), 0.0), (FontRole::Display, fsz), ivory, true);
     }
 
@@ -750,7 +755,7 @@ impl GameUiEngine {
         out.push(UiPrimitive::sdf_panel(rect, top_c, bot_c, border_c, s.stroke_px(1.0)).with_style(s.px(2.0), enabled, 0.0));
 
         if !label.is_empty() {
-            let fsz = s.px(font_size);
+            let fsz = s.text_px(font_size);
             let (tw, _) = self.text.measure(label, FontRole::Ui, fsz, rect.w);
             let tx = rect.x + (rect.w - tw).max(4.0) * 0.5;
             let ty = rect.y + (rect.h - fsz * 1.15) * 0.5;
@@ -823,8 +828,8 @@ impl GameUiEngine {
         let ruby = self.style_color("ruby", ColorRgba::from_rgba8(212, 91, 91, 255));
 
         let name_x = bar.x + s.px(98.0);
-        self.text.emit_text(out, &snap.country_name, UiRect::new(name_x, bar.y + s.px(8.0), s.px(160.0), 0.0), (FontRole::Display, s.px(17.5)), ivory, true);
-        self.text.emit_text(out, &format!("Пров.: {} • Налог {}%", snap.province_count, (snap.tax_rate_raw * 100) / 10_000), UiRect::new(name_x, bar.y + s.px(32.0), s.px(160.0), 0.0), (FontRole::Ui, s.px(11.0)), sec, false);
+        self.text.emit_text(out, &snap.country_name, UiRect::new(name_x, bar.y + s.px(8.0), s.px(160.0), 0.0), (FontRole::Display, s.text_px(17.5)), ivory, true);
+        self.text.emit_text(out, &format!("Пров.: {} • Налог {}%", snap.province_count, (snap.tax_rate_raw * 100) / 10_000), UiRect::new(name_x, bar.y + s.px(32.0), s.px(160.0), 0.0), (FontRole::Ui, s.text_px(11.0)), sec, false);
 
         let right_med_w = s.px(346.0);
         let mut cur_x = name_x + s.px(148.0);
@@ -841,7 +846,7 @@ impl GameUiEngine {
                 ColorRgba::WHITE,
                 false,
             ));
-            self.text.emit_text(out, &format_clean(snap.treasury_raw), UiRect::new(r.x + s.px(41.0), r.y + s.px(6.0), s.px(80.0), 0.0), (FontRole::Mono, s.px(13.0)), ivory, false);
+            self.text.emit_text(out, &format_clean(snap.treasury_raw), UiRect::new(r.x + s.px(41.0), r.y + s.px(6.0), s.px(80.0), 0.0), (FontRole::Mono, s.text_px(13.0)), ivory, false);
             let nc = if snap.net_treasury_delta_raw > 0 {
                 jade
             } else if snap.net_treasury_delta_raw < 0 {
@@ -849,7 +854,7 @@ impl GameUiEngine {
             } else {
                 sec
             };
-            self.text.emit_text(out, &format!("{}/м", format_signed_clean(snap.net_treasury_delta_raw)), UiRect::new(r.x + s.px(41.0), r.y + s.px(23.0), s.px(80.0), 0.0), (FontRole::Ui, s.px(11.0)), nc, false);
+            self.text.emit_text(out, &format!("{}/м", format_signed_clean(snap.net_treasury_delta_raw)), UiRect::new(r.x + s.px(41.0), r.y + s.px(23.0), s.px(80.0), 0.0), (FontRole::Ui, s.text_px(11.0)), nc, false);
             self.input.hit_regions.push(HitRegion {
                 id: "cmd:toggle_tab:country".to_string(),
                 rect: r,
@@ -872,8 +877,8 @@ impl GameUiEngine {
                 ColorRgba::WHITE,
                 false,
             ));
-            self.text.emit_text(out, &format_compact_pop(snap.total_population), UiRect::new(r.x + s.px(41.0), r.y + s.px(6.0), s.px(70.0), 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
-            self.text.emit_text(out, "Население", UiRect::new(r.x + s.px(41.0), r.y + s.px(23.0), s.px(70.0), 0.0), (FontRole::Ui, s.px(10.0)), sec, false);
+            self.text.emit_text(out, &format_compact_pop(snap.total_population), UiRect::new(r.x + s.px(41.0), r.y + s.px(6.0), s.px(70.0), 0.0), (FontRole::Ui, s.text_px(12.0)), ivory, false);
+            self.text.emit_text(out, "Население", UiRect::new(r.x + s.px(41.0), r.y + s.px(23.0), s.px(70.0), 0.0), (FontRole::Ui, s.text_px(10.0)), sec, false);
             self.input.hit_regions.push(HitRegion {
                 id: "cmd:toggle_tab:population".to_string(),
                 rect: r,
@@ -903,7 +908,7 @@ impl GameUiEngine {
                 ColorRgba::WHITE,
                 false,
             ));
-            self.text.emit_text(out, &format_clean(g.amount_raw), UiRect::new(r.x + s.px(38.0), r.y + s.px(6.0), s.px(48.0), 0.0), (FontRole::Mono, s.px(12.0)), ivory, false);
+            self.text.emit_text(out, &format_clean(g.amount_raw), UiRect::new(r.x + s.px(38.0), r.y + s.px(6.0), s.px(48.0), 0.0), (FontRole::Mono, s.text_px(12.0)), ivory, false);
             let dc = if g.net_delta_raw > 0 {
                 jade
             } else if g.net_delta_raw < 0 {
@@ -911,7 +916,7 @@ impl GameUiEngine {
             } else {
                 sec
             };
-            self.text.emit_text(out, &format_signed_clean(g.net_delta_raw), UiRect::new(r.x + s.px(38.0), r.y + s.px(23.0), s.px(48.0), 0.0), (FontRole::Ui, s.px(10.5)), dc, false);
+            self.text.emit_text(out, &format_signed_clean(g.net_delta_raw), UiRect::new(r.x + s.px(38.0), r.y + s.px(23.0), s.px(48.0), 0.0), (FontRole::Ui, s.text_px(10.5)), dc, false);
             self.input.hit_regions.push(HitRegion {
                 id: format!("cmd:open_tab:economy:{idx}"),
                 rect: r,
@@ -941,7 +946,7 @@ impl GameUiEngine {
         {
             let r = UiRect::new(cur_x, bar.y + s.px(8.0), gauge_w, s.px(42.0));
             out.push(UiPrimitive::sdf_panel(r, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
-            self.text.emit_text(out, &format!("{} {}", g.name_ru, format_clean(g.value_raw)), UiRect::new(r.x + s.px(8.0), r.y + s.px(5.0), gauge_w - s.px(48.0), 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+            self.text.emit_text(out, &format!("{} {}", g.name_ru, format_clean(g.value_raw)), UiRect::new(r.x + s.px(8.0), r.y + s.px(5.0), gauge_w - s.px(48.0), 0.0), (FontRole::Ui, s.text_px(11.5)), ivory, false);
             let dc = if g.total_drift_raw > 0 {
                 jade
             } else if g.total_drift_raw < 0 {
@@ -949,7 +954,7 @@ impl GameUiEngine {
             } else {
                 sec
             };
-            self.text.emit_text(out, &format_signed_clean(g.total_drift_raw), UiRect::new(r.x + r.w - s.px(44.0), r.y + s.px(5.0), s.px(40.0), 0.0), (FontRole::Ui, s.px(11.0)), dc, false);
+            self.text.emit_text(out, &format_signed_clean(g.total_drift_raw), UiRect::new(r.x + r.w - s.px(44.0), r.y + s.px(5.0), s.px(40.0), 0.0), (FontRole::Ui, s.text_px(11.0)), dc, false);
             let span = (g.max_raw - g.min_raw).max(1) as f32;
             let frac = ((g.value_raw - g.min_raw) as f32 / span).clamp(0.0, 1.0);
             let bar_r = UiRect::new(r.x + s.px(8.0), r.y + s.px(26.0), r.w - s.px(16.0), s.px(8.0));
@@ -975,7 +980,7 @@ impl GameUiEngine {
             s.px(44.0),
         );
         out.push(UiPrimitive::sdf_panel(med, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
-        self.text.emit_text(out, &format_game_date(snap.day), UiRect::new(med.x + s.px(10.0), med.y + s.px(14.0), s.px(130.0), 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
+        self.text.emit_text(out, &format_game_date(snap.day), UiRect::new(med.x + s.px(10.0), med.y + s.px(14.0), s.px(130.0), 0.0), (FontRole::Ui, s.text_px(12.0)), ivory, false);
 
         let pause_r = UiRect::new(med.x + s.px(142.0), med.y + s.px(9.0), s.px(24.0), s.px(26.0));
         self.emit_button(out, "btn_pause", pause_r, ("||", 11.0), (true, snap.paused), (Some(UiAction::SetPaused(true)), Some(TooltipTarget::Simple("Пауза".to_string(), "Пробел (Space)".to_string()))));
@@ -1029,7 +1034,7 @@ impl GameUiEngine {
             ColorRgba::WHITE,
             false,
         ));
-        self.text.emit_text(out, "Редактор", UiRect::new(ed_r.x + s.px(26.0), ed_r.y + s.px(7.0), s.px(54.0), 0.0), (FontRole::Ui, s.px(11.0)), ivory, false);
+        self.text.emit_text(out, "Редактор", UiRect::new(ed_r.x + s.px(26.0), ed_r.y + s.px(7.0), s.px(54.0), 0.0), (FontRole::Ui, s.text_px(11.0)), ivory, false);
 
         // Лента ПАУЗА по центру под топ-баром.
         if snap.paused {
@@ -1044,8 +1049,8 @@ impl GameUiEngine {
                 ColorRgba::from_rgba8(220, 165, 165, 255),
                 false,
             ));
-            let (tw, _) = self.text.measure("ПАУЗА", FontRole::Display, s.px(15.0), rw);
-            self.text.emit_text(out, "ПАУЗА", UiRect::new(rr.x + (rr.w - tw) * 0.5, rr.y + s.px(9.0), rw, 0.0), (FontRole::Display, s.px(15.0)), ColorRgba::from_rgba8(232, 201, 126, 255), true);
+            let (tw, _) = self.text.measure("ПАУЗА", FontRole::Display, s.text_px(15.0), rw);
+            self.text.emit_text(out, "ПАУЗА", UiRect::new(rr.x + (rr.w - tw) * 0.5, rr.y + s.px(9.0), rw, 0.0), (FontRole::Display, s.text_px(15.0)), ColorRgba::from_rgba8(232, 201, 126, 255), true);
         }
     }
 
@@ -1080,7 +1085,7 @@ impl GameUiEngine {
             if alert.count > 1 {
                 let badge = UiRect::new(r.x + r.w - s.px(13.0), r.y - s.px(2.0), s.px(15.0), s.px(15.0));
                 out.push(UiPrimitive::sdf_panel(badge, ColorRgba::from_rgba8(18, 25, 28, 255), ColorRgba::from_rgba8(18, 25, 28, 255), border, s.stroke_px(1.0)).with_style(s.px(7.0), false, 0.0));
-                self.text.emit_text(out, &format!("{}", alert.count), UiRect::new(badge.x + s.px(4.0), badge.y + s.px(1.0), s.px(14.0), 0.0), (FontRole::Ui, s.px(9.5)), ColorRgba::IVORY, false);
+                self.text.emit_text(out, &format!("{}", alert.count), UiRect::new(badge.x + s.px(4.0), badge.y + s.px(1.0), s.px(14.0), 0.0), (FontRole::Ui, s.text_px(9.5)), ColorRgba::IVORY, false);
             }
             let id = match alert.target_tab {
                 Some(UiDrawerTab::Country) => format!("cmd:open_tab:country:al{i}"),
@@ -1188,9 +1193,9 @@ impl GameUiEngine {
                     snap.country_color,
                     false,
                 ));
-                self.text.emit_text(&mut inner_prims, &snap.country_name, UiRect::new(x + s.px(54.0), y + s.px(2.0), w - s.px(54.0), 0.0), (FontRole::Display, s.px(16.5)), ivory, true);
-                self.text.emit_text(&mut inner_prims, &format!("Провинций: {} • Население: {}", snap.province_count, format_compact_pop(snap.total_population)), UiRect::new(x + s.px(54.0), y + s.px(24.0), w - s.px(54.0), 0.0), (FontRole::Ui, s.px(11.5)), sec, false);
-                self.text.emit_text(&mut inner_prims, &format!("Казна: {} ({}/м)", format_clean(snap.treasury_raw), format_signed_clean(snap.net_treasury_delta_raw)), UiRect::new(x + s.px(54.0), y + s.px(40.0), w - s.px(54.0), 0.0), (FontRole::Ui, s.px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                self.text.emit_text(&mut inner_prims, &snap.country_name, UiRect::new(x + s.px(54.0), y + s.px(2.0), w - s.px(54.0), 0.0), (FontRole::Display, s.text_px(16.5)), ivory, true);
+                self.text.emit_text(&mut inner_prims, &format!("Провинций: {} • Население: {}", snap.province_count, format_compact_pop(snap.total_population)), UiRect::new(x + s.px(54.0), y + s.px(24.0), w - s.px(54.0), 0.0), (FontRole::Ui, s.text_px(11.5)), sec, false);
+                self.text.emit_text(&mut inner_prims, &format!("Казна: {} ({}/м)", format_clean(snap.treasury_raw), format_signed_clean(snap.net_treasury_delta_raw)), UiRect::new(x + s.px(54.0), y + s.px(40.0), w - s.px(54.0), 0.0), (FontRole::Ui, s.text_px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
                 y += s.px(60.0);
 
                 inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
@@ -1199,8 +1204,8 @@ impl GameUiEngine {
                 // Блок налога + кастомный слайдер.
                 let tax_box = UiRect::new(x, y, w, s.px(74.0));
                 inner_prims.push(UiPrimitive::sdf_panel(tax_box, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
-                self.text.emit_text(&mut inner_prims, "Налоговая ставка державы", UiRect::new(tax_box.x + s.px(10.0), tax_box.y + s.px(8.0), w - s.px(60.0), 0.0), (FontRole::Display, s.px(13.5)), ivory, false);
-                self.text.emit_text(&mut inner_prims, &format!("{}%", (snap.tax_rate_raw * 100) / 10_000), UiRect::new(tax_box.x + tax_box.w - s.px(42.0), tax_box.y + s.px(8.0), s.px(36.0), 0.0), (FontRole::Mono, s.px(13.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                self.text.emit_text(&mut inner_prims, "Налоговая ставка державы", UiRect::new(tax_box.x + s.px(10.0), tax_box.y + s.px(8.0), w - s.px(60.0), 0.0), (FontRole::Display, s.text_px(13.5)), ivory, false);
+                self.text.emit_text(&mut inner_prims, &format!("{}%", (snap.tax_rate_raw * 100) / 10_000), UiRect::new(tax_box.x + tax_box.w - s.px(42.0), tax_box.y + s.px(8.0), s.px(36.0), 0.0), (FontRole::Mono, s.text_px(13.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
 
                 let track = UiRect::new(tax_box.x + s.px(10.0), tax_box.y + s.px(34.0), tax_box.w - s.px(20.0), s.px(8.0));
                 let max_r = snap.max_tax_rate_raw.max(10_000);
@@ -1220,15 +1225,15 @@ impl GameUiEngine {
                     slider_country_id: Some((snap.country_id, max_r)),
                 });
 
-                self.text.emit_text(&mut inner_prims, &format!("Налоги: {}/м", format_signed_clean(snap.monthly_tax_income_raw)), UiRect::new(tax_box.x + s.px(10.0), tax_box.y + s.px(50.0), w * 0.5, 0.0), (FontRole::Ui, s.px(11.5)), jade, false);
+                self.text.emit_text(&mut inner_prims, &format!("Налоги: {}/м", format_signed_clean(snap.monthly_tax_income_raw)), UiRect::new(tax_box.x + s.px(10.0), tax_box.y + s.px(50.0), w * 0.5, 0.0), (FontRole::Ui, s.text_px(11.5)), jade, false);
                 let up_col = if snap.monthly_upkeep_raw > 0 { ruby } else { sec };
-                self.text.emit_text(&mut inner_prims, &format!("Содержание: {}/м", format_signed_clean(-snap.monthly_upkeep_raw)), UiRect::new(tax_box.x + s.px(130.0), tax_box.y + s.px(50.0), w * 0.5, 0.0), (FontRole::Ui, s.px(11.5)), up_col, false);
+                self.text.emit_text(&mut inner_prims, &format!("Содержание: {}/м", format_signed_clean(-snap.monthly_upkeep_raw)), UiRect::new(tax_box.x + s.px(130.0), tax_box.y + s.px(50.0), w * 0.5, 0.0), (FontRole::Ui, s.text_px(11.5)), up_col, false);
                 y += s.px(82.0);
 
                 inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
                 y += s.px(18.0);
 
-                self.text.emit_text(&mut inner_prims, "Сводка модификаторов", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(13.5)), ivory, false);
+                self.text.emit_text(&mut inner_prims, "Сводка модификаторов", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.text_px(13.5)), ivory, false);
                 y += s.px(22.0);
                 let pills = [
                     format!("Налог: {}", format_signed_percent(snap.tax_income_mult_raw)),
@@ -1239,37 +1244,38 @@ impl GameUiEngine {
                 for (pi, ptxt) in pills.iter().enumerate() {
                     let pr = UiRect::new(x + pi as f32 * (pw + s.px(4.0)), y, pw, s.px(24.0));
                     inner_prims.push(UiPrimitive::sdf_panel(pr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
-                    self.text.emit_text(&mut inner_prims, ptxt, UiRect::new(pr.x + s.px(6.0), pr.y + s.px(5.0), pr.w - s.px(8.0), 0.0), (FontRole::Ui, s.px(11.0)), jade, false);
+                    self.text.emit_text(&mut inner_prims, ptxt, UiRect::new(pr.x + s.px(6.0), pr.y + s.px(5.0), pr.w - s.px(8.0), 0.0), (FontRole::Ui, s.text_px(11.0)), jade, false);
                 }
                 y += s.px(32.0);
 
-                self.text.emit_text(&mut inner_prims, "Активные модификаторы", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(13.5)), ivory, false);
+                self.text.emit_text(&mut inner_prims, "Активные модификаторы", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.text_px(13.5)), ivory, false);
                 y += s.px(22.0);
                 for m in &snap.active_modifiers {
-                    let mh = s.px(30.0 + m.effects.len() as f32 * 18.0);
+                    let eff_row = s.text_px(18.0);
+                    let mh = s.text_px(30.0) + m.effects.len() as f32 * eff_row;
                     let mr = UiRect::new(x, y, w, mh);
                     inner_prims.push(UiPrimitive::sdf_panel(mr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
                     let dur = m.days_remaining.map(|d| format!("({d} дн.)")).unwrap_or_else(|| format!("— {}", m.source_ru));
-                    self.text.emit_text(&mut inner_prims, &format!("{} {}", m.name_ru, dur), UiRect::new(mr.x + s.px(8.0), mr.y + s.px(6.0), w - s.px(16.0), 0.0), (FontRole::Ui, s.px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                    self.text.emit_text(&mut inner_prims, &format!("{} {}", m.name_ru, dur), UiRect::new(mr.x + s.px(8.0), mr.y + s.px(6.0), w - s.px(16.0), 0.0), (FontRole::Ui, s.text_px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
                     for (ei, (en, ev)) in m.effects.iter().enumerate() {
                         let vs = if en.contains("Дрейф") { format_signed_clean(*ev) } else { format_signed_percent(*ev) };
                         let ec = if *ev >= 0 { jade } else { ruby };
-                        self.text.emit_text(&mut inner_prims, &format!("• {en}: {vs}"), UiRect::new(mr.x + s.px(12.0), mr.y + s.px(26.0 + ei as f32 * 18.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.px(11.5)), ec, false);
+                        self.text.emit_text(&mut inner_prims, &format!("• {en}: {vs}"), UiRect::new(mr.x + s.px(12.0), mr.y + s.text_px(26.0) + ei as f32 * eff_row, w - s.px(20.0), 0.0), (FontRole::Ui, s.text_px(11.5)), ec, false);
                     }
                     y += mh + s.px(6.0);
                 }
             }
             UiDrawerTab::Mechanics => {
                 for g in &snap.gauges {
-                    let gh = s.px(56.0);
+                    let gh = s.text_px(56.0);
                     let gr = UiRect::new(x, y, w, gh);
                     inner_prims.push(UiPrimitive::sdf_panel(gr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
-                    self.text.emit_text(&mut inner_prims, &g.name_ru, UiRect::new(gr.x + s.px(10.0), gr.y + s.px(8.0), w * 0.6, 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
-                    self.text.emit_text(&mut inner_prims, &format!("{} ({}/м)", format_clean(g.value_raw), format_signed_clean(g.total_drift_raw)), UiRect::new(gr.x + gr.w - s.px(120.0), gr.y + s.px(8.0), s.px(112.0), 0.0), (FontRole::Mono, s.px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                    self.text.emit_text(&mut inner_prims, &g.name_ru, UiRect::new(gr.x + s.px(10.0), gr.y + s.px(8.0), w * 0.6, 0.0), (FontRole::Display, s.text_px(14.0)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, &format!("{} ({}/м)", format_clean(g.value_raw), format_signed_clean(g.total_drift_raw)), UiRect::new(gr.x + gr.w - s.px(120.0), gr.y + s.px(8.0), s.px(112.0), 0.0), (FontRole::Mono, s.text_px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
 
                     let span = (g.max_raw - g.min_raw).max(1) as f32;
                     let frac = ((g.value_raw - g.min_raw) as f32 / span).clamp(0.0, 1.0);
-                    let bar = UiRect::new(gr.x + s.px(10.0), gr.y + s.px(32.0), gr.w - s.px(20.0), s.px(12.0));
+                    let bar = UiRect::new(gr.x + s.px(10.0), gr.y + s.text_px(32.0), gr.w - s.px(20.0), s.px(12.0));
                     inner_prims.push(UiPrimitive::sdf_panel(bar, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(1.0), false, 0.0));
                     if frac > 0.01 {
                         inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(bar.x + 1.0, bar.y + 1.0, (bar.w - 2.0) * frac, bar.h - 2.0), ColorRgba::from_rgba8(223, 194, 134, 255), bronze, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
@@ -1282,15 +1288,15 @@ impl GameUiEngine {
 
                 // Накопленные спецресурсы Pool.
                 for (pi, p) in snap.pools.iter().enumerate() {
-                    let ph = s.px(56.0);
+                    let ph = s.text_px(56.0);
                     let pr = UiRect::new(x, y, w, ph);
                     inner_prims.push(UiPrimitive::sdf_panel(pr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
-                    self.text.emit_text(&mut inner_prims, &p.name_ru, UiRect::new(pr.x + s.px(10.0), pr.y + s.px(8.0), w * 0.6, 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
-                    self.text.emit_text(&mut inner_prims, &format!("{} / {} (+{}/м)", format_clean(p.value_raw), format_clean(p.max_raw), format_clean(p.monthly_income_raw)), UiRect::new(pr.x + pr.w - s.px(160.0), pr.y + s.px(8.0), s.px(152.0), 0.0), (FontRole::Mono, s.px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                    self.text.emit_text(&mut inner_prims, &p.name_ru, UiRect::new(pr.x + s.px(10.0), pr.y + s.px(8.0), w * 0.6, 0.0), (FontRole::Display, s.text_px(14.0)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, &format!("{} / {} (+{}/м)", format_clean(p.value_raw), format_clean(p.max_raw), format_clean(p.monthly_income_raw)), UiRect::new(pr.x + pr.w - s.px(160.0), pr.y + s.px(8.0), s.px(152.0), 0.0), (FontRole::Mono, s.text_px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
 
                     let span = (p.max_raw - p.min_raw).max(1) as f32;
                     let frac = ((p.value_raw - p.min_raw) as f32 / span).clamp(0.0, 1.0);
-                    let bar = UiRect::new(pr.x + s.px(10.0), pr.y + s.px(32.0), pr.w - s.px(20.0), s.px(12.0));
+                    let bar = UiRect::new(pr.x + s.px(10.0), pr.y + s.text_px(32.0), pr.w - s.px(20.0), s.px(12.0));
                     inner_prims.push(UiPrimitive::sdf_panel(bar, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(1.0), false, 0.0));
                     if frac > 0.01 {
                         inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(bar.x + 1.0, bar.y + 1.0, (bar.w - 2.0) * frac, bar.h - 2.0), turq, turq, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
@@ -1311,17 +1317,18 @@ impl GameUiEngine {
 
                 // Советы фракций Council.
                 for (ci, c) in snap.councils.iter().enumerate() {
-                    let ch = s.px(38.0 + c.seats.len() as f32 * 30.0);
+                    let seat_row = s.text_px(30.0);
+                    let ch = s.text_px(38.0) + c.seats.len() as f32 * seat_row;
                     let cr = UiRect::new(x, y, w, ch);
                     inner_prims.push(UiPrimitive::sdf_panel(cr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
-                    self.text.emit_text(&mut inner_prims, &c.name_ru, UiRect::new(cr.x + s.px(10.0), cr.y + s.px(7.0), w - s.px(20.0), 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, &c.name_ru, UiRect::new(cr.x + s.px(10.0), cr.y + s.px(7.0), w - s.px(20.0), 0.0), (FontRole::Display, s.text_px(14.0)), ivory, false);
                     for (si, seat) in c.seats.iter().enumerate() {
-                        let sy = cr.y + s.px(30.0 + si as f32 * 30.0);
-                        let seat_rect = UiRect::new(cr.x + s.px(6.0), sy, w - s.px(12.0), s.px(28.0));
+                        let sy = cr.y + s.text_px(30.0) + si as f32 * seat_row;
+                        let seat_rect = UiRect::new(cr.x + s.px(6.0), sy, w - s.px(12.0), s.text_px(28.0));
                         let loy_frac = ((seat.loyalty_raw as f32) / 10_000.0).clamp(0.0, 1.0);
                         let loy_col = if loy_frac >= 0.7 { jade } else if loy_frac <= 0.3 { ruby } else { sec };
-                        self.text.emit_text(&mut inner_prims, &seat.name_ru, UiRect::new(seat_rect.x + s.px(6.0), seat_rect.y + s.px(5.0), w * 0.45, 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
-                        self.text.emit_text(&mut inner_prims, &format!("Влияние {}  •  Лояльность {}", format_clean(seat.influence_raw), format_clean(seat.loyalty_raw)), UiRect::new(seat_rect.x + s.px(6.0) + w * 0.32, seat_rect.y + s.px(6.0), w * 0.5, 0.0), (FontRole::Mono, s.px(11.0)), loy_col, false);
+                        self.text.emit_text(&mut inner_prims, &seat.name_ru, UiRect::new(seat_rect.x + s.px(6.0), seat_rect.y + s.px(5.0), w * 0.45, 0.0), (FontRole::Ui, s.text_px(12.0)), ivory, false);
+                        self.text.emit_text(&mut inner_prims, &format!("Влияние {}  •  Лояльность {}", format_clean(seat.influence_raw), format_clean(seat.loyalty_raw)), UiRect::new(seat_rect.x + s.px(6.0) + w * 0.32, seat_rect.y + s.px(6.0), w * 0.5, 0.0), (FontRole::Mono, s.text_px(11.0)), loy_col, false);
                         self.input.hit_regions.push(HitRegion {
                             id: format!("council_{ci}_seat_{si}"),
                             rect: seat_rect,
@@ -1339,18 +1346,18 @@ impl GameUiEngine {
 
                 // Многофазные кризисы Situation.
                 for (si, sit) in snap.situations.iter().enumerate() {
-                    let sh = s.px(64.0);
+                    let sh = s.text_px(64.0);
                     let sr = UiRect::new(x, y, w, sh);
                     inner_prims.push(UiPrimitive::sdf_panel(sr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
                     let phase_txt = sit.phase_name.as_deref().unwrap_or("—");
                     let title_col = if sit.active { ivory } else { sec };
-                    self.text.emit_text(&mut inner_prims, &format!("{} — {phase_txt}", sit.name_ru), UiRect::new(sr.x + s.px(10.0), sr.y + s.px(7.0), w * 0.7, 0.0), (FontRole::Display, s.px(13.5)), title_col, false);
+                    self.text.emit_text(&mut inner_prims, &format!("{} — {phase_txt}", sit.name_ru), UiRect::new(sr.x + s.px(10.0), sr.y + s.px(7.0), w * 0.7, 0.0), (FontRole::Display, s.text_px(13.5)), title_col, false);
                     let status = if sit.active { format!("{} ({}/м)", format_clean(sit.value_raw), format_signed_clean(sit.drift_raw)) } else { "Завершено".to_string() };
-                    self.text.emit_text(&mut inner_prims, &status, UiRect::new(sr.x + sr.w - s.px(150.0), sr.y + s.px(7.0), s.px(142.0), 0.0), (FontRole::Mono, s.px(11.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                    self.text.emit_text(&mut inner_prims, &status, UiRect::new(sr.x + sr.w - s.px(150.0), sr.y + s.px(7.0), s.px(142.0), 0.0), (FontRole::Mono, s.text_px(11.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
 
                     let span = (sit.max_raw - sit.min_raw).max(1) as f32;
                     let frac = ((sit.value_raw - sit.min_raw) as f32 / span).clamp(0.0, 1.0);
-                    let bar = UiRect::new(sr.x + s.px(10.0), sr.y + s.px(30.0), sr.w - s.px(20.0), s.px(12.0));
+                    let bar = UiRect::new(sr.x + s.px(10.0), sr.y + s.text_px(30.0), sr.w - s.px(20.0), s.px(12.0));
                     inner_prims.push(UiPrimitive::sdf_panel(bar, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(1.0), false, 0.0));
                     if frac > 0.01 {
                         inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(bar.x + 1.0, bar.y + 1.0, (bar.w - 2.0) * frac, bar.h - 2.0), ruby, ruby, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
@@ -1380,7 +1387,7 @@ impl GameUiEngine {
                 if !snap.decrees.is_empty() {
                     inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
                     y += s.px(18.0);
-                    self.text.emit_text(&mut inner_prims, "Указы управления", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(14.5)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, "Указы управления", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.text_px(14.5)), ivory, false);
                     y += s.px(22.0);
                     for d in &snap.decrees {
                         y = self.emit_decree_card(&mut inner_prims, x, y, w, snap.country_id, d);
@@ -1393,15 +1400,15 @@ impl GameUiEngine {
                     let gr = UiRect::new(x, y, w, gh);
                     inner_prims.push(UiPrimitive::sdf_panel(gr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
                     inner_prims.push(UiPrimitive::sprite(UiRect::new(gr.x + s.px(8.0), gr.y + s.px(8.0), s.px(30.0), s.px(30.0)), g.icon_path.clone(), ColorRgba::WHITE, false));
-                    self.text.emit_text(&mut inner_prims, &g.name_ru, UiRect::new(gr.x + s.px(44.0), gr.y + s.px(8.0), w - s.px(130.0), 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, &g.name_ru, UiRect::new(gr.x + s.px(44.0), gr.y + s.px(8.0), w - s.px(130.0), 0.0), (FontRole::Display, s.text_px(14.0)), ivory, false);
                     let nc = if g.net_delta_raw > 0 { jade } else if g.net_delta_raw < 0 { ruby } else { sec };
-                    self.text.emit_text(&mut inner_prims, &format!("{} ({}/м)", format_clean(g.amount_raw), format_signed_clean(g.net_delta_raw)), UiRect::new(gr.x + gr.w - s.px(110.0), gr.y + s.px(10.0), s.px(102.0), 0.0), (FontRole::Mono, s.px(12.0)), nc, false);
-                    self.text.emit_text(&mut inner_prims, &format!("+RGO {}  +Зд. {}  −Зд. {}  −Поп {}", format_clean(g.from_rgo_raw), format_clean(g.from_buildings_raw), format_clean(g.to_buildings_raw), format_clean(g.to_pops_raw)), UiRect::new(gr.x + s.px(10.0), gr.y + s.px(44.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.px(10.5)), sec, false);
+                    self.text.emit_text(&mut inner_prims, &format!("{} ({}/м)", format_clean(g.amount_raw), format_signed_clean(g.net_delta_raw)), UiRect::new(gr.x + gr.w - s.px(110.0), gr.y + s.px(10.0), s.px(102.0), 0.0), (FontRole::Mono, s.text_px(12.0)), nc, false);
+                    self.text.emit_text(&mut inner_prims, &format!("+RGO {}  +Зд. {}  −Зд. {}  −Поп {}", format_clean(g.from_rgo_raw), format_clean(g.from_buildings_raw), format_clean(g.to_buildings_raw), format_clean(g.to_pops_raw)), UiRect::new(gr.x + s.px(10.0), gr.y + s.px(44.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.text_px(10.5)), sec, false);
                     y += gh + s.px(6.0);
                 }
             }
             UiDrawerTab::Population => {
-                self.text.emit_text(&mut inner_prims, &format!("Всего жителей: {}", format_compact_pop(snap.total_population)), UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(14.5)), ivory, false);
+                self.text.emit_text(&mut inner_prims, &format!("Всего жителей: {}", format_compact_pop(snap.total_population)), UiRect::new(x, y, w, 0.0), (FontRole::Display, s.text_px(14.5)), ivory, false);
                 y += s.px(24.0);
                 let seg = UiRect::new(x, y, w, s.px(16.0));
                 inner_prims.push(UiPrimitive::sdf_panel(seg, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
@@ -1421,23 +1428,23 @@ impl GameUiEngine {
                     let pr = UiRect::new(x, y, w, ph);
                     inner_prims.push(UiPrimitive::sdf_panel(pr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
                     let pct = (p.total_size as f32 / tot) * 100.0;
-                    self.text.emit_text(&mut inner_prims, &format!("{} — {} ({pct:.1}%)", p.name_ru, format_compact_pop(p.total_size)), UiRect::new(pr.x + s.px(10.0), pr.y + s.px(6.0), w - s.px(20.0), 0.0), (FontRole::Display, s.px(13.0)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, &format!("{} — {} ({pct:.1}%)", p.name_ru, format_compact_pop(p.total_size)), UiRect::new(pr.x + s.px(10.0), pr.y + s.px(6.0), w - s.px(20.0), 0.0), (FontRole::Display, s.text_px(13.0)), ivory, false);
                     let hp = (p.avg_happiness_raw * 100) / 10_000;
                     let lt = (p.avg_literacy_raw * 100) / 10_000;
-                    self.text.emit_text(&mut inner_prims, &format!("Счастье: {hp}%  •  Грамотность: {lt}%  •  Вес: {}", format_clean(p.political_weight_raw)), UiRect::new(pr.x + s.px(10.0), pr.y + s.px(28.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.px(11.0)), sec, false);
+                    self.text.emit_text(&mut inner_prims, &format!("Счастье: {hp}%  •  Грамотность: {lt}%  •  Вес: {}", format_clean(p.political_weight_raw)), UiRect::new(pr.x + s.px(10.0), pr.y + s.px(28.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.text_px(11.0)), sec, false);
                     y += ph + s.px(6.0);
                 }
             }
             UiDrawerTab::Journal => {
-                self.text.emit_text(&mut inner_prims, "Хроника событий", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                self.text.emit_text(&mut inner_prims, "Хроника событий", UiRect::new(x, y, w, 0.0), (FontRole::Display, s.text_px(14.0)), ivory, false);
                 y += s.px(22.0);
                 for j in snap.journal.iter().take(10) {
-                    self.text.emit_text(&mut inner_prims, &format!("Д.{}: {}", j.day, j.message), UiRect::new(x, y, w, 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, &format!("Д.{}: {}", j.day, j.message), UiRect::new(x, y, w, 0.0), (FontRole::Ui, s.text_px(11.5)), ivory, false);
                     y += s.px(18.0);
                 }
                 inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
                 y += s.px(18.0);
-                self.text.emit_text(&mut inner_prims, &format!("Провинции державы ({})", snap.provinces.len()), UiRect::new(x, y, w, 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                self.text.emit_text(&mut inner_prims, &format!("Провинции державы ({})", snap.provinces.len()), UiRect::new(x, y, w, 0.0), (FontRole::Display, s.text_px(14.0)), ivory, false);
                 y += s.px(22.0);
                 for p in &snap.provinces {
                     let br = UiRect::new(x, y, w, s.px(28.0));
@@ -1480,7 +1487,8 @@ impl GameUiEngine {
         d: &crate::snapshot::UiDecree,
     ) -> f32 {
         let s = self.scale;
-        let h = s.px(74.0 + d.effects.len() as f32 * 18.0);
+        let line_h = s.text_px(18.0);
+        let h = s.text_px(74.0) + d.effects.len() as f32 * line_h;
         let r = UiRect::new(x, y, w, h);
         let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
         let ivory = self.style_color("ivory", ColorRgba::IVORY);
@@ -1490,7 +1498,7 @@ impl GameUiEngine {
 
         out.push(UiPrimitive::sdf_panel(r, ColorRgba::from_rgba8(22, 29, 36, 225), ColorRgba::from_rgba8(16, 21, 26, 225), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
         out.push(UiPrimitive::sprite(UiRect::new(r.x + s.px(8.0), r.y + s.px(8.0), s.px(32.0), s.px(32.0)), "gfx/ui/icons/seal.png".to_string(), ColorRgba::WHITE, false));
-        self.text.emit_text(out, &d.label_ru, UiRect::new(r.x + s.px(46.0), r.y + s.px(10.0), w - s.px(54.0), 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+        self.text.emit_text(out, &d.label_ru, UiRect::new(r.x + s.px(46.0), r.y + s.px(10.0), w - s.px(54.0), 0.0), (FontRole::Display, s.text_px(14.0)), ivory, false);
 
         let cost_txt = if d.cost_parts.is_empty() {
             "бесплатно".to_string()
@@ -1498,17 +1506,17 @@ impl GameUiEngine {
             d.cost_parts.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("  ")
         };
         let cost_ok = d.cost_parts.iter().all(|(_, ok)| *ok);
-        self.text.emit_text(out, &format!("Цена: {cost_txt}"), UiRect::new(r.x + s.px(10.0), r.y + s.px(42.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.px(11.0)), if cost_ok { jade } else { ruby }, false);
+        self.text.emit_text(out, &format!("Цена: {cost_txt}"), UiRect::new(r.x + s.px(10.0), r.y + s.px(42.0), w - s.px(20.0), 0.0), (FontRole::Ui, s.text_px(11.0)), if cost_ok { jade } else { ruby }, false);
 
-        let mut ey = r.y + s.px(58.0);
+        let mut ey = r.y + s.text_px(58.0);
         for eff in &d.effects {
             let ec = match eff.positive {
                 Some(true) => jade,
                 Some(false) => ruby,
                 None => sec,
             };
-            self.text.emit_text(out, &format!("• {}", eff.text_ru), UiRect::new(r.x + s.px(10.0), ey, w - s.px(140.0), 0.0), (FontRole::Ui, s.px(11.5)), ec, false);
-            ey += s.px(18.0);
+            self.text.emit_text(out, &format!("• {}", eff.text_ru), UiRect::new(r.x + s.px(10.0), ey, w - s.px(140.0), 0.0), (FontRole::Ui, s.text_px(11.5)), ec, false);
+            ey += line_h;
         }
 
         let btn_lbl = if d.cooldown_days > 0 {
@@ -1516,7 +1524,7 @@ impl GameUiEngine {
         } else {
             "Применить".to_string()
         };
-        let btn_r = UiRect::new(r.x + r.w - s.px(116.0), r.y + r.h - s.px(32.0), s.px(106.0), s.px(24.0));
+        let btn_r = UiRect::new(r.x + r.w - s.px(116.0), r.y + r.h - s.text_px(34.0), s.px(106.0), s.text_px(26.0));
         self.emit_button(out, &format!("decree_{}_{}", d.mechanic_id, d.action_idx), btn_r, (&btn_lbl, 11.5), (d.can_trigger, false), (Some(UiAction::TriggerDecree {
                 country_id,
                 mechanic_id: d.mechanic_id,
@@ -1554,17 +1562,17 @@ impl GameUiEngine {
         let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
 
         if !snap.gauges.is_empty() {
-            self.text.emit_text(&mut inner, "Шкалы", UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(11.5)), bronze, false);
+            self.text.emit_text(&mut inner, "Шкалы", UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.text_px(11.5)), bronze, false);
             y += s.px(18.0);
             for g in &snap.gauges {
-                self.text.emit_text(&mut inner, &g.name_ru, UiRect::new(body.x, y, body.w - s.px(48.0), 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
-                self.text.emit_text(&mut inner, &format_clean(g.value_raw), UiRect::new(body.x + body.w - s.px(40.0), y, s.px(36.0), 0.0), (FontRole::Mono, s.px(11.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+                self.text.emit_text(&mut inner, &g.name_ru, UiRect::new(body.x, y, body.w - s.px(48.0), 0.0), (FontRole::Ui, s.text_px(11.5)), ivory, false);
+                self.text.emit_text(&mut inner, &format_clean(g.value_raw), UiRect::new(body.x + body.w - s.px(40.0), y, s.px(36.0), 0.0), (FontRole::Mono, s.text_px(11.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
                 y += s.px(18.0);
             }
             y += s.px(4.0);
         }
 
-        self.text.emit_text(&mut inner, &format!("Провинции ({})", snap.provinces.len()), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(11.5)), bronze, false);
+        self.text.emit_text(&mut inner, &format!("Провинции ({})", snap.provinces.len()), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.text_px(11.5)), bronze, false);
         y += s.px(18.0);
         for p in &snap.provinces {
             let br = UiRect::new(body.x, y, body.w - s.px(8.0), s.px(24.0));
@@ -1595,7 +1603,7 @@ impl GameUiEngine {
         let mr = b.map_controls;
         self.emit_panel(out, mr, false);
 
-        self.text.emit_text(out, "Режимы карты и время", UiRect::new(mr.x + s.px(10.0), mr.y + s.px(7.0), mr.w - s.px(20.0), 0.0), (FontRole::Display, s.px(12.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+        self.text.emit_text(out, "Режимы карты и время", UiRect::new(mr.x + s.px(10.0), mr.y + s.px(7.0), mr.w - s.px(20.0), 0.0), (FontRole::Display, s.text_px(12.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
 
         let row1_y = mr.y + s.px(28.0);
         let modes = [(0u8, "Ландшафт", 70.0f32), (1, "Смешанный", 78.0), (2, "Политика", 68.0)];
@@ -1646,7 +1654,7 @@ impl GameUiEngine {
                 out,
                 &sel.name,
                 UiRect::new(hdr.x + s.px(44.0), hdr.y + s.px(13.0), hdr.w - s.px(76.0), 0.0),
-                (FontRole::Display, s.px(15.0)),
+                (FontRole::Display, s.text_px(15.0)),
                 ivory,
                 true,
             );
@@ -1656,19 +1664,19 @@ impl GameUiEngine {
         self.emit_close_x(out, close_r, ivory);
 
         if sel.is_sea {
-            self.text.emit_text(out, "Морская акватория. Судоходство и флот.", UiRect::new(pr.x + s.px(12.0), hdr.y + hdr.h + s.px(12.0), pr.w - s.px(24.0), 0.0), (FontRole::Ui, s.px(12.0)), ColorRgba::from_rgba8(94, 158, 214, 255), false);
+            self.text.emit_text(out, "Морская акватория. Судоходство и флот.", UiRect::new(pr.x + s.px(12.0), hdr.y + hdr.h + s.px(12.0), pr.w - s.px(24.0), 0.0), (FontRole::Ui, s.text_px(12.0)), ColorRgba::from_rgba8(94, 158, 214, 255), false);
             self.emit_attachments(out, batches, (pr, expand_margin, clip_children), &attachments, "province_card");
             return;
         }
 
         let body = UiRect::new(pr.x + s.px(10.0), hdr.y + hdr.h + s.px(6.0), pr.w - s.px(20.0), pr.h - hdr.h - s.px(14.0));
         let mut y = body.y;
-        self.text.emit_text(out, &format!("{} • {} • Налог: {} • Нас.: {}", sel.owner_name, sel.terrain_ru, format_clean(sel.tax_raw), format_compact_pop(sel.population)), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+        self.text.emit_text(out, &format!("{} • {} • Налог: {} • Нас.: {}", sel.owner_name, sel.terrain_ru, format_clean(sel.tax_raw), format_compact_pop(sel.population)), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.text_px(11.5)), ivory, false);
         y += s.px(19.0);
 
         if let (Some(rgo), Some(rgo_icon)) = (&sel.rgo_label, &sel.rgo_icon) {
             out.push(UiPrimitive::sprite(UiRect::new(body.x, y, s.px(22.0), s.px(22.0)), rgo_icon.clone(), ColorRgba::WHITE, false));
-            self.text.emit_text(out, &format!("RGO: {rgo}"), UiRect::new(body.x + s.px(26.0), y + s.px(3.0), body.w - s.px(30.0), 0.0), (FontRole::Ui, s.px(11.5)), jade, false);
+            self.text.emit_text(out, &format!("RGO: {rgo}"), UiRect::new(body.x + s.px(26.0), y + s.px(3.0), body.w - s.px(30.0), 0.0), (FontRole::Ui, s.text_px(11.5)), jade, false);
             y += s.px(25.0);
         }
 
@@ -1692,11 +1700,11 @@ impl GameUiEngine {
                 .map(|(n, cnt, _)| format!("{n}: {}", format_compact_pop(*cnt)))
                 .collect::<Vec<_>>()
                 .join(" • ");
-            self.text.emit_text(out, &summary, UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.px(10.0)), sec, false);
+            self.text.emit_text(out, &summary, UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.text_px(10.0)), sec, false);
             y += s.px(16.0);
         }
 
-        self.text.emit_text(out, "Слоты зданий", UiRect::new(body.x, y, body.w, 0.0), (FontRole::Display, s.px(13.0)), ivory, false);
+        self.text.emit_text(out, "Слоты зданий", UiRect::new(body.x, y, body.w, 0.0), (FontRole::Display, s.text_px(13.0)), ivory, false);
         y += s.px(19.0);
 
         let bld_area = UiRect::new(body.x, y, body.w, (body.y + body.h - y).max(s.px(44.0)));
@@ -1711,8 +1719,8 @@ impl GameUiEngine {
             let br = UiRect::new(bld_area.x, by, bw, bh);
             inner.push(UiPrimitive::sdf_panel(br, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
             inner.push(UiPrimitive::sprite(UiRect::new(br.x + s.px(6.0), br.y + s.px(7.0), s.px(34.0), s.px(34.0)), b.icon_path.clone(), ColorRgba::WHITE, false));
-            self.text.emit_text(&mut inner, &b.name_ru, UiRect::new(br.x + s.px(46.0), br.y + s.px(6.0), br.w - s.px(130.0), 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
-            self.text.emit_text(&mut inner, &b.cost_summary, UiRect::new(br.x + s.px(46.0), br.y + s.px(25.0), br.w - s.px(130.0), 0.0), (FontRole::Ui, s.px(10.5)), sec, false);
+            self.text.emit_text(&mut inner, &b.name_ru, UiRect::new(br.x + s.px(46.0), br.y + s.px(6.0), br.w - s.px(130.0), 0.0), (FontRole::Ui, s.text_px(12.0)), ivory, false);
+            self.text.emit_text(&mut inner, &b.cost_summary, UiRect::new(br.x + s.px(46.0), br.y + s.px(25.0), br.w - s.px(130.0), 0.0), (FontRole::Ui, s.text_px(10.5)), sec, false);
 
             // Пипсы уровня ●/○.
             let max_pips = b.max_level.min(5) as usize;
@@ -1774,6 +1782,46 @@ impl GameUiEngine {
 
     /// Компактное модальное окно ожидающего события: заголовок, описание и кнопки вариантов.
     /// Всегда вписывается в вьюпорт (`1280x720` включительно) и закрывается после выбора.
+    /// Геометрия модального окна события: прямоугольник окна и высоты блоков.
+    ///
+    /// Считается один раз и используется и отрисовкой, и отчётом `event_modal`,
+    /// чтобы они не расходились. Размеры шрифтов берутся через `text_px`.
+    fn event_modal_geometry(
+        &mut self,
+        ev: &crate::snapshot::UiPendingEvent,
+    ) -> EventModalGeometry {
+        let s = self.scale;
+        let pad = s.text_px(18.0);
+        let modal_w = s.px(560.0).min(s.viewport_w - s.px(24.0)).max(s.px(300.0));
+        let inner_w = modal_w - pad * 2.0;
+        let title_h = s.text_px(34.0);
+        let desc_h = self
+            .text
+            .measure(&ev.desc_ru, FontRole::Ui, s.text_px(13.5), inner_w)
+            .1
+            .max(s.text_px(18.0));
+        let option_h = s.text_px(40.0);
+        let option_gap = s.px(8.0);
+        let options_h = ev.options.len().max(1) as f32 * option_h
+            + (ev.options.len().saturating_sub(1)) as f32 * option_gap;
+        let total_h = pad + title_h + s.px(10.0) + desc_h + s.px(16.0) + options_h + pad;
+        let modal_h = total_h.min(s.viewport_h - s.px(16.0));
+        let rect = UiRect::new(
+            ((s.viewport_w - modal_w) * 0.5).max(s.px(8.0)),
+            ((s.viewport_h - modal_h) * 0.5).max(s.px(8.0)),
+            modal_w,
+            modal_h,
+        );
+        EventModalGeometry {
+            rect,
+            pad,
+            title_h,
+            desc_h,
+            option_h,
+            option_gap,
+        }
+    }
+
     fn draw_event_modal(
         &mut self,
         out: &mut Vec<UiPrimitive>,
@@ -1783,15 +1831,19 @@ impl GameUiEngine {
     ) {
         let s = self.scale;
         let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
+        let gold = self.style_color("bronze_bright", ColorRgba::from_rgba8(223, 194, 134, 255));
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
         let sec = self.style_color("text_secondary", ColorRgba::from_rgba8(169, 164, 151, 255));
+        let jade = self.style_color("jade", ColorRgba::from_rgba8(92, 194, 138, 255));
+        let ruby = self.style_color("ruby", ColorRgba::from_rgba8(212, 91, 91, 255));
 
         // Затемнение фона под модальным окном (перехватывает клики по карте).
         let veil = UiRect::new(0.0, 0.0, s.viewport_w, s.viewport_h);
         out.push(
             UiPrimitive::sdf_panel(
                 veil,
-                ColorRgba::from_rgba8(6, 9, 12, 170),
-                ColorRgba::from_rgba8(6, 9, 12, 170),
+                ColorRgba::from_rgba8(6, 9, 12, 190),
+                ColorRgba::from_rgba8(4, 6, 9, 190),
                 ColorRgba::TRANSPARENT,
                 0.0,
             )
@@ -1800,74 +1852,188 @@ impl GameUiEngine {
         self.input.blocking_rects.push(veil);
 
         // Геометрия считается в `compute_bounds`, чтобы отрисовка и отчёт совпадали.
-        let mr = modal_rect.unwrap_or_else(|| {
-            UiRect::new(
-                ((s.viewport_w - s.px(430.0)) * 0.5).max(s.px(8.0)),
-                s.px(8.0),
-                s.px(430.0).min(s.viewport_w - s.px(24.0)),
-                s.viewport_h - s.px(20.0),
-            )
-        });
-        let btn_h = s.px(30.0);
-        // Текст описания переносится по ширине, поэтому высоту считаем по фактической мере.
-        let desc_h = self
-            .text
-            .measure(&ev.desc_ru, FontRole::Ui, s.px(12.0), mr.w - s.px(28.0))
-            .1
-            .max(s.px(16.0));
+        let g = match modal_rect {
+            Some(r) => EventModalGeometry {
+                rect: r,
+                ..self.event_modal_geometry(ev)
+            },
+            None => self.event_modal_geometry(ev),
+        };
+        let mr = g.rect;
 
-        self.emit_panel(out, mr, true);
+        // Фолиант: рифлёная карта из `event_modal.gui` + углы и корешок.
+        let (stylebox, clip_children, attachments, vignette, grain) =
+            self.resolve_panel_props("event_modal.gui", "event_modal");
+        if let Some(sb) = stylebox {
+            let el = s.px(sb.expand_margin.left);
+            let et = s.px(sb.expand_margin.top);
+            let er = s.px(sb.expand_margin.right);
+            let eb = s.px(sb.expand_margin.bottom);
+            let expanded = UiRect::new(mr.x - el, mr.y - et, mr.w + el + er, mr.h + et + eb);
+            out.push(
+                UiPrimitive::sdf_panel(
+                    expanded,
+                    ColorRgba::from_rgba8(28, 36, 43, 250),
+                    ColorRgba::from_rgba8(16, 21, 26, 250),
+                    bronze,
+                    s.stroke_px(1.5),
+                )
+                .with_style(s.px(3.0), true, s.px(6.0))
+                .with_surface_fx(vignette, grain),
+            );
+            if let Some(tex) = sb.texture {
+                out.push(UiPrimitive::slice_9(
+                    expanded,
+                    tex,
+                    [s.px(sb.slice[0]), s.px(sb.slice[1]), s.px(sb.slice[2]), s.px(sb.slice[3])],
+                    sb.tex_slice,
+                    sb.axis_stretch_h,
+                    sb.axis_stretch_v,
+                    sb.axis_stretch_center_h,
+                    sb.axis_stretch_center_v,
+                    s.effective_scale,
+                    ColorRgba::WHITE,
+                ));
+            }
+            // Навершия рисуем прямо в батч модалки: он не обрезается и лежит поверх HUD.
+            for (ai, att) in attachments.iter().enumerate() {
+                let ar = compute_attachment_rect(mr, sb.expand_margin, s, att);
+                out.push(UiPrimitive::sprite(
+                    ar,
+                    att.source.clone(),
+                    ColorRgba::WHITE.with_alpha(att.opacity),
+                    false,
+                ));
+                if att.interactive || att.on_click.is_some() {
+                    self.input.hit_regions.push(HitRegion {
+                        id: format!("event_modal_att_{ai}"),
+                        rect: ar,
+                        action: None,
+                        tooltip: att
+                            .tooltip
+                            .as_ref()
+                            .map(|t| TooltipTarget::Simple(t.clone(), String::new())),
+                        scroll_container_id: None,
+                        slider_country_id: None,
+                    });
+                }
+            }
+            let _ = clip_children;
+        } else {
+            self.emit_panel(out, mr, true);
+        }
         self.input.blocking_rects.push(mr);
-        let hdr = UiRect::new(mr.x + s.px(8.0), mr.y + s.px(6.0), mr.w - s.px(16.0), s.px(34.0));
-        self.emit_header(out, hdr, &ev.title_ru, 15.0);
+
+        // Заголовок: баннер с золотой линией.
+        let title_r = UiRect::new(
+            mr.x + g.pad,
+            mr.y + g.pad,
+            mr.w - g.pad * 2.0,
+            g.title_h,
+        );
+        self.emit_header(out, title_r, &ev.title_ru, 17.0);
         out.push(UiPrimitive::slice_3h(
-            UiRect::new(mr.x + s.px(10.0), hdr.y + hdr.h - s.px(2.0), mr.w - s.px(20.0), s.px(12.0)),
+            UiRect::new(title_r.x, title_r.y + title_r.h + s.px(2.0), title_r.w, s.px(12.0)),
             "gfx/ui/frames/divider_ornate.png".to_string(),
             0.14,
             0.09,
             ColorRgba::WHITE,
         ));
 
-        self.text.emit_text(
-            out,
-            &ev.desc_ru,
-            UiRect::new(mr.x + s.px(14.0), hdr.y + hdr.h + s.px(6.0), mr.w - s.px(28.0), desc_h),
-            (FontRole::Ui, s.px(12.0)),
-            sec,
-            false,
+        // Описание: крупнее и с межстрочным интервалом из `text_px`.
+        let desc_r = UiRect::new(
+            title_r.x + s.px(4.0),
+            title_r.y + title_r.h + s.px(10.0),
+            title_r.w - s.px(8.0),
+            g.desc_h,
         );
+        self.text.emit_text(out, &ev.desc_ru, desc_r, (FontRole::Ui, s.text_px(13.5)), ivory, false);
 
-        let mut by = hdr.y + hdr.h + s.px(10.0) + desc_h;
-        for (oi, label) in ev.options.iter().enumerate() {
-            let br = UiRect::new(mr.x + s.px(14.0), by, mr.w - s.px(28.0), btn_h);
-            self.emit_button(
-                out,
-                &format!("event_option_{oi}"),
-                br,
-                (label, 12.0),
-                (true, false),
+        // Варианты: крупные карточки-кнопки с эффектами прямо в них.
+        let mut by = desc_r.y + g.desc_h + s.px(16.0);
+        for (oi, opt) in ev.options.iter().enumerate() {
+            let br = UiRect::new(title_r.x, by, title_r.w, g.option_h);
+            let hovered = self.input.hovered_id.as_deref() == Some(&format!("event_option_{oi}"));
+            let (bg_top, bg_bot, border_c) = if hovered {
                 (
-                    Some(UiAction::ResolveEvent {
-                        country_id: snap.country_id,
-                        event_id: ev.event_id,
-                        option_idx: oi as u16,
-                    }),
-                    Some(TooltipTarget::PendingEvent),
-                ),
+                    ColorRgba::from_rgba8(74, 60, 34, 245),
+                    ColorRgba::from_rgba8(44, 36, 23, 245),
+                    gold,
+                )
+            } else {
+                (
+                    ColorRgba::from_rgba8(34, 44, 51, 235),
+                    ColorRgba::from_rgba8(21, 28, 34, 235),
+                    bronze,
+                )
+            };
+            out.push(
+                UiPrimitive::sdf_panel(br, bg_top, bg_bot, border_c, s.stroke_px(1.0))
+                    .with_style(s.px(3.0), hovered, 0.0),
             );
-            by += btn_h + s.px(6.0);
+            // Номер варианта в ромбе слева.
+            let num_r = UiRect::new(br.x + s.px(10.0), br.y + (br.h - s.text_px(22.0)) * 0.5, s.text_px(22.0), s.text_px(22.0));
+            out.push(
+                UiPrimitive::sdf_panel(num_r, gold, bronze, ColorRgba::from_rgba8(14, 18, 22, 255), s.stroke_px(1.0))
+                    .with_style(s.px(11.0), true, 0.0),
+            );
+            self.text.emit_text(
+                out,
+                &format!("{}", oi + 1),
+                UiRect::new(num_r.x + s.px(7.0), num_r.y + s.px(3.0), num_r.w, 0.0),
+                (FontRole::Display, s.text_px(12.5)),
+                ColorRgba::from_rgba8(18, 22, 26, 255),
+                false,
+            );
+            self.text.emit_text(
+                out,
+                &opt.label_ru,
+                UiRect::new(num_r.x + num_r.w + s.px(10.0), br.y + s.px(7.0), br.w - num_r.w - s.px(30.0), 0.0),
+                (FontRole::Display, s.text_px(14.5)),
+                ivory,
+                false,
+            );
+            // Эффекты варианта — короткой строкой прямо под подписью.
+            let eff_txt = if opt.effects.is_empty() {
+                "без последствий".to_string()
+            } else {
+                opt.effects
+                    .iter()
+                    .map(|e| e.text_ru.as_str())
+                    .collect::<Vec<_>>()
+                    .join("  •  ")
+            };
+            let eff_col = if opt.effects.is_empty() {
+                sec
+            } else if opt.effects.iter().all(|e| e.positive == Some(true)) {
+                jade
+            } else if opt.effects.iter().all(|e| e.positive == Some(false)) {
+                ruby
+            } else {
+                sec
+            };
+            self.text.emit_text(
+                out,
+                &eff_txt,
+                UiRect::new(num_r.x + num_r.w + s.px(10.0), br.y + s.text_px(25.0), br.w - num_r.w - s.px(30.0), 0.0),
+                (FontRole::Ui, s.text_px(11.5)),
+                eff_col,
+                false,
+            );
+            self.input.hit_regions.push(HitRegion {
+                id: format!("event_option_{oi}"),
+                rect: br,
+                action: Some(UiAction::ResolveEvent {
+                    country_id: snap.country_id,
+                    event_id: ev.event_id,
+                    option_idx: oi as u16,
+                }),
+                tooltip: Some(TooltipTarget::PendingEvent(oi)),
+                scroll_container_id: None,
+                slider_country_id: None,
+            });
+            by += g.option_h + g.option_gap;
         }
-        // Рамка поверх кнопок, чтобы окно читалось как единый фолиант.
-        out.push(
-            UiPrimitive::sdf_panel(
-                UiRect::new(mr.x, mr.y, mr.w, mr.h),
-                ColorRgba::TRANSPARENT,
-                ColorRgba::TRANSPARENT,
-                bronze,
-                s.stroke_px(1.0),
-            )
-            .with_style(s.px(2.0), false, 0.0),
-        );
     }
 
     fn draw_tooltip(&mut self, out: &mut Vec<UiPrimitive>, snap: &UiSnapshot) {
@@ -1879,6 +2045,7 @@ impl GameUiEngine {
         let jade = ColorRgba::from_rgba8(92, 194, 138, 255);
         let ruby = ColorRgba::from_rgba8(212, 91, 91, 255);
         let gold = ColorRgba::from_rgba8(223, 194, 134, 255);
+        let sec = self.style_color("text_secondary", ColorRgba::from_rgba8(169, 164, 151, 255));
 
         match target {
             TooltipTarget::Treasury => {
@@ -1959,10 +2126,23 @@ impl GameUiEngine {
                     lines.push((format!("{prefix}{}", phase.name_ru), format!("{}..{}", format_clean(phase.min_raw), format_clean(phase.max_raw)), if phase.is_active { gold } else { ivory }));
                 }
             }
-            TooltipTarget::PendingEvent => {
+            TooltipTarget::PendingEvent(oi) => {
                 let Some(ev) = &snap.pending_event else { return };
-                title = ev.title_ru.clone();
-                lines.push(("Решение".to_string(), "Выберите вариант ответа".to_string(), gold));
+                let Some(opt) = ev.options.get(oi) else { return };
+                title = opt.label_ru.clone();
+                lines.push(("Событие".to_string(), ev.title_ru.clone(), ivory));
+                if opt.effects.is_empty() {
+                    lines.push(("Последствия".to_string(), "без изменений".to_string(), sec));
+                } else {
+                    for eff in &opt.effects {
+                        let col = match eff.positive {
+                            Some(true) => jade,
+                            Some(false) => ruby,
+                            None => sec,
+                        };
+                        lines.push((eff.text_ru.clone(), String::new(), col));
+                    }
+                }
             }
             TooltipTarget::Simple(t, d) => {
                 title = t;
@@ -1970,21 +2150,23 @@ impl GameUiEngine {
             }
         }
 
-        let tw = s.px(268.0);
-        let th = s.px(44.0 + lines.len() as f32 * 20.0);
+        // Метрики строк берём через `text_px`, чтобы рост шрифта не приводил к наложению строк.
+        let line_h = s.text_px(20.0);
+        let tw = s.px(300.0);
+        let th = s.text_px(44.0 + lines.len() as f32 * 20.0);
         let tx = (self.input.cursor_x + s.px(14.0)).min(s.viewport_w - tw - s.px(8.0)).max(s.px(8.0));
         let ty = (self.input.cursor_y + s.px(16.0)).min(s.viewport_h - th - s.px(8.0)).max(s.px(8.0));
         let tr = UiRect::new(tx, ty, tw, th);
 
         self.emit_panel(out, tr, false);
-        self.text.emit_text(out, &title, UiRect::new(tr.x + s.px(10.0), tr.y + s.px(8.0), tw - s.px(20.0), 0.0), (FontRole::Display, s.px(14.0)), gold, true);
-        out.push(UiPrimitive::slice_3h(UiRect::new(tr.x + s.px(8.0), tr.y + s.px(28.0), tw - s.px(16.0), s.px(10.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
+        self.text.emit_text(out, &title, UiRect::new(tr.x + s.px(10.0), tr.y + s.px(8.0), tw - s.px(20.0), 0.0), (FontRole::Display, s.text_px(14.0)), gold, true);
+        out.push(UiPrimitive::slice_3h(UiRect::new(tr.x + s.px(8.0), tr.y + s.text_px(28.0), tw - s.px(16.0), s.px(10.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
 
         for (i, (k, v, vc)) in lines.iter().enumerate() {
-            let ly = tr.y + s.px(42.0 + i as f32 * 20.0);
-            self.text.emit_text(out, k, UiRect::new(tr.x + s.px(10.0), ly, tw - s.px(86.0), 0.0), (FontRole::Ui, s.px(11.5)), ivory, false);
+            let ly = tr.y + s.text_px(42.0) + i as f32 * line_h;
+            self.text.emit_text(out, k, UiRect::new(tr.x + s.px(10.0), ly, tw - s.px(96.0), 0.0), (FontRole::Ui, s.text_px(11.5)), ivory, false);
             if !v.is_empty() {
-                self.text.emit_text(out, v, UiRect::new(tr.x + tw - s.px(74.0), ly, s.px(66.0), 0.0), (FontRole::Mono, s.px(11.5)), *vc, false);
+                self.text.emit_text(out, v, UiRect::new(tr.x + tw - s.px(84.0), ly, s.px(76.0), 0.0), (FontRole::Mono, s.text_px(11.5)), *vc, false);
             }
         }
     }

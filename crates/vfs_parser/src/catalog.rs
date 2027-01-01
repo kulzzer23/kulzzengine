@@ -208,6 +208,8 @@ pub struct SituationPhaseDef {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DynamicVarDef {
     pub id: String,
+    /// Локализованное имя для UI; если не задано в `.dsl`, совпадает с `id`.
+    pub name_ru: String,
     pub scope: String,
     pub default_value: Fixed64,
     pub source_layer: String,
@@ -954,6 +956,7 @@ fn parse_dynamic_var_decl(
             .unwrap_or(Fixed64::ZERO);
         out.push(DynamicVarDef {
             id: id.clone(),
+            name_ru: get_string(&decl.fields, "name_ru").unwrap_or_else(|| id.clone()),
             scope,
             default_value,
             source_layer: layer.to_string(),
@@ -1029,6 +1032,12 @@ fn parse_dynamic_var_decl(
         }
         out.push(DynamicVarDef {
             id: field.key.clone(),
+            name_ru: match &field.value {
+                DslValue::Block(entries) => {
+                    get_string(entries, "name_ru").unwrap_or_else(|| field.key.clone())
+                }
+                _ => field.key.clone(),
+            },
             scope,
             default_value,
             source_layer: layer.to_string(),
@@ -3134,6 +3143,7 @@ fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryChecksums {
     let mut h_dv = Xxh3::new();
     for v in &catalog.dynamic_vars {
         hash_str(&mut h_dv, &v.id);
+        hash_str(&mut h_dv, &v.name_ru);
         hash_str(&mut h_dv, &v.scope);
         h_dv.update(&v.default_value.raw().to_le_bytes());
     }

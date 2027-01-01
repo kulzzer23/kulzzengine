@@ -1,28 +1,47 @@
 include "styles.gui"
 
-# Компактное модальное окно события поверх карты.
-# Геометрия и кнопки вариантов собираются в game_ui::GameUiEngine::draw_event_modal
-# (ширина <= 430, высота вписывается в 1280x720), а этот документ задаёт оформление фолианта.
+# Модальное окно события поверх карты (стиль «Железных руин»).
+# Геометрия и содержимое собираются в game_ui::GameUiEngine::draw_event_modal
+# (ширина <= 560, высота вписывается в 1280x720), а этот документ задаёт
+# оформление фолианта: рифлёная карта, баннер заголовка и варианты ответа.
 panel {
     id = "event_modal"
     style = bronze_ribbed_card
     clip_children = false
     position = absolute
-    width = 430
-    max_height = 420
+    width = 560
+    max_height = 460
+    attach top_right {
+        source = "gfx/ui/svg/finial_astrolabe.svg"
+        size = [48, 48]
+        offset = [-2, 2]
+        z_bias = 5
+    }
     col {
+        # Заголовок события: баннер с названием.
         panel { id = "event_modal_header" style = ornate_header height = 34 }
         divider { frame_3slice = "gfx/ui/frames/divider_ornate.png" height = 12 }
-        row {
-            gap = 6
-            text { bind = "event_title" font = display font_size = 15 }
-        }
-        rich_text { bind = "event_desc" }
+
+        # Описание: крупный текст с переносом по ширине окна.
+        rich_text { id = "event_desc" bind = "event_desc" font = ui font_size = 13.5 }
+
+        # Варианты ответа: карточки с номером, подписью и последствиями.
         col {
             id = "event_modal_options"
             repeat = event_options
-            gap = 6
-            button { style = brass_button height = 30 bind = "event_option_label" }
+            gap = 8
+            panel {
+                style = brass_button
+                height = 40
+                row {
+                    gap = 10
+                    text { bind = "event_option_index" font = display font_size = 12.5 }
+                    col {
+                        text { bind = "event_option_label" font = display font_size = 14.5 }
+                        text { bind = "event_option_effects" font = ui font_size = 11.5 }
+                    }
+                }
+            }
         }
     }
 }

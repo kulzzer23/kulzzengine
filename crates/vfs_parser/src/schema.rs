@@ -429,7 +429,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "min",
         label_ru: "Минимум шкалы",
-        description_ru: "Нижняя граница для archetype = \"gauge\".",
+        description_ru: "Нижняя граница для archetype = \"gauge\", \"pool\" или \"situation\".",
         kind: FieldKind::Fixed {
             min_raw: None,
             max_raw: None,
@@ -440,7 +440,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "max",
         label_ru: "Максимум шкалы",
-        description_ru: "Верхняя граница для archetype = \"gauge\" (strictly > min).",
+        description_ru: "Верхняя граница для archetype = \"gauge\", \"pool\" или \"situation\" (strictly > min).",
         kind: FieldKind::Fixed {
             min_raw: None,
             max_raw: None,
@@ -451,7 +451,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "initial",
         label_ru: "Начальное значение",
-        description_ru: "Стартовое значение шкалы в пределах [min..=max].",
+        description_ru: "Стартовое значение в пределах [min..=max] для gauge/pool/situation.",
         kind: FieldKind::Fixed {
             min_raw: None,
             max_raw: None,
@@ -462,7 +462,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "monthly_drift",
         label_ru: "Месячный дрейф",
-        description_ru: "Изменение шкалы за один месяц.",
+        description_ru: "Изменение за месяц: для archetype = \"gauge\" и \"situation\".",
         kind: FieldKind::Fixed {
             min_raw: None,
             max_raw: None,
@@ -473,7 +473,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "monthly_income",
         label_ru: "Месячный доход",
-        description_ru: "Изменение шкалы за один месяц.",
+        description_ru: "Месячное начисление накопленного ресурса (archetype = \"pool\").",
         kind: FieldKind::Fixed {
             min_raw: None,
             max_raw: None,
@@ -508,7 +508,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "initial_influence",
         label_ru: "Начальное влияние",
-        description_ru: "Значение по умолчанию для initial_influence мест совета.",
+        description_ru: "Влияние по умолчанию для мест совета (archetype = \"council\").",
         kind: FieldKind::Fixed {
             min_raw: None,
             max_raw: None,
@@ -519,7 +519,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "initial_loyalty",
         label_ru: "Начальная лояльность",
-        description_ru: "Значение по умолчанию для initial_loyalty мест совета.",
+        description_ru: "Лояльность по умолчанию для мест совета (archetype = \"council\").",
         kind: FieldKind::Fixed {
             min_raw: None,
             max_raw: None,
@@ -530,7 +530,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "auto_complete",
         label_ru: "Авто-завершение",
-        description_ru: "Завершает situation при достижении auto_complete_at (или max).",
+        description_ru: "Для archetype = \"situation\": завершает кризис при auto_complete_at (или max).",
         kind: FieldKind::Bool,
         required: false,
         default_hint: "false",
@@ -538,7 +538,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "auto_complete_at",
         label_ru: "Порог авто-завершения",
-        description_ru: "Значение ситуации, при достижении которого она становится неактивной.",
+        description_ru: "Для archetype = \"situation\": значение, при котором кризис становится неактивным.",
         kind: FieldKind::Fixed {
             min_raw: None,
             max_raw: None,
@@ -601,7 +601,7 @@ const ENTITY_SCHEMAS: &[EntitySchemaSpec] = &[
         kind: EntityKind::Mechanic,
         keyword: "mechanic",
         label_ru: "Механика",
-        description_ru: "Сборная механика на базе архетипов gauge или button_set.",
+        description_ru: "Механика на базе архетипов gauge, button_set, pool, council или situation.",
         singleton: false,
         fields: MECHANIC_FIELDS,
     },

@@ -162,13 +162,20 @@ pub struct UiSituation {
     pub actions: Vec<UiDecree>,
 }
 
+/// Вариант ответа ожидающего события с готовыми к показу эффектами.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiPendingOption {
+    pub label_ru: String,
+    pub effects: Vec<UiEffectLine>,
+}
+
 /// Первое неразрешённое событие державы из `pending_events`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiPendingEvent {
     pub event_id: u16,
     pub title_ru: String,
     pub desc_ru: String,
-    pub options: Vec<String>,
+    pub options: Vec<UiPendingOption>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

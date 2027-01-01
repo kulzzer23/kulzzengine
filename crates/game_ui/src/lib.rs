@@ -17,8 +17,8 @@ pub use scale::UiScale;
 pub use snapshot::{
     UiAction, UiAlert, UiAlertKind, UiAlertSeverity, UiBuilding, UiCouncil, UiCouncilSeat,
     UiCountryChoice, UiDecree, UiDrawerTab, UiEffectLine, UiGauge, UiGood, UiJournalEntry,
-    UiModifier, UiPendingEvent, UiPool, UiPopStratum, UiProvince, UiSituation, UiSituationPhase,
-    UiSnapshot, UiThreshold, format_clean, format_compact_pop, format_game_date,
+    UiModifier, UiPendingEvent, UiPendingOption, UiPool, UiPopStratum, UiProvince, UiSituation,
+    UiSituationPhase, UiSnapshot, UiThreshold, format_clean, format_compact_pop, format_game_date,
     format_signed_clean, format_signed_percent,
 };
 pub use style::{
