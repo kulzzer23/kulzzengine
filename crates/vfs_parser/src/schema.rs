@@ -144,7 +144,7 @@ pub struct SchemaRegistry {
 
 const GOOD_CATEGORIES: &[&str] = &["basic", "industrial", "special"];
 const POP_STRATA: &[&str] = &["lower", "middle", "upper"];
-const MECHANIC_ARCHETYPES: &[&str] = &["gauge", "button_set"];
+const MECHANIC_ARCHETYPES: &[&str] = &["gauge", "button_set", "pool", "council", "situation"];
 const NO_BUILTINS: &[&str] = &[];
 
 const DEFINES_FIELDS: &[FieldSpec] = &[
@@ -397,7 +397,7 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
     FieldSpec {
         key: "archetype",
         label_ru: "Архетип",
-        description_ru: "Тип механики: gauge (шкала) или button_set (указы).",
+        description_ru: "Тип механики: gauge, button_set, pool, council или situation.",
         kind: FieldKind::Enum(MECHANIC_ARCHETYPES),
         required: true,
         default_hint: "gauge",
@@ -471,12 +471,80 @@ const MECHANIC_FIELDS: &[FieldSpec] = &[
         default_hint: "0.0",
     },
     FieldSpec {
+        key: "monthly_income",
+        label_ru: "Месячный доход",
+        description_ru: "Изменение шкалы за один месяц.",
+        kind: FieldKind::Fixed {
+            min_raw: None,
+            max_raw: None,
+        },
+        required: false,
+        default_hint: "0.0",
+    },
+    FieldSpec {
         key: "thresholds",
         label_ru: "Пороги шкалы",
         description_ru: "Список непересекающихся порогов с модификаторами.",
         kind: FieldKind::NestedBlock,
         required: false,
         default_hint: "[]",
+    },
+    FieldSpec {
+        key: "seats",
+        label_ru: "Места совета",
+        description_ru: "Список мест совета (архетип council) с влиянием и лояльностью.",
+        kind: FieldKind::NestedBlock,
+        required: false,
+        default_hint: "[]",
+    },
+    FieldSpec {
+        key: "phases",
+        label_ru: "Фазы кризиса",
+        description_ru: "Список фаз (архетип situation) с диапазоном range = [lo, hi].",
+        kind: FieldKind::NestedBlock,
+        required: false,
+        default_hint: "[]",
+    },
+    FieldSpec {
+        key: "initial_influence",
+        label_ru: "Начальное влияние",
+        description_ru: "Значение по умолчанию для initial_influence мест совета.",
+        kind: FieldKind::Fixed {
+            min_raw: None,
+            max_raw: None,
+        },
+        required: false,
+        default_hint: "0.0",
+    },
+    FieldSpec {
+        key: "initial_loyalty",
+        label_ru: "Начальная лояльность",
+        description_ru: "Значение по умолчанию для initial_loyalty мест совета.",
+        kind: FieldKind::Fixed {
+            min_raw: None,
+            max_raw: None,
+        },
+        required: false,
+        default_hint: "0.0",
+    },
+    FieldSpec {
+        key: "auto_complete",
+        label_ru: "Авто-завершение",
+        description_ru: "Завершает situation при достижении auto_complete_at (или max).",
+        kind: FieldKind::Bool,
+        required: false,
+        default_hint: "false",
+    },
+    FieldSpec {
+        key: "auto_complete_at",
+        label_ru: "Порог авто-завершения",
+        description_ru: "Значение ситуации, при достижении которого она становится неактивной.",
+        kind: FieldKind::Fixed {
+            min_raw: None,
+            max_raw: None,
+        },
+        required: false,
+        default_hint: "100.0",
     },
     FieldSpec {
         key: "actions",
@@ -690,6 +758,91 @@ const EFFECT_ADD_MODIFIER_PARAMS: &[FieldSpec] = &[
     },
 ];
 
+const EFFECT_VAR_PARAMS: &[FieldSpec] = &[
+    FieldSpec {
+        key: "var",
+        label_ru: "Переменная",
+        description_ru: "Идентификатор dynamic_vars.",
+        kind: FieldKind::String,
+        required: true,
+        default_hint: "scrap",
+    },
+    FieldSpec {
+        key: "amount",
+        label_ru: "Изменение",
+        description_ru: "Прибавка к значению переменной.",
+        kind: FieldKind::Fixed {
+            min_raw: None,
+            max_raw: None,
+        },
+        required: true,
+        default_hint: "1.0",
+    },
+];
+
+const EFFECT_SET_VAR_PARAMS: &[FieldSpec] = &[
+    FieldSpec {
+        key: "var",
+        label_ru: "Переменная",
+        description_ru: "Идентификатор dynamic_vars.",
+        kind: FieldKind::String,
+        required: true,
+        default_hint: "scrap",
+    },
+    FieldSpec {
+        key: "value",
+        label_ru: "Новое значение",
+        description_ru: "Значение, устанавливаемое переменной.",
+        kind: FieldKind::Fixed {
+            min_raw: None,
+            max_raw: None,
+        },
+        required: true,
+        default_hint: "5.0",
+    },
+];
+
+const EFFECT_COUNCIL_PARAMS: &[FieldSpec] = &[
+    FieldSpec {
+        key: "target",
+        label_ru: "Совет",
+        description_ru: "Идентификатор механики с archetype = \"council\".",
+        kind: FieldKind::Ref(EntityKind::Mechanic),
+        required: true,
+        default_hint: "council_main",
+    },
+    FieldSpec {
+        key: "seat",
+        label_ru: "Место совета",
+        description_ru: "Необязательный id места; если не задан — применяется ко всем местам.",
+        kind: FieldKind::String,
+        required: false,
+        default_hint: "nobles",
+    },
+    FieldSpec {
+        key: "influence",
+        label_ru: "Изменение влияния",
+        description_ru: "Прибавка к влиянию места (может быть отрицательной).",
+        kind: FieldKind::Fixed {
+            min_raw: None,
+            max_raw: None,
+        },
+        required: false,
+        default_hint: "1.0",
+    },
+    FieldSpec {
+        key: "loyalty",
+        label_ru: "Изменение лояльности",
+        description_ru: "Прибавка к лояльности места (может быть отрицательной).",
+        kind: FieldKind::Fixed {
+            min_raw: None,
+            max_raw: None,
+        },
+        required: false,
+        default_hint: "0.05",
+    },
+];
+
 const EFFECT_TEMPLATES: &[EffectTemplateSpec] = &[
     EffectTemplateSpec {
         key: "add_treasury",
@@ -711,6 +864,55 @@ const EFFECT_TEMPLATES: &[EffectTemplateSpec] = &[
         description_ru: "Выдаёт временный модификатор стране на указанное число дней.",
         display_template_ru: "Применить модификатор «{modifier}» на {days} дн.",
         params: EFFECT_ADD_MODIFIER_PARAMS,
+    },
+    EffectTemplateSpec {
+        key: "add_var",
+        label_ru: "Изменить dynamic_var",
+        description_ru: "Прибавляет значение к динамической переменной.",
+        display_template_ru: "Изменить переменную «{var}» на {amount}",
+        params: EFFECT_VAR_PARAMS,
+    },
+    EffectTemplateSpec {
+        key: "set_var",
+        label_ru: "Задать dynamic_var",
+        description_ru: "Устанавливает значение динамической переменной.",
+        display_template_ru: "Задать переменной «{var}» значение {value}",
+        params: EFFECT_SET_VAR_PARAMS,
+    },
+    EffectTemplateSpec {
+        key: "add_pool",
+        label_ru: "Изменить Pool",
+        description_ru: "Сдвигает накопленный спецресурс Pool.",
+        display_template_ru: "Изменить пул «{target}» на {amount}",
+        params: EFFECT_ADD_MECHANIC_PARAMS,
+    },
+    EffectTemplateSpec {
+        key: "add_situation",
+        label_ru: "Изменить Situation",
+        description_ru: "Сдвигает значение многофазной ситуации.",
+        display_template_ru: "Изменить ситуацию «{target}» на {amount}",
+        params: EFFECT_ADD_MECHANIC_PARAMS,
+    },
+    EffectTemplateSpec {
+        key: "add_council",
+        label_ru: "Изменить Council",
+        description_ru: "Сдвигает влияние и/или лояльность мест совета.",
+        display_template_ru: "Изменить совет «{target}»",
+        params: EFFECT_COUNCIL_PARAMS,
+    },
+    EffectTemplateSpec {
+        key: "add_council_influence",
+        label_ru: "Изменить влияние совета",
+        description_ru: "Прибавляет влияние месту (или всем местам) совета.",
+        display_template_ru: "Изменить влияние совета «{target}» на {amount}",
+        params: EFFECT_ADD_MECHANIC_PARAMS,
+    },
+    EffectTemplateSpec {
+        key: "add_council_loyalty",
+        label_ru: "Изменить лояльность совета",
+        description_ru: "Прибавляет лояльность месту (или всем местам) совета.",
+        display_template_ru: "Изменить лояльность совета «{target}» на {amount}",
+        params: EFFECT_ADD_MECHANIC_PARAMS,
     },
 ];
 

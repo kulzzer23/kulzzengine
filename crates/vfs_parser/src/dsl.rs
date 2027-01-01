@@ -137,6 +137,8 @@ pub enum DslValue {
     Fixed(Fixed64),
     List(Vec<DslValue>),
     Block(Vec<DslField>),
+    /// Именованный вложенный блок: `key "id" { ... }` (например, `option "accept" { ... }`).
+    NamedBlock { id: String, fields: Vec<DslField> },
 }
 
 impl DslValue {
@@ -148,6 +150,7 @@ impl DslValue {
             Self::Fixed(_) => "дробное Fixed64",
             Self::List(_) => "список",
             Self::Block(_) => "блок",
+            Self::NamedBlock { .. } => "именованный блок",
         }
     }
 }
@@ -631,6 +634,24 @@ impl<'a> Parser<'a> {
             };
 
             let _ = self.collect_comments();
+            if let TokenKind::StringLit(id) = self.peek().kind.clone()
+                && let Some(next) = self.tokens.get(self.pos + 1)
+                && matches!(next.kind, TokenKind::LBrace)
+            {
+                let _ = self.bump();
+                let _ = self.bump();
+                let nested = self.parse_fields_until_rbrace();
+                fields.push(DslField {
+                    leading_comments,
+                    key,
+                    value: DslValue::NamedBlock {
+                        id,
+                        fields: nested,
+                    },
+                    span: key_tok.span,
+                });
+                continue;
+            }
             if !matches!(self.peek().kind, TokenKind::Equals) {
                 let bad = self.peek().span;
                 self.report.push_error_at(
@@ -888,8 +909,23 @@ fn format_field(out: &mut String, field: &DslField, indent: usize) {
     } else {
         push_escaped_string(out, &field.key);
     }
-    out.push_str(" = ");
-    format_value(out, &field.value, indent);
+    if let DslValue::NamedBlock { id, fields } = &field.value {
+        out.push(' ');
+        push_escaped_string(out, id);
+        if fields.is_empty() {
+            out.push_str(" {}");
+        } else {
+            out.push_str(" {\n");
+            for nested in fields {
+                format_field(out, nested, indent + 1);
+            }
+            push_indent(out, indent);
+            out.push('}');
+        }
+    } else {
+        out.push_str(" = ");
+        format_value(out, &field.value, indent);
+    }
     out.push('\n');
 }
 
@@ -906,7 +942,12 @@ fn format_value(out: &mut String, val: &DslValue, indent: usize) {
             }
             let has_nested = items
                 .iter()
-                .any(|item| matches!(item, DslValue::Block(_) | DslValue::List(_)));
+                .any(|item| {
+                    matches!(
+                        item,
+                        DslValue::Block(_) | DslValue::List(_) | DslValue::NamedBlock { .. }
+                    )
+                });
             if has_nested {
                 out.push_str("[\n");
                 for item in items {
@@ -933,6 +974,19 @@ fn format_value(out: &mut String, val: &DslValue, indent: usize) {
                 return;
             }
             out.push_str("{\n");
+            for f in fields {
+                format_field(out, f, indent + 1);
+            }
+            push_indent(out, indent);
+            out.push('}');
+        }
+        DslValue::NamedBlock { id, fields } => {
+            push_escaped_string(out, id);
+            if fields.is_empty() {
+                out.push_str(" {}");
+                return;
+            }
+            out.push_str(" {\n");
             for f in fields {
                 format_field(out, f, indent + 1);
             }

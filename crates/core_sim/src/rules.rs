@@ -1,6 +1,11 @@
-use crate::{BuildingId, Fixed64, GoodId, MechanicId, ModifierId, PopTypeId};
+use crate::{
+    BuildingId, EventId, Fixed64, GoodId, MechanicId, ModifierId, PopTypeId, VarKeyId,
+};
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
+
+/// Сентинел `seat_idx` в [`EffectRule::AddCouncil`]: эффект применяется ко всем местам совета.
+pub const ALL_COUNCIL_SEATS: u16 = u16::MAX;
 
 /// Длительность модификатора по умолчанию (в днях), если не задана явно.
 pub const DEFAULT_MODIFIER_DURATION_DAYS: i32 = 360;
@@ -130,6 +135,60 @@ pub struct GaugeThresholdRule {
     pub min: Fixed64,
     pub max: Fixed64,
     pub modifier: Option<ModifierId>,
+    /// Событие `events/*.dsl`, ставимое при входе в этот порог.
+    pub on_enter_event: Option<EventId>,
+}
+
+/// Слот совета (`Council`): фракция/место с пассивными модификаторами лояльности.
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+pub struct CouncilSeatRule {
+    pub id: String,
+    pub name_ru: String,
+    pub initial_influence: Fixed64,
+    pub initial_loyalty: Fixed64,
+    /// Пассивный модификатор при высокой лояльности.
+    pub high_loyalty_modifier: Option<ModifierId>,
+    /// Пассивный модификатор при низкой лояльности.
+    pub low_loyalty_modifier: Option<ModifierId>,
+    /// Порог высокой лояльности (`loyalty >= threshold`).
+    pub high_loyalty_threshold: Fixed64,
+    /// Порог низкой лояльности (`loyalty <= threshold`).
+    pub low_loyalty_threshold: Fixed64,
+}
+
+/// Фаза многофазного кризиса `Situation` (`range = [lo, hi]`).
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+pub struct SituationPhaseRule {
+    pub range: [Fixed64; 2],
+    pub name_ru: String,
+    pub modifier: Option<ModifierId>,
+    /// Событие `events/*.dsl`, ставимое при входе в эту фазу.
+    pub on_enter_event: Option<EventId>,
+}
+
+/// Динамическая переменная (`dynamic_vars`): ключ компилируется в `VarKeyId`.
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+pub struct DynamicVarRule {
+    pub id: VarKeyId,
+    /// `0` = страна, `1` = провинция.
+    pub scope: u8,
+    pub default_value: Fixed64,
+}
+
+/// Событие по порогам (`event "<id>" { ... }`).
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+pub struct EventRule {
+    pub id: EventId,
+    pub title: String,
+    pub desc: String,
+    pub options: Vec<EventOptionRule>,
+}
+
+/// Вариант события: подпись и эффект.
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+pub struct EventOptionRule {
+    pub label: String,
+    pub effects: Vec<EffectRule>,
 }
 
 /// Декларативный эффект действия механики в числовой форме.
@@ -146,6 +205,35 @@ pub enum EffectRule {
         modifier: ModifierId,
         duration_days: i32,
     },
+    /// Прибавляет `delta` к динамической переменной по `var_id`.
+    AddVar {
+        var_id: VarKeyId,
+        delta: Fixed64,
+    },
+    /// Ставит значение динамической переменной по `var_id`.
+    SetVar {
+        var_id: VarKeyId,
+        value: Fixed64,
+    },
+    /// Прибавляет `delta` к накопленному спецресурсу `Pool`.
+    AddPool {
+        target: MechanicId,
+        delta: Fixed64,
+    },
+    /// Прибавляет `delta` к текущему значению `Situation`.
+    AddSituation {
+        target: MechanicId,
+        delta: Fixed64,
+    },
+    /// Сдвигает влияние и/или лояльность мест совета `Council`.
+    ///
+    /// `seat_idx == ALL_COUNCIL_SEATS` означает все места совета.
+    AddCouncil {
+        target: MechanicId,
+        seat_idx: u16,
+        influence_delta: Fixed64,
+        loyalty_delta: Fixed64,
+    },
 }
 
 /// Правило действия/указа внутри механики (`ButtonSet` или `Gauge`).
@@ -153,12 +241,14 @@ pub enum EffectRule {
 pub struct MechanicActionRule {
     pub cooldown_days: i32,
     pub treasury_cost: Fixed64,
+    /// Цена действия в накопленном спецресурсе `Pool` (0 = только казна).
+    pub pool_cost: Fixed64,
     /// Отсортировано по `GoodId`.
     pub good_costs: Vec<(GoodId, Fixed64)>,
     pub effects: Vec<EffectRule>,
 }
 
-/// Вариант механики: шкала `Gauge` или набор кнопок `ButtonSet`.
+/// Вариант механики: шкала `Gauge`, накопленный ресурс `Pool`, совет `Council` или кризис `Situation`.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub enum MechanicKindRule {
     Gauge {
@@ -171,6 +261,31 @@ pub enum MechanicKindRule {
     },
     ButtonSet {
         actions: Vec<MechanicActionRule>,
+    },
+    Pool {
+        min: Fixed64,
+        max: Fixed64,
+        initial: Fixed64,
+        monthly_income: Fixed64,
+        actions: Vec<MechanicActionRule>,
+    },
+    /// Совет фракций: слоты с влиянием и лояльностью.
+    Council {
+        seats: Vec<CouncilSeatRule>,
+        initial_influence: Fixed64,
+        initial_loyalty: Fixed64,
+        actions: Vec<MechanicActionRule>,
+    },
+    /// Многофазный кризис: `phases[]`, зажатие в `[min..max]`.
+    Situation {
+        min: Fixed64,
+        max: Fixed64,
+        initial: Fixed64,
+        monthly_drift: Fixed64,
+        phases: Vec<SituationPhaseRule>,
+        actions: Vec<MechanicActionRule>,
+        auto_complete: bool,
+        auto_complete_at: Option<Fixed64>,
     },
 }
 
@@ -200,7 +315,10 @@ impl MechanicRule {
     pub fn actions(&self) -> &[MechanicActionRule] {
         match &self.kind {
             MechanicKindRule::Gauge { actions, .. } => actions,
-            MechanicKindRule::ButtonSet { actions } => actions,
+            MechanicKindRule::Pool { actions, .. }
+            | MechanicKindRule::ButtonSet { actions }
+            | MechanicKindRule::Council { actions, .. }
+            | MechanicKindRule::Situation { actions, .. } => actions,
         }
     }
 
@@ -221,6 +339,10 @@ pub struct SimRules {
     pub modifiers: Vec<ModifierRule>,
     pub mechanics: Vec<MechanicRule>,
     pub buildings: Vec<BuildingRule>,
+    /// Словарь динамических переменных `dynamic_vars` (ключ -> `VarKeyId`).
+    pub dynamic_vars: Vec<DynamicVarRule>,
+    /// События по порогам `events/*.dsl`.
+    pub events: Vec<EventRule>,
 }
 
 impl SimRules {
@@ -313,6 +435,30 @@ impl SimRules {
         self.mechanics.iter().find(|r| r.id == id)
     }
 
+    /// Находит правило события по `EventId`.
+    #[inline]
+    pub fn event_rule(&self, id: EventId) -> Option<&EventRule> {
+        let idx = id.0 as usize;
+        if let Some(rule) = self.events.get(idx)
+            && rule.id == id
+        {
+            return Some(rule);
+        }
+        self.events.iter().find(|r| r.id == id)
+    }
+
+    /// Находит правило динамической переменной по `VarKeyId`.
+    #[inline]
+    pub fn dynamic_var_rule(&self, id: VarKeyId) -> Option<&DynamicVarRule> {
+        let idx = id.0 as usize;
+        if let Some(rule) = self.dynamic_vars.get(idx)
+            && rule.id == id
+        {
+            return Some(rule);
+        }
+        self.dynamic_vars.iter().find(|r| r.id == id)
+    }
+
     /// Детерминированный XXH3-хэш всех числовых правил для детекции рассинхрона (OOS).
     pub fn compute_hash(&self) -> u64 {
         let mut h = Xxh3::new();
@@ -390,11 +536,102 @@ impl SimRules {
                             }
                             None => h.update(&[0]),
                         }
+                        match t.on_enter_event {
+                            Some(eid) => {
+                                h.update(&[1]);
+                                h.update(&eid.0.to_le_bytes());
+                            }
+                            None => h.update(&[0]),
+                        }
                     }
+                    hash_actions(&mut h, actions);
+                }
+                MechanicKindRule::Pool { min, max, initial, monthly_income, actions } => {
+                    h.update(&[3]);
+                    for v in [min, max, initial, monthly_income] { h.update(&v.raw().to_le_bytes()); }
                     hash_actions(&mut h, actions);
                 }
                 MechanicKindRule::ButtonSet { actions } => {
                     h.update(&[2]);
+                    hash_actions(&mut h, actions);
+                }
+                MechanicKindRule::Council {
+                    seats,
+                    initial_influence,
+                    initial_loyalty,
+                    actions,
+                } => {
+                    h.update(&[4]);
+                    h.update(&initial_influence.raw().to_le_bytes());
+                    h.update(&initial_loyalty.raw().to_le_bytes());
+                    h.update(&(seats.len() as u64).to_le_bytes());
+                    for s in seats {
+                        h.update(&s.id.len().to_le_bytes());
+                        h.update(s.id.as_bytes());
+                        h.update(&s.name_ru.len().to_le_bytes());
+                        h.update(s.name_ru.as_bytes());
+                        h.update(&s.initial_influence.raw().to_le_bytes());
+                        h.update(&s.initial_loyalty.raw().to_le_bytes());
+                        match s.high_loyalty_modifier {
+                            Some(mid) => {
+                                h.update(&[1]);
+                                h.update(&mid.0.to_le_bytes());
+                            }
+                            None => h.update(&[0]),
+                        }
+                        match s.low_loyalty_modifier {
+                            Some(mid) => {
+                                h.update(&[1]);
+                                h.update(&mid.0.to_le_bytes());
+                            }
+                            None => h.update(&[0]),
+                        }
+                        h.update(&s.high_loyalty_threshold.raw().to_le_bytes());
+                        h.update(&s.low_loyalty_threshold.raw().to_le_bytes());
+                    }
+                    hash_actions(&mut h, actions);
+                }
+                MechanicKindRule::Situation {
+                    min,
+                    max,
+                    initial,
+                    monthly_drift,
+                    phases,
+                    actions,
+                    auto_complete,
+                    auto_complete_at,
+                } => {
+                    h.update(&[5]);
+                    for v in [min, max, initial, monthly_drift] { h.update(&v.raw().to_le_bytes()); }
+                    h.update(&[u8::from(*auto_complete)]);
+                    match auto_complete_at {
+                        Some(v) => {
+                            h.update(&[1]);
+                            h.update(&v.raw().to_le_bytes());
+                        }
+                        None => h.update(&[0]),
+                    }
+                    h.update(&(phases.len() as u64).to_le_bytes());
+                    for p in phases {
+                        h.update(&p.range[0].raw().to_le_bytes());
+                        h.update(&p.range[1].raw().to_le_bytes());
+                        h.update(&p.name_ru.len().to_le_bytes());
+                        h.update(p.name_ru.as_bytes());
+                        match p.modifier {
+                            Some(mid) => {
+                                h.update(&[1]);
+                                h.update(&mid.0.to_le_bytes());
+                            }
+                            None => h.update(&[0]),
+                        }
+                        match p.on_enter_event {
+                            Some(eid) => {
+                                h.update(&[1]);
+                                h.update(&eid.0.to_le_bytes());
+                            }
+                            None => h.update(&[0]),
+                        }
+                    }
                     hash_actions(&mut h, actions);
                 }
             }
@@ -423,6 +660,31 @@ impl SimRules {
             h.update(&b.max_level.to_le_bytes());
         }
 
+        h.update(&(self.dynamic_vars.len() as u64).to_le_bytes());
+        for v in &self.dynamic_vars {
+            h.update(&v.id.0.to_le_bytes());
+            h.update(&v.scope.to_le_bytes());
+            h.update(&v.default_value.raw().to_le_bytes());
+        }
+
+        h.update(&(self.events.len() as u64).to_le_bytes());
+        for e in &self.events {
+            h.update(&e.id.0.to_le_bytes());
+            h.update(&e.title.len().to_le_bytes());
+            h.update(e.title.as_bytes());
+            h.update(&e.desc.len().to_le_bytes());
+            h.update(e.desc.as_bytes());
+            h.update(&(e.options.len() as u64).to_le_bytes());
+            for o in &e.options {
+                h.update(&o.label.len().to_le_bytes());
+                h.update(o.label.as_bytes());
+                h.update(&(o.effects.len() as u64).to_le_bytes());
+                for ef in &o.effects {
+                    hash_effect(&mut h, *ef);
+                }
+            }
+        }
+
         h.digest()
     }
 }
@@ -432,6 +694,7 @@ fn hash_actions(h: &mut Xxh3, actions: &[MechanicActionRule]) {
     for a in actions {
         h.update(&a.cooldown_days.to_le_bytes());
         h.update(&a.treasury_cost.raw().to_le_bytes());
+        h.update(&a.pool_cost.raw().to_le_bytes());
         h.update(&(a.good_costs.len() as u64).to_le_bytes());
         for &(gid, cost) in &a.good_costs {
             h.update(&gid.0.to_le_bytes());
@@ -439,25 +702,61 @@ fn hash_actions(h: &mut Xxh3, actions: &[MechanicActionRule]) {
         }
         h.update(&(a.effects.len() as u64).to_le_bytes());
         for e in &a.effects {
-            match *e {
-                EffectRule::AddTreasury { amount } => {
-                    h.update(&[1]);
-                    h.update(&amount.raw().to_le_bytes());
-                }
-                EffectRule::AddMechanicValue { target, delta } => {
-                    h.update(&[2]);
-                    h.update(&target.0.to_le_bytes());
-                    h.update(&delta.raw().to_le_bytes());
-                }
-                EffectRule::AddModifier {
-                    modifier,
-                    duration_days,
-                } => {
-                    h.update(&[3]);
-                    h.update(&modifier.0.to_le_bytes());
-                    h.update(&duration_days.to_le_bytes());
-                }
-            }
+            hash_effect(h, *e);
+        }
+    }
+}
+
+fn hash_effect(h: &mut Xxh3, effect: EffectRule) {
+    match effect {
+        EffectRule::AddTreasury { amount } => {
+            h.update(&[1]);
+            h.update(&amount.raw().to_le_bytes());
+        }
+        EffectRule::AddMechanicValue { target, delta } => {
+            h.update(&[2]);
+            h.update(&target.0.to_le_bytes());
+            h.update(&delta.raw().to_le_bytes());
+        }
+        EffectRule::AddModifier {
+            modifier,
+            duration_days,
+        } => {
+            h.update(&[3]);
+            h.update(&modifier.0.to_le_bytes());
+            h.update(&duration_days.to_le_bytes());
+        }
+        EffectRule::AddVar { var_id, delta } => {
+            h.update(&[4]);
+            h.update(&var_id.0.to_le_bytes());
+            h.update(&delta.raw().to_le_bytes());
+        }
+        EffectRule::SetVar { var_id, value } => {
+            h.update(&[5]);
+            h.update(&var_id.0.to_le_bytes());
+            h.update(&value.raw().to_le_bytes());
+        }
+        EffectRule::AddPool { target, delta } => {
+            h.update(&[6]);
+            h.update(&target.0.to_le_bytes());
+            h.update(&delta.raw().to_le_bytes());
+        }
+        EffectRule::AddSituation { target, delta } => {
+            h.update(&[7]);
+            h.update(&target.0.to_le_bytes());
+            h.update(&delta.raw().to_le_bytes());
+        }
+        EffectRule::AddCouncil {
+            target,
+            seat_idx,
+            influence_delta,
+            loyalty_delta,
+        } => {
+            h.update(&[8]);
+            h.update(&target.0.to_le_bytes());
+            h.update(&seat_idx.to_le_bytes());
+            h.update(&influence_delta.raw().to_le_bytes());
+            h.update(&loyalty_delta.raw().to_le_bytes());
         }
     }
 }

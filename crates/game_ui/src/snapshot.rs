@@ -104,6 +104,73 @@ pub struct UiModifier {
     pub effects: Vec<(String, i64)>,
 }
 
+/// Накопленный спецресурс `Pool`: значение, границы и месячное начисление.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiPool {
+    pub mechanic_id: u16,
+    pub name_ru: String,
+    pub value_raw: i64,
+    pub min_raw: i64,
+    pub max_raw: i64,
+    pub monthly_income_raw: i64,
+    pub actions: Vec<UiDecree>,
+}
+
+/// Место (фракция) совета `Council` с влиянием и лояльностью.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiCouncilSeat {
+    pub name_ru: String,
+    pub influence_raw: i64,
+    pub loyalty_raw: i64,
+    /// Имя активного пассивного модификатора места (высокая/низкая лояльность).
+    pub active_modifier_name: Option<String>,
+    pub actions: Vec<UiDecree>,
+}
+
+/// Совет фракций `Council`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiCouncil {
+    pub mechanic_id: u16,
+    pub name_ru: String,
+    pub seats: Vec<UiCouncilSeat>,
+    pub actions: Vec<UiDecree>,
+}
+
+/// Фаза многофазного кризиса `Situation`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiSituationPhase {
+    pub name_ru: String,
+    pub min_raw: i64,
+    pub max_raw: i64,
+    pub is_active: bool,
+    pub modifier_name: Option<String>,
+}
+
+/// Многофазный кризис `Situation`: прогресс, текущая фаза и её модификатор.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiSituation {
+    pub mechanic_id: u16,
+    pub name_ru: String,
+    pub value_raw: i64,
+    pub min_raw: i64,
+    pub max_raw: i64,
+    pub drift_raw: i64,
+    pub active: bool,
+    pub phase_name: Option<String>,
+    pub modifier_name: Option<String>,
+    pub phases: Vec<UiSituationPhase>,
+    pub actions: Vec<UiDecree>,
+}
+
+/// Первое неразрешённое событие державы из `pending_events`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiPendingEvent {
+    pub event_id: u16,
+    pub title_ru: String,
+    pub desc_ru: String,
+    pub options: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiPopStratum {
     pub name_ru: String,
@@ -194,8 +261,13 @@ pub struct UiSnapshot {
     pub goods: Vec<UiGood>,
     pub max_pinned_goods: usize,
     pub gauges: Vec<UiGauge>,
+    pub pools: Vec<UiPool>,
+    pub councils: Vec<UiCouncil>,
+    pub situations: Vec<UiSituation>,
     pub decrees: Vec<UiDecree>,
     pub active_modifiers: Vec<UiModifier>,
+    /// Первое неразрешённое событие державы (модальное окно поверх карты).
+    pub pending_event: Option<UiPendingEvent>,
     pub pop_strata: Vec<UiPopStratum>,
     pub provinces: Vec<UiProvince>,
     pub countries: Vec<UiCountryChoice>,
@@ -226,6 +298,7 @@ pub enum UiAction {
     SelectPlayerCountry(u16),
     SetCountryTaxRate { country_id: u16, rate_raw: i64 },
     TriggerDecree { country_id: u16, mechanic_id: u16, action_idx: u16 },
+    ResolveEvent { country_id: u16, event_id: u16, option_idx: u16 },
     BuildBuilding { country_id: u16, province_id: u32, building_id: u16 },
     DemolishBuilding { country_id: u16, province_id: u32, building_id: u16 },
     FocusProvince { id: u16, x: f32, z: f32 },

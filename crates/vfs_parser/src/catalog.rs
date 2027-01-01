@@ -25,6 +25,8 @@ impl CatalogChanged {
     pub const MODIFIERS: u32 = 1 << 4;
     pub const MECHANICS: u32 = 1 << 5;
     pub const BUILDINGS: u32 = 1 << 6;
+    pub const EVENTS: u32 = 1 << 7;
+    pub const DYNAMIC_VARS: u32 = 1 << 8;
 
     pub fn diff(prev: &CategoryChecksums, next: &CategoryChecksums) -> u32 {
         let mut mask = Self::NONE;
@@ -49,6 +51,12 @@ impl CatalogChanged {
         if prev.buildings != next.buildings {
             mask |= Self::BUILDINGS;
         }
+        if prev.events != next.events {
+            mask |= Self::EVENTS;
+        }
+        if prev.dynamic_vars != next.dynamic_vars {
+            mask |= Self::DYNAMIC_VARS;
+        }
         mask
     }
 }
@@ -63,6 +71,8 @@ pub struct CategoryChecksums {
     pub modifiers: u64,
     pub mechanics: u64,
     pub buildings: u64,
+    pub events: u64,
+    pub dynamic_vars: u64,
 }
 
 /// Итоговая ревизия скомпилированного каталога (Канал B).
@@ -168,6 +178,61 @@ pub struct GaugeThresholdDef {
     pub min: Fixed64,
     pub max: Fixed64,
     pub modifier: Option<String>,
+    pub on_enter_event: Option<String>,
+}
+
+/// Место совета `Council`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CouncilSeatDef {
+    pub id: String,
+    pub name_ru: String,
+    pub initial_influence: Fixed64,
+    pub initial_loyalty: Fixed64,
+    pub high_loyalty_modifier: Option<String>,
+    pub low_loyalty_modifier: Option<String>,
+    pub high_loyalty_threshold: Fixed64,
+    pub low_loyalty_threshold: Fixed64,
+    pub actions: Vec<MechanicActionDef>,
+}
+
+/// Фаза многофазного кризиса `Situation`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SituationPhaseDef {
+    pub range: [Fixed64; 2],
+    pub name_ru: String,
+    pub modifier: Option<String>,
+    pub on_enter_event: Option<String>,
+}
+
+/// Динамическая переменная `dynamic_vars`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DynamicVarDef {
+    pub id: String,
+    pub scope: String,
+    pub default_value: Fixed64,
+    pub source_layer: String,
+    pub source_path: String,
+    pub span: Span,
+}
+
+/// Вариант события `events/*.dsl`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EventOptionDef {
+    pub id: String,
+    pub label_ru: String,
+    pub effects: Vec<DeclarativeEffect>,
+}
+
+/// Событие `events/*.dsl`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EventDef {
+    pub id: String,
+    pub source_layer: String,
+    pub source_path: String,
+    pub span: Span,
+    pub title_ru: String,
+    pub desc_ru: String,
+    pub options: Vec<EventOptionDef>,
 }
 
 /// Декларативный эффект действия механики.
@@ -176,6 +241,16 @@ pub enum DeclarativeEffect {
     AddTreasury { amount: Fixed64 },
     AddMechanicValue { target: String, amount: Fixed64 },
     AddModifier { modifier: String, days: i64 },
+    AddVar { var: String, amount: Fixed64 },
+    SetVar { var: String, value: Fixed64 },
+    AddPool { target: String, amount: Fixed64 },
+    AddSituation { target: String, amount: Fixed64 },
+    AddCouncil {
+        target: String,
+        seat: Option<String>,
+        influence: Fixed64,
+        loyalty: Fixed64,
+    },
 }
 
 /// Действие/указ внутри механики `ButtonSet` или `Gauge`.
@@ -202,6 +277,36 @@ pub enum MechanicArchetype {
     ButtonSet {
         actions: Vec<MechanicActionDef>,
     },
+    Pool { min: Fixed64, max: Fixed64, initial: Fixed64, monthly_income: Fixed64, actions: Vec<MechanicActionDef> },
+    Council {
+        seats: Vec<CouncilSeatDef>,
+        initial_influence: Fixed64,
+        initial_loyalty: Fixed64,
+        actions: Vec<MechanicActionDef>,
+    },
+    Situation {
+        min: Fixed64,
+        max: Fixed64,
+        initial: Fixed64,
+        monthly_drift: Fixed64,
+        phases: Vec<SituationPhaseDef>,
+        actions: Vec<MechanicActionDef>,
+        auto_complete: bool,
+        auto_complete_at: Option<Fixed64>,
+    },
+}
+
+impl MechanicArchetype {
+    /// Возвращает срез действий архетипа (пустой, если архетип их не объявляет).
+    pub fn actions(&self) -> &[MechanicActionDef] {
+        match self {
+            Self::Gauge { actions, .. }
+            | Self::Pool { actions, .. }
+            | Self::ButtonSet { actions }
+            | Self::Council { actions, .. }
+            | Self::Situation { actions, .. } => actions,
+        }
+    }
 }
 
 /// Описание шаблонной механики (`mechanic "<id>" { ... }`).
@@ -254,12 +359,16 @@ pub struct CompiledCatalog {
     pub modifiers: Vec<ModifierDef>,
     pub mechanics: Vec<MechanicDef>,
     pub buildings: Vec<BuildingDef>,
+    pub dynamic_vars: Vec<DynamicVarDef>,
+    pub events: Vec<EventDef>,
     pub country_index: BTreeMap<String, u16>,
     pub good_index: BTreeMap<String, u16>,
     pub pop_type_index: BTreeMap<String, u16>,
     pub modifier_index: BTreeMap<String, u16>,
     pub mechanic_index: BTreeMap<String, u16>,
     pub building_index: BTreeMap<String, u16>,
+    pub dynamic_var_index: BTreeMap<String, u32>,
+    pub event_index: BTreeMap<String, u16>,
     pub country_by_map_owner: BTreeMap<u16, u16>,
     pub category_checksums: CategoryChecksums,
     pub revision: CatalogRevision,
@@ -280,6 +389,8 @@ impl CompiledCatalog {
             + self.modifiers.len()
             + self.mechanics.len()
             + self.buildings.len()
+            + self.dynamic_vars.len()
+            + self.events.len()
     }
 
     /// Возвращает минимальный неиспользованный `map_owner_id >= 1`
@@ -376,6 +487,8 @@ pub fn compile_catalog_from_vfs_with_overlay(
     let base_entries = vfs.list_dir("common");
     let mut resolved_files: BTreeMap<String, (String, PathBuf, String, Option<String>)> =
         BTreeMap::new();
+    let mut event_files: BTreeMap<String, (String, PathBuf, String, Option<String>)> =
+        BTreeMap::new();
 
     for entry in base_entries {
         if !entry.rel_path.ends_with(".dsl") {
@@ -392,19 +505,41 @@ pub fn compile_catalog_from_vfs_with_overlay(
         );
     }
 
+    for entry in vfs.list_dir("events") {
+        if !entry.rel_path.ends_with(".dsl") {
+            continue;
+        }
+        event_files.insert(
+            entry.rel_path.clone(),
+            (
+                entry.rel_path.clone(),
+                entry.physical_path.clone(),
+                entry.layer.clone(),
+                None,
+            ),
+        );
+    }
+
     for (raw_rel, change) in overlay {
         let Some(norm_rel) = crate::vfs::normalize_rel_path(raw_rel) else {
             continue;
         };
-        if !norm_rel.starts_with("common/") || !norm_rel.ends_with(".dsl") {
+        let is_common = norm_rel.starts_with("common/") && norm_rel.ends_with(".dsl");
+        let is_event = norm_rel.starts_with("events/") && norm_rel.ends_with(".dsl");
+        if !is_common && !is_event {
             continue;
         }
+        let target_map = if is_event {
+            &mut event_files
+        } else {
+            &mut resolved_files
+        };
         match change {
             None => {
-                resolved_files.remove(&norm_rel);
+                target_map.remove(&norm_rel);
             }
             Some(content) => {
-                let (phys, layer) = match resolved_files.get(&norm_rel) {
+                let (phys, layer) = match target_map.get(&norm_rel) {
                     Some((_, p, l, _)) => (p.clone(), l.clone()),
                     None => (
                         vfs.project_root
@@ -413,12 +548,16 @@ pub fn compile_catalog_from_vfs_with_overlay(
                         "base".to_string(),
                     ),
                 };
-                resolved_files.insert(norm_rel.clone(), (norm_rel, phys, layer, Some(content.clone())));
+                target_map.insert(
+                    norm_rel.clone(),
+                    (norm_rel, phys, layer, Some(content.clone())),
+                );
             }
         }
     }
 
     let mut resolved: BTreeMap<(EntityKind, String), ResolvedEntry> = BTreeMap::new();
+    let mut dynamic_vars_map: BTreeMap<String, (DynamicVarDef, usize)> = BTreeMap::new();
 
     for (rel_path, physical_path, layer, override_text) in resolved_files.into_values() {
         let text = match override_text {
@@ -440,6 +579,37 @@ pub fn compile_catalog_from_vfs_with_overlay(
         let layer_rank = vfs.layer_rank(&layer).unwrap_or(0);
 
         for decl in doc.decls {
+            if decl.kind == "dynamic_var" || decl.kind == "dynamic_vars" {
+                let defs = parse_dynamic_var_decl(
+                    &decl,
+                    &layer,
+                    &rel_path,
+                    Some(&physical_path),
+                    report,
+                );
+                for def in defs {
+                    if let Some((_, prev_rank)) = dynamic_vars_map.get(&def.id) {
+                        if layer_rank > *prev_rank {
+                            dynamic_vars_map.insert(def.id.clone(), (def, layer_rank));
+                        } else if layer_rank == *prev_rank {
+                            report.push_error_at(
+                                "DSL_DUPLICATE_ID",
+                                format!(
+                                    "Дублирующийся ID '{}' для dynamic_var внутри слоя '{}' ({})",
+                                    def.id, layer, rel_path
+                                ),
+                                Some(physical_path.clone()),
+                                Some(decl.span.line),
+                                Some(decl.span.column),
+                                Some("Переименуйте переменную или удалите дубликат.".to_string()),
+                            );
+                        }
+                    } else {
+                        dynamic_vars_map.insert(def.id.clone(), (def, layer_rank));
+                    }
+                }
+                continue;
+            }
             let Some(kind) = schema.validate_decl(&decl, Some(&physical_path), report) else {
                 continue;
             };
@@ -513,7 +683,73 @@ pub fn compile_catalog_from_vfs_with_overlay(
         }
     }
 
-    let mut catalog = CompiledCatalog::default();
+    let mut events_map: BTreeMap<String, (EventDef, usize)> = BTreeMap::new();
+    for (rel_path, physical_path, layer, override_text) in event_files.into_values() {
+        let text = match override_text {
+            Some(t) => t,
+            None => match vfs.read_string(&rel_path) {
+                Ok(s) => s,
+                Err(err) => {
+                    report.push_error(
+                        "VFS_READ_FAILED",
+                        format!("Не удалось прочитать '{}': {}", rel_path, err),
+                        Some(physical_path.clone()),
+                    );
+                    continue;
+                }
+            },
+        };
+        let doc = parse_dsl_document(&text, Some(&physical_path), report);
+        let layer_rank = vfs.layer_rank(&layer).unwrap_or(0);
+        for decl in doc.decls {
+            if decl.kind != "event" {
+                report.push_error_at(
+                    "DSL_UNKNOWN_KIND",
+                    format!(
+                        "В events/ допустимы только объявления event, получено '{}'",
+                        decl.kind
+                    ),
+                    Some(physical_path.clone()),
+                    Some(decl.span.line),
+                    Some(decl.span.column),
+                    Some("Используйте формат event \"my_event\" { ... }.".to_string()),
+                );
+                continue;
+            }
+            let Some(event) = build_event(&decl, &layer, &rel_path, Some(&physical_path), report)
+            else {
+                continue;
+            };
+            if let Some((_, prev_rank)) = events_map.get(&event.id) {
+                if layer_rank > *prev_rank {
+                    events_map.insert(event.id.clone(), (event, layer_rank));
+                } else if layer_rank == *prev_rank {
+                    report.push_error_at(
+                        "DSL_DUPLICATE_ID",
+                        format!(
+                            "Дублирующийся ID события '{}' внутри слоя '{}' ({})",
+                            event.id, layer, rel_path
+                        ),
+                        Some(physical_path.clone()),
+                        Some(decl.span.line),
+                        Some(decl.span.column),
+                        Some("Переименуйте событие или удалите дубликат.".to_string()),
+                    );
+                }
+            } else {
+                events_map.insert(event.id.clone(), (event, layer_rank));
+            }
+        }
+    }
+
+    let mut catalog = CompiledCatalog {
+        dynamic_vars: dynamic_vars_map
+            .into_values()
+            .map(|(def, _)| def)
+            .collect(),
+        events: events_map.into_values().map(|(def, _)| def).collect(),
+        ..CompiledCatalog::default()
+    };
 
     for ((kind, id), item) in resolved {
         let p = Some(item.physical_path.as_path());
@@ -563,6 +799,8 @@ pub fn compile_catalog_from_vfs_with_overlay(
     catalog.modifiers.sort_by(|a, b| a.id.cmp(&b.id));
     catalog.mechanics.sort_by(|a, b| a.id.cmp(&b.id));
     catalog.buildings.sort_by(|a, b| a.id.cmp(&b.id));
+    catalog.dynamic_vars.sort_by(|a, b| a.id.cmp(&b.id));
+    catalog.events.sort_by(|a, b| a.id.cmp(&b.id));
 
     for (i, c) in catalog.countries.iter().enumerate() {
         catalog.country_index.insert(c.id.clone(), i as u16);
@@ -581,6 +819,12 @@ pub fn compile_catalog_from_vfs_with_overlay(
     }
     for (i, b) in catalog.buildings.iter().enumerate() {
         catalog.building_index.insert(b.id.clone(), i as u16);
+    }
+    for (i, v) in catalog.dynamic_vars.iter().enumerate() {
+        catalog.dynamic_var_index.insert(v.id.clone(), i as u32);
+    }
+    for (i, e) in catalog.events.iter().enumerate() {
+        catalog.event_index.insert(e.id.clone(), i as u16);
     }
 
     validate_map_owner_links(&mut catalog, map_opt, report);
@@ -665,6 +909,270 @@ fn get_fixed_map(fields: &[DslField], key: &str) -> BTreeMap<String, Fixed64> {
         }
     }
     map
+}
+
+fn parse_dynamic_var_decl(
+    decl: &DslDecl,
+    layer: &str,
+    rel_path: &str,
+    path: Option<&Path>,
+    report: &mut DiagnosticReport,
+) -> Vec<DynamicVarDef> {
+    let path_buf = path.map(Path::to_path_buf);
+    let mut out = Vec::new();
+
+    if decl.kind == "dynamic_var" {
+        let Some(id) = decl.id.as_ref().filter(|s| !s.trim().is_empty()) else {
+            report.push_error_at(
+                "DSL_MISSING_ID",
+                "Для dynamic_var требуется непустой строковый id",
+                path_buf,
+                Some(decl.span.line),
+                Some(decl.span.column),
+                Some("Используйте формат dynamic_var \"scrap\" { ... }.".to_string()),
+            );
+            return out;
+        };
+        let scope = get_string(&decl.fields, "scope").unwrap_or_else(|| "country".to_string());
+        if scope != "country" && scope != "province" {
+            report.push_error_at(
+                "DSL_VALUE_OUT_OF_RANGE",
+                format!(
+                    "dynamic_var '{}': scope='{}' вне допустимых значений (country|province)",
+                    id, scope
+                ),
+                path_buf,
+                Some(decl.span.line),
+                Some(decl.span.column),
+                Some("Используйте scope = \"country\" или scope = \"province\".".to_string()),
+            );
+            return out;
+        }
+        let default_value = get_fixed(&decl.fields, "default_value")
+            .or_else(|| get_fixed(&decl.fields, "default"))
+            .or_else(|| get_fixed(&decl.fields, "initial"))
+            .unwrap_or(Fixed64::ZERO);
+        out.push(DynamicVarDef {
+            id: id.clone(),
+            scope,
+            default_value,
+            source_layer: layer.to_string(),
+            source_path: rel_path.to_string(),
+            span: decl.span,
+        });
+        return out;
+    }
+
+    for field in &decl.fields {
+        if field.key.trim().is_empty() {
+            continue;
+        }
+        let (scope, default_value) = match &field.value {
+            DslValue::Block(entries) => {
+                let scope =
+                    get_string(entries, "scope").unwrap_or_else(|| "country".to_string());
+                let default_value = get_fixed(entries, "default_value")
+                    .or_else(|| get_fixed(entries, "default"))
+                    .or_else(|| get_fixed(entries, "initial"))
+                    .unwrap_or(Fixed64::ZERO);
+                (scope, default_value)
+            }
+            DslValue::Fixed(v) => ("country".to_string(), *v),
+            DslValue::Int(_) => match value_as_fixed(&field.value) {
+                Ok(v) => ("country".to_string(), v),
+                Err(reason) => {
+                    report.push_error_at(
+                        "DSL_TYPE_MISMATCH",
+                        format!(
+                            "dynamic_vars '{}': {} (получено: {})",
+                            field.key,
+                            reason,
+                            field.value.type_name_ru()
+                        ),
+                        path_buf.clone(),
+                        Some(field.span.line),
+                        Some(field.span.column),
+                        Some("Используйте { scope = \"country\", default = 0.0 }.".to_string()),
+                    );
+                    continue;
+                }
+            },
+            _ => {
+                report.push_error_at(
+                    "DSL_TYPE_MISMATCH",
+                    format!(
+                        "dynamic_vars '{}': ожидалось число или блок {{ scope, default }}",
+                        field.key
+                    ),
+                    path_buf.clone(),
+                    Some(field.span.line),
+                    Some(field.span.column),
+                    Some("Используйте scrap = { scope = \"country\", default = 0.0 }."
+                        .to_string()),
+                );
+                continue;
+            }
+        };
+        if scope != "country" && scope != "province" {
+            report.push_error_at(
+                "DSL_VALUE_OUT_OF_RANGE",
+                format!(
+                    "dynamic_vars '{}': scope='{}' вне допустимых значений (country|province)",
+                    field.key, scope
+                ),
+                path_buf.clone(),
+                Some(field.span.line),
+                Some(field.span.column),
+                Some("Используйте scope = \"country\" или scope = \"province\".".to_string()),
+            );
+            continue;
+        }
+        out.push(DynamicVarDef {
+            id: field.key.clone(),
+            scope,
+            default_value,
+            source_layer: layer.to_string(),
+            source_path: rel_path.to_string(),
+            span: field.span,
+        });
+    }
+    out
+}
+
+fn build_event(
+    decl: &DslDecl,
+    layer: &str,
+    rel_path: &str,
+    path: Option<&Path>,
+    report: &mut DiagnosticReport,
+) -> Option<EventDef> {
+    let path_buf = path.map(Path::to_path_buf);
+    let Some(id) = decl.id.as_ref().filter(|s| !s.trim().is_empty()) else {
+        report.push_error_at(
+            "DSL_MISSING_ID",
+            "Для event требуется непустой строковый id",
+            path_buf,
+            Some(decl.span.line),
+            Some(decl.span.column),
+            Some("Используйте формат event \"my_event\" { ... }.".to_string()),
+        );
+        return None;
+    };
+    let title_ru = match get_string(&decl.fields, "title_ru") {
+        Some(v) => v,
+        None => {
+            report.push_error_at(
+                "DSL_MISSING_REQUIRED",
+                format!("Событие '{}' требует строковое поле title_ru", id),
+                path_buf.clone(),
+                Some(decl.span.line),
+                Some(decl.span.column),
+                Some("Добавьте title_ru = \"Заголовок\".".to_string()),
+            );
+            return None;
+        }
+    };
+    let desc_ru = match get_string(&decl.fields, "desc_ru") {
+        Some(v) => v,
+        None => {
+            report.push_error_at(
+                "DSL_MISSING_REQUIRED",
+                format!("Событие '{}' требует строковое поле desc_ru", id),
+                path_buf.clone(),
+                Some(decl.span.line),
+                Some(decl.span.column),
+                Some("Добавьте desc_ru = \"Описание\".".to_string()),
+            );
+            return None;
+        }
+    };
+
+    let mut options = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for field in &decl.fields {
+        if field.key != "option" && field.key != "options" {
+            continue;
+        }
+        let DslValue::NamedBlock {
+            id: opt_id,
+            fields: opt_fields,
+        } = &field.value
+        else {
+            report.push_error_at(
+                "DSL_TYPE_MISMATCH",
+                format!(
+                    "Событие '{}': option должен быть именованным блоком option \"<id>\" {{ ... }}",
+                    id
+                ),
+                path_buf.clone(),
+                Some(field.span.line),
+                Some(field.span.column),
+                Some("Используйте option \"accept\" { label_ru = \"...\" effect = { ... } }."
+                    .to_string()),
+            );
+            continue;
+        };
+        if opt_id.trim().is_empty() || !seen.insert(opt_id.clone()) {
+            report.push_error_at(
+                "DSL_DUPLICATE_ID",
+                format!(
+                    "Событие '{}': пустой или дублирующийся id варианта '{}'",
+                    id, opt_id
+                ),
+                path_buf.clone(),
+                Some(field.span.line),
+                Some(field.span.column),
+                Some("Задайте уникальный id варианта события.".to_string()),
+            );
+            continue;
+        }
+        let label_ru = match get_string(opt_fields, "label_ru") {
+            Some(v) => v,
+            None => {
+                report.push_error_at(
+                    "DSL_MISSING_REQUIRED",
+                    format!(
+                        "Вариант '{}' события '{}' требует строковое поле label_ru",
+                        opt_id, id
+                    ),
+                    path_buf.clone(),
+                    Some(field.span.line),
+                    Some(field.span.column),
+                    Some("Добавьте label_ru = \"Принять\".".to_string()),
+                );
+                continue;
+            }
+        };
+        let mut effects = Vec::new();
+        for key in ["effect", "effects"] {
+            if let Some(ef) = find_field(opt_fields, key) {
+                parse_effect_container(
+                    &ef.value,
+                    ef.span,
+                    &mut effects,
+                    id,
+                    opt_id,
+                    &path_buf,
+                    report,
+                );
+            }
+        }
+        options.push(EventOptionDef {
+            id: opt_id.clone(),
+            label_ru,
+            effects,
+        });
+    }
+
+    Some(EventDef {
+        id: id.clone(),
+        source_layer: layer.to_string(),
+        source_path: rel_path.to_string(),
+        span: decl.span,
+        title_ru,
+        desc_ru,
+        options,
+    })
 }
 
 fn build_defines(
@@ -861,7 +1369,104 @@ fn build_mechanic(
                 actions,
             }
         }
+        "pool" => {
+            let min = get_fixed(f,"min").unwrap_or(Fixed64::ZERO);
+            let max = get_fixed(f,"max").unwrap_or(Fixed64::from_raw(1_000_000));
+            let initial = get_fixed(f,"initial").unwrap_or(min);
+            if min > max || initial < min || initial > max {
+                report.push_error_at("DSL_VALUE_OUT_OF_RANGE", format!("Pool {id}: min <= initial <= max"), path_buf, Some(item.decl.span.line), Some(item.decl.span.column), None);
+                return None;
+            }
+            MechanicArchetype::Pool { min, max, initial, monthly_income: get_fixed(f,"monthly_income").unwrap_or(Fixed64::ZERO), actions }
+        }
         "button_set" => MechanicArchetype::ButtonSet { actions },
+        "council" => {
+            let initial_influence = get_fixed(f, "initial_influence").unwrap_or(Fixed64::ZERO);
+            let initial_loyalty = get_fixed(f, "initial_loyalty").unwrap_or(Fixed64::ZERO);
+            let mut seats = parse_council_seats(
+                f,
+                &id,
+                initial_influence,
+                initial_loyalty,
+                path,
+                report,
+            );
+            seats.sort_by(|a, b| a.id.cmp(&b.id));
+            MechanicArchetype::Council {
+                seats,
+                initial_influence,
+                initial_loyalty,
+                actions,
+            }
+        }
+        "situation" => {
+            let min = get_fixed(f, "min");
+            let max = get_fixed(f, "max");
+            let initial = get_fixed(f, "initial");
+            let (Some(min), Some(max), Some(initial)) = (min, max, initial) else {
+                report.push_error_at(
+                    "DSL_MISSING_REQUIRED",
+                    format!(
+                        "Механика situation '{}' требует поля min, max и initial",
+                        id
+                    ),
+                    path_buf,
+                    Some(item.decl.span.line),
+                    Some(item.decl.span.column),
+                    Some("Задайте min = 0.0, max = 100.0, initial = 0.0.".to_string()),
+                );
+                return None;
+            };
+            if min.raw() >= max.raw() {
+                report.push_error_at(
+                    "DSL_VALUE_OUT_OF_RANGE",
+                    format!("В situation '{}' должно выполняться min < max", id),
+                    path_buf.clone(),
+                    Some(item.decl.span.line),
+                    Some(item.decl.span.column),
+                    Some("Сделайте значение max строго больше min.".to_string()),
+                );
+            }
+            if initial.raw() < min.raw() || initial.raw() > max.raw() {
+                report.push_error_at(
+                    "DSL_VALUE_OUT_OF_RANGE",
+                    format!("В situation '{}' initial выходит за диапазон [min..=max]", id),
+                    path_buf.clone(),
+                    Some(item.decl.span.line),
+                    Some(item.decl.span.column),
+                    Some("Задайте initial внутри границ шкалы.".to_string()),
+                );
+            }
+            let monthly_drift = get_fixed(f, "monthly_drift").unwrap_or(Fixed64::ZERO);
+            let phases = parse_situation_phases(f, &id, min, max, path, report);
+            let auto_complete = get_bool(f, "auto_complete").unwrap_or(false);
+            let auto_complete_at = get_fixed(f, "auto_complete_at");
+            if let Some(at) = auto_complete_at
+                && (at.raw() < min.raw() || at.raw() > max.raw())
+            {
+                report.push_error_at(
+                    "DSL_VALUE_OUT_OF_RANGE",
+                    format!(
+                        "В situation '{}' auto_complete_at выходит за диапазон [min..=max]",
+                        id
+                    ),
+                    path_buf.clone(),
+                    Some(item.decl.span.line),
+                    Some(item.decl.span.column),
+                    Some("Задайте auto_complete_at внутри границ ситуации.".to_string()),
+                );
+            }
+            MechanicArchetype::Situation {
+                min,
+                max,
+                initial,
+                monthly_drift,
+                phases,
+                actions,
+                auto_complete,
+                auto_complete_at,
+            }
+        }
         _ => return None,
     };
 
@@ -875,6 +1480,212 @@ fn build_mechanic(
         ui_slot,
         archetype,
     })
+}
+
+fn parse_council_seats(
+    fields: &[DslField],
+    mech_id: &str,
+    default_influence: Fixed64,
+    default_loyalty: Fixed64,
+    path: Option<&Path>,
+    report: &mut DiagnosticReport,
+) -> Vec<CouncilSeatDef> {
+    let mut seats = Vec::new();
+    let Some(sf) = find_field(fields, "seats") else {
+        return seats;
+    };
+    let blocks: Vec<&[DslField]> = match &sf.value {
+        DslValue::List(items) => items
+            .iter()
+            .filter_map(|v| match v {
+                DslValue::Block(b) => Some(b.as_slice()),
+                _ => None,
+            })
+            .collect(),
+        DslValue::Block(b) => vec![b.as_slice()],
+        _ => return seats,
+    };
+    let path_buf = path.map(Path::to_path_buf);
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+
+    for b in blocks {
+        let Some(seat_id) = get_string(b, "id") else {
+            report.push_error_at(
+                "DSL_MISSING_REQUIRED",
+                format!("Место совета в механике '{}' требует строковое поле 'id'", mech_id),
+                path_buf.clone(),
+                Some(sf.span.line),
+                Some(sf.span.column),
+                Some("Добавьте id = \"nobles\".".to_string()),
+            );
+            continue;
+        };
+        if !seen.insert(seat_id.clone()) {
+            report.push_error_at(
+                "DSL_DUPLICATE_ID",
+                format!(
+                    "Дублирующееся место совета '{}' в механике '{}'",
+                    seat_id, mech_id
+                ),
+                path_buf.clone(),
+                Some(sf.span.line),
+                Some(sf.span.column),
+                Some("Используйте уникальные id мест совета.".to_string()),
+            );
+            continue;
+        }
+        let name_ru = get_string(b, "name_ru").unwrap_or_else(|| seat_id.clone());
+        let initial_influence =
+            get_fixed(b, "initial_influence").unwrap_or(default_influence);
+        let initial_loyalty = get_fixed(b, "initial_loyalty").unwrap_or(default_loyalty);
+        let high_loyalty_threshold =
+            get_fixed(b, "high_loyalty_threshold").unwrap_or(Fixed64::from_raw(7_000));
+        let low_loyalty_threshold =
+            get_fixed(b, "low_loyalty_threshold").unwrap_or(Fixed64::from_raw(3_000));
+        if high_loyalty_threshold.raw() < low_loyalty_threshold.raw() {
+            report.push_error_at(
+                "DSL_VALUE_OUT_OF_RANGE",
+                format!(
+                    "В месте совета '{}' механике '{}' high_loyalty_threshold < low_loyalty_threshold",
+                    seat_id, mech_id
+                ),
+                path_buf.clone(),
+                Some(sf.span.line),
+                Some(sf.span.column),
+                Some("Задайте high_loyalty_threshold >= low_loyalty_threshold.".to_string()),
+            );
+        }
+        let mut seat_actions = parse_actions(b, mech_id, path, report);
+        for action in &mut seat_actions {
+            for eff in &mut action.effects {
+                if let DeclarativeEffect::AddCouncil { target, seat, .. } = eff
+                    && target == mech_id
+                    && seat.is_none()
+                {
+                    *seat = Some(seat_id.clone());
+                }
+            }
+        }
+        seats.push(CouncilSeatDef {
+            id: seat_id,
+            name_ru,
+            initial_influence,
+            initial_loyalty,
+            high_loyalty_modifier: get_string(b, "high_loyalty_modifier"),
+            low_loyalty_modifier: get_string(b, "low_loyalty_modifier"),
+            high_loyalty_threshold,
+            low_loyalty_threshold,
+            actions: seat_actions,
+        });
+    }
+    seats
+}
+
+fn parse_situation_phases(
+    fields: &[DslField],
+    mech_id: &str,
+    sit_min: Fixed64,
+    sit_max: Fixed64,
+    path: Option<&Path>,
+    report: &mut DiagnosticReport,
+) -> Vec<SituationPhaseDef> {
+    let mut phases = Vec::new();
+    let Some(pf) = find_field(fields, "phases") else {
+        return phases;
+    };
+    let blocks: Vec<&[DslField]> = match &pf.value {
+        DslValue::List(items) => items
+            .iter()
+            .filter_map(|v| match v {
+                DslValue::Block(b) => Some(b.as_slice()),
+                _ => None,
+            })
+            .collect(),
+        DslValue::Block(b) => vec![b.as_slice()],
+        _ => return phases,
+    };
+    let path_buf = path.map(Path::to_path_buf);
+
+    for b in blocks {
+        let range_items = match find_field(b, "range").map(|f| &f.value) {
+            Some(DslValue::List(items)) if items.len() == 2 => items,
+            _ => {
+                report.push_error_at(
+                    "DSL_MISSING_REQUIRED",
+                    format!(
+                        "Фаза в механике '{}' требует range = [lo, hi]",
+                        mech_id
+                    ),
+                    path_buf.clone(),
+                    Some(pf.span.line),
+                    Some(pf.span.column),
+                    Some("Добавьте range = [0.0, 25.0].".to_string()),
+                );
+                continue;
+            }
+        };
+        let (lo, hi) = match (value_as_fixed(&range_items[0]), value_as_fixed(&range_items[1]))
+        {
+            (Ok(lo), Ok(hi)) => (lo, hi),
+            _ => {
+                report.push_error_at(
+                    "DSL_TYPE_MISMATCH",
+                    format!(
+                        "Фаза в механике '{}': range должен содержать два числа",
+                        mech_id
+                    ),
+                    path_buf.clone(),
+                    Some(pf.span.line),
+                    Some(pf.span.column),
+                    Some("Используйте range = [0.0, 25.0].".to_string()),
+                );
+                continue;
+            }
+        };
+        if lo.raw() > hi.raw()
+            || lo.raw() < sit_min.raw()
+            || hi.raw() > sit_max.raw()
+        {
+            report.push_error_at(
+                "DSL_VALUE_OUT_OF_RANGE",
+                format!(
+                    "Фаза в механике '{}' выходит за пределы [min..=max] или lo > hi",
+                    mech_id
+                ),
+                path_buf.clone(),
+                Some(pf.span.line),
+                Some(pf.span.column),
+                Some("Границы фазы должны лежать внутри диапазона ситуации.".to_string()),
+            );
+        }
+        let name_ru = get_string(b, "name_ru")
+            .unwrap_or_else(|| format!("{}_phase_{}", mech_id, phases.len()));
+        phases.push(SituationPhaseDef {
+            range: [lo, hi],
+            name_ru,
+            modifier: get_string(b, "modifier"),
+            on_enter_event: get_string(b, "on_enter_event")
+                .or_else(|| get_string(b, "on_enter_threshold")),
+        });
+    }
+
+    let mut sorted_idx: Vec<usize> = (0..phases.len()).collect();
+    sorted_idx.sort_by_key(|&i| (phases[i].range[0], phases[i].range[1], i));
+    for pair in sorted_idx.windows(2) {
+        let a = &phases[pair[0]];
+        let b = &phases[pair[1]];
+        if a.range[1].raw() >= b.range[0].raw() {
+            report.push_error_at(
+                "DSL_PHASE_OVERLAP",
+                format!("Фазы ситуации '{}' пересекаются", mech_id),
+                path_buf.clone(),
+                Some(pf.span.line),
+                Some(pf.span.column),
+                Some("Разделите диапазоны фаз без пересечения.".to_string()),
+            );
+        }
+    }
+    phases
 }
 
 fn parse_thresholds(
@@ -948,6 +1759,7 @@ fn parse_thresholds(
             min,
             max,
             modifier: get_string(b, "modifier"),
+            on_enter_event: get_string(b, "on_enter_event"),
         });
     }
 
@@ -1048,124 +1860,324 @@ fn parse_effects(
     report: &mut DiagnosticReport,
 ) -> Vec<DeclarativeEffect> {
     let mut effects = Vec::new();
-    let Some(ef) = find_field(action_fields, "effects") else {
-        return effects;
-    };
-    let DslValue::List(items) = &ef.value else {
-        return effects;
-    };
     let path_buf = path.map(Path::to_path_buf);
+    for key in ["effects", "effect"] {
+        if let Some(ef) = find_field(action_fields, key) {
+            parse_effect_container(
+                &ef.value,
+                ef.span,
+                &mut effects,
+                mech_id,
+                action_id,
+                &path_buf,
+                report,
+            );
+        }
+    }
+    effects
+}
 
-    for item in items {
-        let DslValue::Block(entries) = item else {
+fn parse_effect_container(
+    value: &DslValue,
+    span: Span,
+    effects: &mut Vec<DeclarativeEffect>,
+    mech_id: &str,
+    action_id: &str,
+    path_buf: &Option<PathBuf>,
+    report: &mut DiagnosticReport,
+) {
+    match value {
+        DslValue::List(items) => {
+            for item in items {
+                let DslValue::Block(entries) = item else {
+                    report.push_error_at(
+                        "DSL_TYPE_MISMATCH",
+                        format!(
+                            "Элемент эффектов действия '{}.{}' должен быть блоком {{ ... }}",
+                            mech_id, action_id
+                        ),
+                        path_buf.clone(),
+                        Some(span.line),
+                        Some(span.column),
+                        Some("Используйте [{ add_treasury = { amount = 10.0 } }].".to_string()),
+                    );
+                    continue;
+                };
+                parse_effect_entries(
+                    entries, effects, mech_id, action_id, path_buf, report,
+                );
+            }
+        }
+        DslValue::Block(entries) => {
+            parse_effect_entries(entries, effects, mech_id, action_id, path_buf, report);
+        }
+        _ => {
+            report.push_error_at(
+                "DSL_TYPE_MISMATCH",
+                format!(
+                    "Эффекты действия '{}.{}' должны быть блоком или списком блоков",
+                    mech_id, action_id
+                ),
+                path_buf.clone(),
+                Some(span.line),
+                Some(span.column),
+                Some("Используйте effect = { add_treasury = { amount = 10.0 } }.".to_string()),
+            );
+        }
+    }
+}
+
+fn parse_effect_entries(
+    entries: &[DslField],
+    effects: &mut Vec<DeclarativeEffect>,
+    mech_id: &str,
+    action_id: &str,
+    path_buf: &Option<PathBuf>,
+    report: &mut DiagnosticReport,
+) {
+    for entry in entries {
+        let DslValue::Block(params) = &entry.value else {
+            report.push_error_at(
+                "DSL_TYPE_MISMATCH",
+                format!(
+                    "Эффект '{}' в '{}.{}' должен быть блоком {{ ... }}",
+                    entry.key, mech_id, action_id
+                ),
+                path_buf.clone(),
+                Some(entry.span.line),
+                Some(entry.span.column),
+                Some("Используйте формат add_treasury = { amount = 10.0 }.".to_string()),
+            );
             continue;
         };
-        for entry in entries {
-            let DslValue::Block(params) = &entry.value else {
-                report.push_error_at(
-                    "DSL_TYPE_MISMATCH",
-                    format!(
-                        "Эффект '{}' в действии '{}.{}' должен быть блоком {{ ... }}",
-                        entry.key, mech_id, action_id
-                    ),
-                    path_buf.clone(),
-                    Some(entry.span.line),
-                    Some(entry.span.column),
-                    Some("Используйте формат add_treasury = { amount = 10.0 }.".to_string()),
-                );
-                continue;
-            };
-            match entry.key.as_str() {
-                "add_treasury" => {
-                    if let Some(amount) = get_fixed(params, "amount") {
-                        effects.push(DeclarativeEffect::AddTreasury { amount });
-                    } else {
-                        report.push_error_at(
-                            "DSL_MISSING_REQUIRED",
-                            format!(
-                                "Эффект add_treasury в '{}.{}' требует поле 'amount'",
-                                mech_id, action_id
-                            ),
-                            path_buf.clone(),
-                            Some(entry.span.line),
-                            Some(entry.span.column),
-                            Some("Добавьте amount = 25.0.".to_string()),
-                        );
-                    }
-                }
-                "add_mechanic_value" => {
-                    let target = get_string(params, "target");
-                    let amount = get_fixed(params, "amount");
-                    if let (Some(target), Some(amount)) = (target, amount) {
-                        effects.push(DeclarativeEffect::AddMechanicValue { target, amount });
-                    } else {
-                        report.push_error_at(
-                            "DSL_MISSING_REQUIRED",
-                            format!(
-                                "Эффект add_mechanic_value в '{}.{}' требует 'target' и 'amount'",
-                                mech_id, action_id
-                            ),
-                            path_buf.clone(),
-                            Some(entry.span.line),
-                            Some(entry.span.column),
-                            Some("Добавьте target = \"stability_gauge\" и amount = 10.0."
-                                .to_string()),
-                        );
-                    }
-                }
-                "add_modifier" => {
-                    let modifier = get_string(params, "modifier");
-                    let days = get_int(params, "days");
-                    if let (Some(modifier), Some(days)) = (modifier, days) {
-                        if days < 1 {
-                            report.push_error_at(
-                                "DSL_VALUE_OUT_OF_RANGE",
-                                format!(
-                                    "Эффект add_modifier в '{}.{}' требует days >= 1",
-                                    mech_id, action_id
-                                ),
-                                path_buf.clone(),
-                                Some(entry.span.line),
-                                Some(entry.span.column),
-                                Some("Укажите длительность >= 1 дня.".to_string()),
-                            );
-                        } else {
-                            effects.push(DeclarativeEffect::AddModifier { modifier, days });
-                        }
-                    } else {
-                        report.push_error_at(
-                            "DSL_MISSING_REQUIRED",
-                            format!(
-                                "Эффект add_modifier в '{}.{}' требует 'modifier' и 'days'",
-                                mech_id, action_id
-                            ),
-                            path_buf.clone(),
-                            Some(entry.span.line),
-                            Some(entry.span.column),
-                            Some("Добавьте modifier = \"mod_productivity\" и days = 180."
-                                .to_string()),
-                        );
-                    }
-                }
-                other => {
+        match entry.key.as_str() {
+            "add_treasury" => {
+                if let Some(amount) = get_fixed(params, "amount") {
+                    effects.push(DeclarativeEffect::AddTreasury { amount });
+                } else {
                     report.push_error_at(
-                        "DSL_UNKNOWN_EFFECT",
+                        "DSL_MISSING_REQUIRED",
                         format!(
-                            "Неизвестный эффект '{}' в '{}.{}'",
-                            other, mech_id, action_id
+                            "Эффект add_treasury в '{}.{}' требует поле 'amount'",
+                            mech_id, action_id
                         ),
                         path_buf.clone(),
                         Some(entry.span.line),
                         Some(entry.span.column),
-                        Some("Допустимы: add_treasury, add_mechanic_value, add_modifier."
-                            .to_string()),
+                        Some("Добавьте amount = 25.0.".to_string()),
                     );
                 }
             }
+            "add_mechanic_value" => {
+                let target = get_string(params, "target");
+                let amount = get_fixed(params, "amount");
+                if let (Some(target), Some(amount)) = (target, amount) {
+                    effects.push(DeclarativeEffect::AddMechanicValue { target, amount });
+                } else {
+                    report.push_error_at(
+                        "DSL_MISSING_REQUIRED",
+                        format!(
+                            "Эффект add_mechanic_value в '{}.{}' требует 'target' и 'amount'",
+                            mech_id, action_id
+                        ),
+                        path_buf.clone(),
+                        Some(entry.span.line),
+                        Some(entry.span.column),
+                        Some("Добавьте target = \"stability_gauge\" и amount = 10.0.".to_string()),
+                    );
+                }
+            }
+            "add_modifier" => {
+                let modifier = get_string(params, "modifier");
+                let days = get_int(params, "days");
+                if let (Some(modifier), Some(days)) = (modifier, days) {
+                    if days < 1 {
+                        report.push_error_at(
+                            "DSL_VALUE_OUT_OF_RANGE",
+                            format!(
+                                "Эффект add_modifier в '{}.{}' требует days >= 1",
+                                mech_id, action_id
+                            ),
+                            path_buf.clone(),
+                            Some(entry.span.line),
+                            Some(entry.span.column),
+                            Some("Укажите длительность >= 1 дня.".to_string()),
+                        );
+                    } else {
+                        effects.push(DeclarativeEffect::AddModifier { modifier, days });
+                    }
+                } else {
+                    report.push_error_at(
+                        "DSL_MISSING_REQUIRED",
+                        format!(
+                            "Эффект add_modifier в '{}.{}' требует 'modifier' и 'days'",
+                            mech_id, action_id
+                        ),
+                        path_buf.clone(),
+                        Some(entry.span.line),
+                        Some(entry.span.column),
+                        Some(
+                            "Добавьте modifier = \"mod_productivity\" и days = 180.".to_string(),
+                        ),
+                    );
+                }
+            }
+            "add_var" => {
+                let var = get_string(params, "var")
+                    .or_else(|| get_string(params, "key"))
+                    .or_else(|| get_string(params, "target"));
+                let amount = get_fixed(params, "amount")
+                    .or_else(|| get_fixed(params, "delta"));
+                if let (Some(var), Some(amount)) = (var, amount) {
+                    effects.push(DeclarativeEffect::AddVar { var, amount });
+                } else {
+                    report.push_error_at(
+                        "DSL_MISSING_REQUIRED",
+                        format!(
+                            "Эффект add_var в '{}.{}' требует 'var' и 'amount'",
+                            mech_id, action_id
+                        ),
+                        path_buf.clone(),
+                        Some(entry.span.line),
+                        Some(entry.span.column),
+                        Some("Добавьте var = \"scrap\" и amount = 1.0.".to_string()),
+                    );
+                }
+            }
+            "set_var" => {
+                let var = get_string(params, "var")
+                    .or_else(|| get_string(params, "key"))
+                    .or_else(|| get_string(params, "target"));
+                let value = get_fixed(params, "value");
+                if let (Some(var), Some(value)) = (var, value) {
+                    effects.push(DeclarativeEffect::SetVar { var, value });
+                } else {
+                    report.push_error_at(
+                        "DSL_MISSING_REQUIRED",
+                        format!(
+                            "Эффект set_var в '{}.{}' требует 'var' и 'value'",
+                            mech_id, action_id
+                        ),
+                        path_buf.clone(),
+                        Some(entry.span.line),
+                        Some(entry.span.column),
+                        Some("Добавьте var = \"scrap\" и value = 5.0.".to_string()),
+                    );
+                }
+            }
+            "add_pool" | "add_situation" => {
+                let target = get_string(params, "target");
+                let amount = get_fixed(params, "amount")
+                    .or_else(|| get_fixed(params, "delta"));
+                let is_pool = entry.key == "add_pool";
+                if let (Some(target), Some(amount)) = (target, amount) {
+                    if is_pool {
+                        effects.push(DeclarativeEffect::AddPool { target, amount });
+                    } else {
+                        effects.push(DeclarativeEffect::AddSituation { target, amount });
+                    }
+                } else {
+                    report.push_error_at(
+                        "DSL_MISSING_REQUIRED",
+                        format!(
+                            "Эффект {} в '{}.{}' требует 'target' и 'amount'",
+                            entry.key, mech_id, action_id
+                        ),
+                        path_buf.clone(),
+                        Some(entry.span.line),
+                        Some(entry.span.column),
+                        Some("Добавьте target = \"mechanic_id\" и amount = 5.0.".to_string()),
+                    );
+                }
+            }
+            "add_council" => {
+                let target = get_string(params, "target");
+                let has_influence = find_field(params, "influence").is_some();
+                let has_loyalty = find_field(params, "loyalty").is_some();
+                let influence = get_fixed(params, "influence");
+                let loyalty = get_fixed(params, "loyalty");
+                let values_ok = (!has_influence || influence.is_some())
+                    && (!has_loyalty || loyalty.is_some());
+                if let Some(target) = target
+                    && (has_influence || has_loyalty)
+                    && values_ok
+                {
+                    effects.push(DeclarativeEffect::AddCouncil {
+                        target,
+                        seat: get_string(params, "seat"),
+                        influence: influence.unwrap_or(Fixed64::ZERO),
+                        loyalty: loyalty.unwrap_or(Fixed64::ZERO),
+                    });
+                } else {
+                    report.push_error_at(
+                        "DSL_MISSING_REQUIRED",
+                        format!(
+                            "Эффект add_council в '{}.{}' требует 'target' и хотя бы одно из 'influence'/'loyalty'",
+                            mech_id, action_id
+                        ),
+                        path_buf.clone(),
+                        Some(entry.span.line),
+                        Some(entry.span.column),
+                        Some(
+                            "Добавьте target = \"council\" и influence = 1.0 (или loyalty = 1.0)."
+                                .to_string(),
+                        ),
+                    );
+                }
+            }
+            "add_council_influence" | "add_council_loyalty" => {
+                let target = get_string(params, "target");
+                let amount = get_fixed(params, "amount")
+                    .or_else(|| get_fixed(params, "delta"));
+                if let (Some(target), Some(amount)) = (target, amount) {
+                    let influence = if entry.key == "add_council_influence" {
+                        amount
+                    } else {
+                        Fixed64::ZERO
+                    };
+                    let loyalty = if entry.key == "add_council_loyalty" {
+                        amount
+                    } else {
+                        Fixed64::ZERO
+                    };
+                    effects.push(DeclarativeEffect::AddCouncil {
+                        target,
+                        seat: get_string(params, "seat"),
+                        influence,
+                        loyalty,
+                    });
+                } else {
+                    report.push_error_at(
+                        "DSL_MISSING_REQUIRED",
+                        format!(
+                            "Эффект {} в '{}.{}' требует 'target' и 'amount'",
+                            entry.key, mech_id, action_id
+                        ),
+                        path_buf.clone(),
+                        Some(entry.span.line),
+                        Some(entry.span.column),
+                        Some("Добавьте target = \"council\" и amount = 1.0.".to_string()),
+                    );
+                }
+            }
+            other => {
+                report.push_error_at(
+                    "DSL_UNKNOWN_EFFECT",
+                    format!(
+                        "Неизвестный эффект '{}' в '{}.{}'",
+                        other, mech_id, action_id
+                    ),
+                    path_buf.clone(),
+                    Some(entry.span.line),
+                    Some(entry.span.column),
+                    Some(
+                        "Допустимы: add_treasury, add_mechanic_value, add_modifier, add_var, set_var, add_pool, add_situation, add_council, add_council_influence, add_council_loyalty."
+                            .to_string(),
+                    ),
+                );
+            }
         }
     }
-
-    effects
 }
 
 fn validate_map_owner_links(
@@ -1328,109 +2340,112 @@ fn validate_cross_references(catalog: &CompiledCatalog, report: &mut DiagnosticR
             }
         }
 
-        let actions = match &mech.archetype {
+        match &mech.archetype {
             MechanicArchetype::Gauge {
                 thresholds,
                 actions,
                 ..
             } => {
                 for thr in thresholds {
-                    if let Some(mod_id) = &thr.modifier
-                        && !catalog.modifier_index.contains_key(mod_id)
-                    {
-                        report.push_error_at(
-                            "DSL_BROKEN_REF",
-                            format!(
-                                "mechanic '{}', threshold '{}': неизвестный модификатор '{}'",
-                                mech.id, thr.id, mod_id
-                            ),
-                            path.clone(),
-                            Some(mech.span.line),
-                            Some(mech.span.column),
-                            Some("Проверьте ID модификатора в common/modifiers/.".to_string()),
-                        );
-                    }
-                }
-                actions
-            }
-            MechanicArchetype::ButtonSet { actions } => actions,
-        };
-
-        for act in actions {
-            for cost_key in act.cost.keys() {
-                if cost_key != "treasury" && !catalog.good_index.contains_key(cost_key) {
-                    report.push_error_at(
-                        "DSL_BROKEN_REF",
-                        format!(
-                            "mechanic '{}.{}': cost ссылается на неизвестный ресурс '{}'",
-                            mech.id, act.id, cost_key
-                        ),
-                        path.clone(),
-                        Some(mech.span.line),
-                        Some(mech.span.column),
-                        Some("Допустим builtin 'treasury' или существующий товар из common/goods/."
-                            .to_string()),
+                    validate_optional_modifier(
+                        catalog,
+                        &thr.modifier,
+                        &mech.id,
+                        &format!("threshold '{}'", thr.id),
+                        &path,
+                        mech.span,
+                        report,
+                    );
+                    validate_optional_event(
+                        catalog,
+                        &thr.on_enter_event,
+                        &mech.id,
+                        &format!("threshold '{}'", thr.id),
+                        &path,
+                        mech.span,
+                        report,
                     );
                 }
+                for act in actions {
+                    validate_action_refs(catalog, &mech.id, act, &path, mech.span, report);
+                }
             }
-
-            for eff in &act.effects {
-                match eff {
-                    DeclarativeEffect::AddTreasury { .. } => {}
-                    DeclarativeEffect::AddMechanicValue { target, .. } => {
-                        match catalog.mechanic_index.get(target) {
-                            Some(&idx) => {
-                                if let Some(target_mech) = catalog.mechanics.get(idx as usize)
-                                    && !matches!(
-                                        target_mech.archetype,
-                                        MechanicArchetype::Gauge { .. }
-                                    )
-                                {
-                                    report.push_error_at(
-                                        "DSL_BROKEN_REF",
-                                        format!(
-                                            "mechanic '{}.{}': add_mechanic_value требует gauge, но '{}' не является gauge",
-                                            mech.id, act.id, target
-                                        ),
-                                        path.clone(),
-                                        Some(mech.span.line),
-                                        Some(mech.span.column),
-                                        Some("Укажите механику с archetype = \"gauge\"."
-                                            .to_string()),
-                                    );
-                                }
-                            }
-                            None => {
-                                report.push_error_at(
-                                    "DSL_BROKEN_REF",
-                                    format!(
-                                        "mechanic '{}.{}': add_mechanic_value ссылается на неизвестную механику '{}'",
-                                        mech.id, act.id, target
-                                    ),
-                                    path.clone(),
-                                    Some(mech.span.line),
-                                    Some(mech.span.column),
-                                    Some("Проверьте ID механики в common/mechanics/.".to_string()),
-                                );
-                            }
-                        }
-                    }
-                    DeclarativeEffect::AddModifier { modifier, .. } => {
-                        if !catalog.modifier_index.contains_key(modifier) {
-                            report.push_error_at(
-                                "DSL_BROKEN_REF",
-                                format!(
-                                    "mechanic '{}.{}': add_modifier ссылается на неизвестный модификатор '{}'",
-                                    mech.id, act.id, modifier
-                                ),
-                                path.clone(),
-                                Some(mech.span.line),
-                                Some(mech.span.column),
-                                Some("Проверьте ID модификатора в common/modifiers/.".to_string()),
-                            );
-                        }
+            MechanicArchetype::Pool { actions, .. }
+            | MechanicArchetype::ButtonSet { actions } => {
+                for act in actions {
+                    validate_action_refs(catalog, &mech.id, act, &path, mech.span, report);
+                }
+            }
+            MechanicArchetype::Council { seats, actions, .. } => {
+                for seat in seats {
+                    validate_optional_modifier(
+                        catalog,
+                        &seat.high_loyalty_modifier,
+                        &mech.id,
+                        &format!("seat '{}' high_loyalty", seat.id),
+                        &path,
+                        mech.span,
+                        report,
+                    );
+                    validate_optional_modifier(
+                        catalog,
+                        &seat.low_loyalty_modifier,
+                        &mech.id,
+                        &format!("seat '{}' low_loyalty", seat.id),
+                        &path,
+                        mech.span,
+                        report,
+                    );
+                    for act in &seat.actions {
+                        validate_action_refs(catalog, &mech.id, act, &path, mech.span, report);
                     }
                 }
+                for act in actions {
+                    validate_action_refs(catalog, &mech.id, act, &path, mech.span, report);
+                }
+            }
+            MechanicArchetype::Situation {
+                phases, actions, ..
+            } => {
+                for (idx, phase) in phases.iter().enumerate() {
+                    validate_optional_modifier(
+                        catalog,
+                        &phase.modifier,
+                        &mech.id,
+                        &format!("phase #{}", idx),
+                        &path,
+                        mech.span,
+                        report,
+                    );
+                    validate_optional_event(
+                        catalog,
+                        &phase.on_enter_event,
+                        &mech.id,
+                        &format!("phase #{}", idx),
+                        &path,
+                        mech.span,
+                        report,
+                    );
+                }
+                for act in actions {
+                    validate_action_refs(catalog, &mech.id, act, &path, mech.span, report);
+                }
+            }
+        }
+    }
+
+    for event in &catalog.events {
+        let path = Some(PathBuf::from(&event.source_path));
+        for opt in &event.options {
+            for eff in &opt.effects {
+                validate_effect_refs(
+                    catalog,
+                    &format!("event '{}.{}'", event.id, opt.id),
+                    eff,
+                    &path,
+                    event.span,
+                    report,
+                );
             }
         }
     }
@@ -1456,6 +2471,269 @@ fn validate_cross_references(catalog: &CompiledCatalog, report: &mut DiagnosticR
                         Some("Проверьте ID товара в common/goods/.".to_string()),
                     );
                 }
+            }
+        }
+    }
+}
+
+fn validate_optional_modifier(
+    catalog: &CompiledCatalog,
+    modifier: &Option<String>,
+    mech_id: &str,
+    what: &str,
+    path: &Option<PathBuf>,
+    span: Span,
+    report: &mut DiagnosticReport,
+) {
+    if let Some(mod_id) = modifier
+        && !catalog.modifier_index.contains_key(mod_id)
+    {
+        report.push_error_at(
+            "DSL_BROKEN_REF",
+            format!(
+                "mechanic '{}', {}: неизвестный модификатор '{}'",
+                mech_id, what, mod_id
+            ),
+            path.clone(),
+            Some(span.line),
+            Some(span.column),
+            Some("Проверьте ID модификатора в common/modifiers/.".to_string()),
+        );
+    }
+}
+
+fn validate_optional_event(
+    catalog: &CompiledCatalog,
+    event: &Option<String>,
+    mech_id: &str,
+    what: &str,
+    path: &Option<PathBuf>,
+    span: Span,
+    report: &mut DiagnosticReport,
+) {
+    if let Some(ev_id) = event
+        && !catalog.event_index.contains_key(ev_id)
+    {
+        report.push_error_at(
+            "DSL_BROKEN_REF",
+            format!(
+                "mechanic '{}', {}: неизвестное событие '{}'",
+                mech_id, what, ev_id
+            ),
+            path.clone(),
+            Some(span.line),
+            Some(span.column),
+            Some("Проверьте ID события в events/*.dsl.".to_string()),
+        );
+    }
+}
+
+fn validate_action_refs(
+    catalog: &CompiledCatalog,
+    mech_id: &str,
+    act: &MechanicActionDef,
+    path: &Option<PathBuf>,
+    span: Span,
+    report: &mut DiagnosticReport,
+) {
+    for cost_key in act.cost.keys() {
+        if cost_key != "treasury"
+            && cost_key != "pool"
+            && !catalog.good_index.contains_key(cost_key)
+        {
+            report.push_error_at(
+                "DSL_BROKEN_REF",
+                format!(
+                    "mechanic '{}.{}': cost ссылается на неизвестный ресурс '{}'",
+                    mech_id, act.id, cost_key
+                ),
+                path.clone(),
+                Some(span.line),
+                Some(span.column),
+                Some(
+                    "Допустимы builtin 'treasury'/'pool' или существующий товар из common/goods/."
+                        .to_string(),
+                ),
+            );
+        }
+    }
+    let label = format!("mechanic '{}.{}'", mech_id, act.id);
+    for eff in &act.effects {
+        validate_effect_refs(catalog, &label, eff, path, span, report);
+    }
+}
+
+fn validate_effect_refs(
+    catalog: &CompiledCatalog,
+    context: &str,
+    effect: &DeclarativeEffect,
+    path: &Option<PathBuf>,
+    span: Span,
+    report: &mut DiagnosticReport,
+) {
+    let push_error = |report: &mut DiagnosticReport, message: String, hint: &str| {
+        report.push_error_at(
+            "DSL_BROKEN_REF",
+            message,
+            path.clone(),
+            Some(span.line),
+            Some(span.column),
+            Some(hint.to_string()),
+        );
+    };
+    match effect {
+        DeclarativeEffect::AddTreasury { .. } => {}
+        DeclarativeEffect::AddMechanicValue { target, .. } => {
+            match catalog
+                .mechanic_index
+                .get(target)
+                .and_then(|&idx| catalog.mechanics.get(idx as usize))
+            {
+                Some(target_mech) => {
+                    if !matches!(
+                        target_mech.archetype,
+                        MechanicArchetype::Gauge { .. }
+                            | MechanicArchetype::Pool { .. }
+                            | MechanicArchetype::Situation { .. }
+                    ) {
+                        push_error(
+                            report,
+                            format!(
+                                "{}: add_mechanic_value требует gauge/pool/situation, а '{}' не поддерживается",
+                                context, target
+                            ),
+                            "Укажите механику с archetype gauge, pool или situation.",
+                        );
+                    }
+                }
+                None => push_error(
+                    report,
+                    format!(
+                        "{}: add_mechanic_value ссылается на неизвестную механику '{}'",
+                        context, target
+                    ),
+                    "Проверьте ID механики в common/mechanics/.",
+                ),
+            }
+        }
+        DeclarativeEffect::AddModifier { modifier, .. } => {
+            if !catalog.modifier_index.contains_key(modifier) {
+                push_error(
+                    report,
+                    format!(
+                        "{}: add_modifier ссылается на неизвестный модификатор '{}'",
+                        context, modifier
+                    ),
+                    "Проверьте ID модификатора в common/modifiers/.",
+                );
+            }
+        }
+        DeclarativeEffect::AddVar { var, .. } | DeclarativeEffect::SetVar { var, .. } => {
+            if !catalog.dynamic_var_index.contains_key(var) {
+                push_error(
+                    report,
+                    format!(
+                        "{}: эффект переменной ссылается на неизвестную dynamic_var '{}'",
+                        context, var
+                    ),
+                    "Объявите переменную в dynamic_vars { ... } или dynamic_var \"id\" { ... }.",
+                );
+            }
+        }
+        DeclarativeEffect::AddPool { target, .. } => {
+            match catalog
+                .mechanic_index
+                .get(target)
+                .and_then(|&idx| catalog.mechanics.get(idx as usize))
+            {
+                Some(target_mech)
+                    if matches!(target_mech.archetype, MechanicArchetype::Pool { .. }) => {}
+                Some(_) => push_error(
+                    report,
+                    format!(
+                        "{}: add_pool требует механику archetype = \"pool\", но '{}' ею не является",
+                        context, target
+                    ),
+                    "Укажите ID механики с archetype = \"pool\".",
+                ),
+                None => push_error(
+                    report,
+                    format!(
+                        "{}: add_pool ссылается на неизвестную механику '{}'",
+                        context, target
+                    ),
+                    "Проверьте ID механики в common/mechanics/.",
+                ),
+            }
+        }
+        DeclarativeEffect::AddSituation { target, .. } => {
+            match catalog
+                .mechanic_index
+                .get(target)
+                .and_then(|&idx| catalog.mechanics.get(idx as usize))
+            {
+                Some(target_mech)
+                    if matches!(
+                        target_mech.archetype,
+                        MechanicArchetype::Situation { .. }
+                    ) => {}
+                Some(_) => push_error(
+                    report,
+                    format!(
+                        "{}: add_situation требует механику archetype = \"situation\", но '{}' ею не является",
+                        context, target
+                    ),
+                    "Укажите ID механики с archetype = \"situation\".",
+                ),
+                None => push_error(
+                    report,
+                    format!(
+                        "{}: add_situation ссылается на неизвестную механику '{}'",
+                        context, target
+                    ),
+                    "Проверьте ID механики в common/mechanics/.",
+                ),
+            }
+        }
+        DeclarativeEffect::AddCouncil { target, seat, .. } => {
+            match catalog
+                .mechanic_index
+                .get(target)
+                .and_then(|&idx| catalog.mechanics.get(idx as usize))
+            {
+                Some(target_mech) => {
+                    if let MechanicArchetype::Council { seats, .. } = &target_mech.archetype {
+                        if let Some(seat_id) = seat
+                            && !seats.iter().any(|s| &s.id == seat_id)
+                        {
+                            push_error(
+                                report,
+                                format!(
+                                    "{}: add_council ссылается на неизвестное место '{}' в совете '{}'",
+                                    context, seat_id, target
+                                ),
+                                "Проверьте id места в seats[] совета.",
+                            );
+                        }
+                    } else {
+                        push_error(
+                            report,
+                            format!(
+                                "{}: add_council требует механику archetype = \"council\", но '{}' ею не является",
+                                context, target
+                            ),
+                            "Укажите ID механики с archetype = \"council\".",
+                        );
+                    }
+                }
+                None => push_error(
+                    report,
+                    format!(
+                        "{}: add_council ссылается на неизвестную механику '{}'",
+                        context, target
+                    ),
+                    "Проверьте ID механики в common/mechanics/.",
+                ),
             }
         }
     }
@@ -1593,22 +2871,63 @@ fn hash_actions(h: &mut Xxh3, actions: &[MechanicActionDef]) {
         hash_fixed_map(h, &a.cost);
         h.update(&(a.effects.len() as u64).to_le_bytes());
         for eff in &a.effects {
-            match eff {
-                DeclarativeEffect::AddTreasury { amount } => {
-                    h.update(&[1]);
-                    h.update(&amount.raw().to_le_bytes());
-                }
-                DeclarativeEffect::AddMechanicValue { target, amount } => {
-                    h.update(&[2]);
-                    hash_str(h, target);
-                    h.update(&amount.raw().to_le_bytes());
-                }
-                DeclarativeEffect::AddModifier { modifier, days } => {
-                    h.update(&[3]);
-                    hash_str(h, modifier);
-                    h.update(&days.to_le_bytes());
-                }
+            hash_declarative_effect(h, eff);
+        }
+    }
+}
+
+fn hash_declarative_effect(h: &mut Xxh3, eff: &DeclarativeEffect) {
+    match eff {
+        DeclarativeEffect::AddTreasury { amount } => {
+            h.update(&[1]);
+            h.update(&amount.raw().to_le_bytes());
+        }
+        DeclarativeEffect::AddMechanicValue { target, amount } => {
+            h.update(&[2]);
+            hash_str(h, target);
+            h.update(&amount.raw().to_le_bytes());
+        }
+        DeclarativeEffect::AddModifier { modifier, days } => {
+            h.update(&[3]);
+            hash_str(h, modifier);
+            h.update(&days.to_le_bytes());
+        }
+        DeclarativeEffect::AddVar { var, amount } => {
+            h.update(&[4]);
+            hash_str(h, var);
+            h.update(&amount.raw().to_le_bytes());
+        }
+        DeclarativeEffect::SetVar { var, value } => {
+            h.update(&[5]);
+            hash_str(h, var);
+            h.update(&value.raw().to_le_bytes());
+        }
+        DeclarativeEffect::AddPool { target, amount } => {
+            h.update(&[6]);
+            hash_str(h, target);
+            h.update(&amount.raw().to_le_bytes());
+        }
+        DeclarativeEffect::AddSituation { target, amount } => {
+            h.update(&[7]);
+            hash_str(h, target);
+            h.update(&amount.raw().to_le_bytes());
+        }
+        DeclarativeEffect::AddCouncil {
+            target,
+            seat,
+            influence,
+            loyalty,
+        } => {
+            h.update(&[8]);
+            hash_str(h, target);
+            if let Some(seat) = seat {
+                h.update(&[1]);
+                hash_str(h, seat);
+            } else {
+                h.update(&[0]);
             }
+            h.update(&influence.raw().to_le_bytes());
+            h.update(&loyalty.raw().to_le_bytes());
         }
     }
 }
@@ -1708,11 +3027,92 @@ fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryChecksums {
                     } else {
                         h_mech.update(&[0]);
                     }
+                    if let Some(ev_id) = &t.on_enter_event {
+                        h_mech.update(&[1]);
+                        hash_str(&mut h_mech, ev_id);
+                    } else {
+                        h_mech.update(&[0]);
+                    }
                 }
                 hash_actions(&mut h_mech, actions);
             }
-            MechanicArchetype::ButtonSet { actions } => {
+            MechanicArchetype::Pool { min, max, initial, monthly_income, actions } => {
+                    h_mech.update(&[3]);
+                    for v in [min, max, initial, monthly_income] { h_mech.update(&v.raw().to_le_bytes()); }
+                    hash_actions(&mut h_mech, actions);
+                }
+                MechanicArchetype::ButtonSet { actions } => {
                 h_mech.update(&[2]);
+                hash_actions(&mut h_mech, actions);
+            }
+            MechanicArchetype::Council {
+                seats,
+                initial_influence,
+                initial_loyalty,
+                actions,
+            } => {
+                h_mech.update(&[4]);
+                h_mech.update(&initial_influence.raw().to_le_bytes());
+                h_mech.update(&initial_loyalty.raw().to_le_bytes());
+                h_mech.update(&(seats.len() as u64).to_le_bytes());
+                for seat in seats {
+                    hash_str(&mut h_mech, &seat.id);
+                    hash_str(&mut h_mech, &seat.name_ru);
+                    h_mech.update(&seat.initial_influence.raw().to_le_bytes());
+                    h_mech.update(&seat.initial_loyalty.raw().to_le_bytes());
+                    for opt in [&seat.high_loyalty_modifier, &seat.low_loyalty_modifier] {
+                        if let Some(m) = opt {
+                            h_mech.update(&[1]);
+                            hash_str(&mut h_mech, m);
+                        } else {
+                            h_mech.update(&[0]);
+                        }
+                    }
+                    h_mech.update(&seat.high_loyalty_threshold.raw().to_le_bytes());
+                    h_mech.update(&seat.low_loyalty_threshold.raw().to_le_bytes());
+                    hash_actions(&mut h_mech, &seat.actions);
+                }
+                hash_actions(&mut h_mech, actions);
+            }
+            MechanicArchetype::Situation {
+                min,
+                max,
+                initial,
+                monthly_drift,
+                phases,
+                actions,
+                auto_complete,
+                auto_complete_at,
+            } => {
+                h_mech.update(&[5]);
+                for v in [min, max, initial, monthly_drift] {
+                    h_mech.update(&v.raw().to_le_bytes());
+                }
+                h_mech.update(&(phases.len() as u64).to_le_bytes());
+                for phase in phases {
+                    h_mech.update(&phase.range[0].raw().to_le_bytes());
+                    h_mech.update(&phase.range[1].raw().to_le_bytes());
+                    hash_str(&mut h_mech, &phase.name_ru);
+                    if let Some(m) = &phase.modifier {
+                        h_mech.update(&[1]);
+                        hash_str(&mut h_mech, m);
+                    } else {
+                        h_mech.update(&[0]);
+                    }
+                    if let Some(ev) = &phase.on_enter_event {
+                        h_mech.update(&[1]);
+                        hash_str(&mut h_mech, ev);
+                    } else {
+                        h_mech.update(&[0]);
+                    }
+                }
+                h_mech.update(&[u8::from(*auto_complete)]);
+                if let Some(at) = auto_complete_at {
+                    h_mech.update(&[1]);
+                    h_mech.update(&at.raw().to_le_bytes());
+                } else {
+                    h_mech.update(&[0]);
+                }
                 hash_actions(&mut h_mech, actions);
             }
         }
@@ -1731,6 +3131,29 @@ fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryChecksums {
         h_bld.update(&b.max_level.to_le_bytes());
     }
 
+    let mut h_dv = Xxh3::new();
+    for v in &catalog.dynamic_vars {
+        hash_str(&mut h_dv, &v.id);
+        hash_str(&mut h_dv, &v.scope);
+        h_dv.update(&v.default_value.raw().to_le_bytes());
+    }
+
+    let mut h_ev = Xxh3::new();
+    for e in &catalog.events {
+        hash_str(&mut h_ev, &e.id);
+        hash_str(&mut h_ev, &e.title_ru);
+        hash_str(&mut h_ev, &e.desc_ru);
+        h_ev.update(&(e.options.len() as u64).to_le_bytes());
+        for o in &e.options {
+            hash_str(&mut h_ev, &o.id);
+            hash_str(&mut h_ev, &o.label_ru);
+            h_ev.update(&(o.effects.len() as u64).to_le_bytes());
+            for eff in &o.effects {
+                hash_declarative_effect(&mut h_ev, eff);
+            }
+        }
+    }
+
     CategoryChecksums {
         defines: h_def.digest(),
         countries: h_cnt.digest(),
@@ -1739,6 +3162,8 @@ fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryChecksums {
         modifiers: h_mod.digest(),
         mechanics: h_mech.digest(),
         buildings: h_bld.digest(),
+        events: h_ev.digest(),
+        dynamic_vars: h_dv.digest(),
     }
 }
 
@@ -1751,5 +3176,7 @@ fn compute_catalog_revision(c: &CategoryChecksums) -> CatalogRevision {
     h.update(&c.modifiers.to_le_bytes());
     h.update(&c.mechanics.to_le_bytes());
     h.update(&c.buildings.to_le_bytes());
+    h.update(&c.events.to_le_bytes());
+    h.update(&c.dynamic_vars.to_le_bytes());
     CatalogRevision(h.digest())
 }

@@ -69,6 +69,8 @@ pub struct LayoutBoundsReport {
     pub outliner: UiRect,
     pub map_controls: UiRect,
     pub province_card: Option<UiRect>,
+    /// Прямоугольник модального окна ожидающего события (если событие есть в очереди).
+    pub event_modal: Option<UiRect>,
 }
 
 /// Внутренние UI-команды, обрабатываемые самим `GameUiEngine` (вкладки, поповеры).
@@ -93,7 +95,7 @@ pub struct GameUiEngine {
     pub outliner_collapsed: bool,
     pub drawer_anim_t: f32,
 
-    last_layout_key: (u64, u32, u32, u32, Option<UiDrawerTab>, bool, bool, u32),
+    last_layout_key: (u64, u32, u32, u32, Option<UiDrawerTab>, bool, bool, u32, bool),
     cached_bounds: Option<LayoutBoundsReport>,
     taffy: TaffyTree<()>,
 }
@@ -109,7 +111,7 @@ impl GameUiEngine {
             country_picker_open: false,
             outliner_collapsed: false,
             drawer_anim_t: 0.0,
-            last_layout_key: (u64::MAX, 0, 0, 0, None, false, false, 0),
+            last_layout_key: (u64::MAX, 0, 0, 0, None, false, false, 0, false),
             cached_bounds: None,
             taffy: TaffyTree::new(),
         }
@@ -151,6 +153,7 @@ impl GameUiEngine {
             self.outliner_collapsed,
             snap.selected_province.is_some(),
             anim_q,
+            snap.pending_event.is_some(),
         );
         if self.last_layout_key == key
             && let Some(b) = &self.cached_bounds
@@ -282,6 +285,25 @@ impl GameUiEngine {
             Some(UiRect::new(px, s.viewport_h - ch - s.px(14.0), cw, ch))
         });
 
+        let event_modal = snap.pending_event.as_ref().map(|ev| {
+            let modal_w = s.px(430.0).min(s.viewport_w - s.px(24.0)).max(s.px(260.0));
+            let btn_h = s.px(30.0);
+            let option_count = ev.options.len().max(1) as f32;
+            let desc_h = self
+                .text
+                .measure(&ev.desc_ru, FontRole::Ui, s.px(12.0), modal_w - s.px(28.0))
+                .1
+                .max(s.px(16.0));
+            let modal_h = (s.px(46.0) + desc_h + s.px(14.0) + option_count * (btn_h + s.px(6.0)))
+                .min(s.viewport_h - s.px(20.0));
+            UiRect::new(
+                ((s.viewport_w - modal_w) * 0.5).max(s.px(8.0)),
+                ((s.viewport_h - modal_h) * 0.5).max(s.px(8.0)),
+                modal_w,
+                modal_h,
+            )
+        });
+
         let report = LayoutBoundsReport {
             top_bar,
             alerts,
@@ -290,6 +312,7 @@ impl GameUiEngine {
             outliner,
             map_controls,
             province_card,
+            event_modal,
         };
         self.cached_bounds = Some(report.clone());
         report
@@ -400,6 +423,18 @@ impl GameUiEngine {
                     primitives: main_prims,
                 },
             );
+        }
+
+        // Модальное окно ожидающего события — отдельным батчем поверх карты и всего HUD.
+        if let Some(ev) = &snap.pending_event {
+            let mut modal_prims = Vec::new();
+            self.draw_event_modal(&mut modal_prims, snap, ev, bounds.event_modal);
+            if !modal_prims.is_empty() {
+                batches.push(UiDrawBatch {
+                    scissor: None,
+                    primitives: modal_prims,
+                });
+            }
         }
 
         self.input.end_frame();
@@ -1244,6 +1279,104 @@ impl GameUiEngine {
                         y = self.emit_decree_card(&mut inner_prims, x, y, w, snap.country_id, d);
                     }
                 }
+
+                // Накопленные спецресурсы Pool.
+                for (pi, p) in snap.pools.iter().enumerate() {
+                    let ph = s.px(56.0);
+                    let pr = UiRect::new(x, y, w, ph);
+                    inner_prims.push(UiPrimitive::sdf_panel(pr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                    self.text.emit_text(&mut inner_prims, &p.name_ru, UiRect::new(pr.x + s.px(10.0), pr.y + s.px(8.0), w * 0.6, 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                    self.text.emit_text(&mut inner_prims, &format!("{} / {} (+{}/м)", format_clean(p.value_raw), format_clean(p.max_raw), format_clean(p.monthly_income_raw)), UiRect::new(pr.x + pr.w - s.px(160.0), pr.y + s.px(8.0), s.px(152.0), 0.0), (FontRole::Mono, s.px(12.0)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+
+                    let span = (p.max_raw - p.min_raw).max(1) as f32;
+                    let frac = ((p.value_raw - p.min_raw) as f32 / span).clamp(0.0, 1.0);
+                    let bar = UiRect::new(pr.x + s.px(10.0), pr.y + s.px(32.0), pr.w - s.px(20.0), s.px(12.0));
+                    inner_prims.push(UiPrimitive::sdf_panel(bar, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(1.0), false, 0.0));
+                    if frac > 0.01 {
+                        inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(bar.x + 1.0, bar.y + 1.0, (bar.w - 2.0) * frac, bar.h - 2.0), turq, turq, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+                    }
+                    self.input.hit_regions.push(HitRegion {
+                        id: format!("pool_{pi}"),
+                        rect: pr,
+                        action: None,
+                        tooltip: Some(TooltipTarget::Pool(pi)),
+                        scroll_container_id: None,
+                        slider_country_id: None,
+                    });
+                    y += ph + s.px(8.0);
+                    for d in &p.actions {
+                        y = self.emit_decree_card(&mut inner_prims, x, y, w, snap.country_id, d);
+                    }
+                }
+
+                // Советы фракций Council.
+                for (ci, c) in snap.councils.iter().enumerate() {
+                    let ch = s.px(38.0 + c.seats.len() as f32 * 30.0);
+                    let cr = UiRect::new(x, y, w, ch);
+                    inner_prims.push(UiPrimitive::sdf_panel(cr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                    self.text.emit_text(&mut inner_prims, &c.name_ru, UiRect::new(cr.x + s.px(10.0), cr.y + s.px(7.0), w - s.px(20.0), 0.0), (FontRole::Display, s.px(14.0)), ivory, false);
+                    for (si, seat) in c.seats.iter().enumerate() {
+                        let sy = cr.y + s.px(30.0 + si as f32 * 30.0);
+                        let seat_rect = UiRect::new(cr.x + s.px(6.0), sy, w - s.px(12.0), s.px(28.0));
+                        let loy_frac = ((seat.loyalty_raw as f32) / 10_000.0).clamp(0.0, 1.0);
+                        let loy_col = if loy_frac >= 0.7 { jade } else if loy_frac <= 0.3 { ruby } else { sec };
+                        self.text.emit_text(&mut inner_prims, &seat.name_ru, UiRect::new(seat_rect.x + s.px(6.0), seat_rect.y + s.px(5.0), w * 0.45, 0.0), (FontRole::Ui, s.px(12.0)), ivory, false);
+                        self.text.emit_text(&mut inner_prims, &format!("Влияние {}  •  Лояльность {}", format_clean(seat.influence_raw), format_clean(seat.loyalty_raw)), UiRect::new(seat_rect.x + s.px(6.0) + w * 0.32, seat_rect.y + s.px(6.0), w * 0.5, 0.0), (FontRole::Mono, s.px(11.0)), loy_col, false);
+                        self.input.hit_regions.push(HitRegion {
+                            id: format!("council_{ci}_seat_{si}"),
+                            rect: seat_rect,
+                            action: None,
+                            tooltip: Some(TooltipTarget::CouncilSeat { council: ci, seat: si }),
+                            scroll_container_id: None,
+                            slider_country_id: None,
+                        });
+                    }
+                    y += ch + s.px(8.0);
+                    for d in &c.actions {
+                        y = self.emit_decree_card(&mut inner_prims, x, y, w, snap.country_id, d);
+                    }
+                }
+
+                // Многофазные кризисы Situation.
+                for (si, sit) in snap.situations.iter().enumerate() {
+                    let sh = s.px(64.0);
+                    let sr = UiRect::new(x, y, w, sh);
+                    inner_prims.push(UiPrimitive::sdf_panel(sr, ColorRgba::from_rgba8(18, 24, 30, 220), ColorRgba::from_rgba8(14, 19, 24, 220), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), false, 0.0));
+                    let phase_txt = sit.phase_name.as_deref().unwrap_or("—");
+                    let title_col = if sit.active { ivory } else { sec };
+                    self.text.emit_text(&mut inner_prims, &format!("{} — {phase_txt}", sit.name_ru), UiRect::new(sr.x + s.px(10.0), sr.y + s.px(7.0), w * 0.7, 0.0), (FontRole::Display, s.px(13.5)), title_col, false);
+                    let status = if sit.active { format!("{} ({}/м)", format_clean(sit.value_raw), format_signed_clean(sit.drift_raw)) } else { "Завершено".to_string() };
+                    self.text.emit_text(&mut inner_prims, &status, UiRect::new(sr.x + sr.w - s.px(150.0), sr.y + s.px(7.0), s.px(142.0), 0.0), (FontRole::Mono, s.px(11.5)), ColorRgba::from_rgba8(223, 194, 134, 255), false);
+
+                    let span = (sit.max_raw - sit.min_raw).max(1) as f32;
+                    let frac = ((sit.value_raw - sit.min_raw) as f32 / span).clamp(0.0, 1.0);
+                    let bar = UiRect::new(sr.x + s.px(10.0), sr.y + s.px(30.0), sr.w - s.px(20.0), s.px(12.0));
+                    inner_prims.push(UiPrimitive::sdf_panel(bar, ColorRgba::from_rgba8(10, 14, 18, 255), ColorRgba::from_rgba8(10, 14, 18, 255), bronze, s.stroke_px(1.0)).with_style(s.px(1.0), false, 0.0));
+                    if frac > 0.01 {
+                        inner_prims.push(UiPrimitive::sdf_panel(UiRect::new(bar.x + 1.0, bar.y + 1.0, (bar.w - 2.0) * frac, bar.h - 2.0), ruby, ruby, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+                    }
+                    // Деления фаз на полосе прогресса.
+                    for phase in &sit.phases {
+                        if phase.is_active {
+                            continue;
+                        }
+                        let px_frac = ((phase.min_raw - sit.min_raw) as f32 / span).clamp(0.0, 1.0);
+                        let tick = UiRect::new(bar.x + bar.w * px_frac, bar.y - s.px(2.0), s.stroke_px(1.0), bar.h + s.px(4.0));
+                        inner_prims.push(UiPrimitive::sdf_panel(tick, sec, sec, ColorRgba::TRANSPARENT, 0.0).with_style(0.0, false, 0.0));
+                    }
+                    self.input.hit_regions.push(HitRegion {
+                        id: format!("situation_{si}"),
+                        rect: sr,
+                        action: None,
+                        tooltip: Some(TooltipTarget::Situation(si)),
+                        scroll_container_id: None,
+                        slider_country_id: None,
+                    });
+                    y += sh + s.px(8.0);
+                    for d in &sit.actions {
+                        y = self.emit_decree_card(&mut inner_prims, x, y, w, snap.country_id, d);
+                    }
+                }
                 if !snap.decrees.is_empty() {
                     inner_prims.push(UiPrimitive::slice_3h(UiRect::new(x, y, w, s.px(14.0)), "gfx/ui/frames/divider_ornate.png".to_string(), 0.14, 0.09, ColorRgba::WHITE));
                     y += s.px(18.0);
@@ -1639,6 +1772,104 @@ impl GameUiEngine {
         }
     }
 
+    /// Компактное модальное окно ожидающего события: заголовок, описание и кнопки вариантов.
+    /// Всегда вписывается в вьюпорт (`1280x720` включительно) и закрывается после выбора.
+    fn draw_event_modal(
+        &mut self,
+        out: &mut Vec<UiPrimitive>,
+        snap: &UiSnapshot,
+        ev: &crate::snapshot::UiPendingEvent,
+        modal_rect: Option<UiRect>,
+    ) {
+        let s = self.scale;
+        let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
+        let sec = self.style_color("text_secondary", ColorRgba::from_rgba8(169, 164, 151, 255));
+
+        // Затемнение фона под модальным окном (перехватывает клики по карте).
+        let veil = UiRect::new(0.0, 0.0, s.viewport_w, s.viewport_h);
+        out.push(
+            UiPrimitive::sdf_panel(
+                veil,
+                ColorRgba::from_rgba8(6, 9, 12, 170),
+                ColorRgba::from_rgba8(6, 9, 12, 170),
+                ColorRgba::TRANSPARENT,
+                0.0,
+            )
+            .with_style(0.0, false, 0.0),
+        );
+        self.input.blocking_rects.push(veil);
+
+        // Геометрия считается в `compute_bounds`, чтобы отрисовка и отчёт совпадали.
+        let mr = modal_rect.unwrap_or_else(|| {
+            UiRect::new(
+                ((s.viewport_w - s.px(430.0)) * 0.5).max(s.px(8.0)),
+                s.px(8.0),
+                s.px(430.0).min(s.viewport_w - s.px(24.0)),
+                s.viewport_h - s.px(20.0),
+            )
+        });
+        let btn_h = s.px(30.0);
+        // Текст описания переносится по ширине, поэтому высоту считаем по фактической мере.
+        let desc_h = self
+            .text
+            .measure(&ev.desc_ru, FontRole::Ui, s.px(12.0), mr.w - s.px(28.0))
+            .1
+            .max(s.px(16.0));
+
+        self.emit_panel(out, mr, true);
+        self.input.blocking_rects.push(mr);
+        let hdr = UiRect::new(mr.x + s.px(8.0), mr.y + s.px(6.0), mr.w - s.px(16.0), s.px(34.0));
+        self.emit_header(out, hdr, &ev.title_ru, 15.0);
+        out.push(UiPrimitive::slice_3h(
+            UiRect::new(mr.x + s.px(10.0), hdr.y + hdr.h - s.px(2.0), mr.w - s.px(20.0), s.px(12.0)),
+            "gfx/ui/frames/divider_ornate.png".to_string(),
+            0.14,
+            0.09,
+            ColorRgba::WHITE,
+        ));
+
+        self.text.emit_text(
+            out,
+            &ev.desc_ru,
+            UiRect::new(mr.x + s.px(14.0), hdr.y + hdr.h + s.px(6.0), mr.w - s.px(28.0), desc_h),
+            (FontRole::Ui, s.px(12.0)),
+            sec,
+            false,
+        );
+
+        let mut by = hdr.y + hdr.h + s.px(10.0) + desc_h;
+        for (oi, label) in ev.options.iter().enumerate() {
+            let br = UiRect::new(mr.x + s.px(14.0), by, mr.w - s.px(28.0), btn_h);
+            self.emit_button(
+                out,
+                &format!("event_option_{oi}"),
+                br,
+                (label, 12.0),
+                (true, false),
+                (
+                    Some(UiAction::ResolveEvent {
+                        country_id: snap.country_id,
+                        event_id: ev.event_id,
+                        option_idx: oi as u16,
+                    }),
+                    Some(TooltipTarget::PendingEvent),
+                ),
+            );
+            by += btn_h + s.px(6.0);
+        }
+        // Рамка поверх кнопок, чтобы окно читалось как единый фолиант.
+        out.push(
+            UiPrimitive::sdf_panel(
+                UiRect::new(mr.x, mr.y, mr.w, mr.h),
+                ColorRgba::TRANSPARENT,
+                ColorRgba::TRANSPARENT,
+                bronze,
+                s.stroke_px(1.0),
+            )
+            .with_style(s.px(2.0), false, 0.0),
+        );
+    }
+
     fn draw_tooltip(&mut self, out: &mut Vec<UiPrimitive>, snap: &UiSnapshot) {
         let Some(target) = self.input.active_tooltip.clone() else { return };
         let s = self.scale;
@@ -1691,6 +1922,47 @@ impl GameUiEngine {
                 let Some(d) = snap.decrees.get(idx) else { return };
                 title = d.label_ru.clone();
                 lines.push(("Статус".to_string(), if d.can_trigger { "Готово".to_string() } else { d.disabled_reason.clone().unwrap_or_default() }, gold));
+            }
+            TooltipTarget::Pool(idx) => {
+                let Some(p) = snap.pools.get(idx) else { return };
+                title = p.name_ru.clone();
+                lines.push(("Запас".to_string(), format!("{} / {}", format_clean(p.value_raw), format_clean(p.max_raw)), gold));
+                lines.push(("Начисление/м".to_string(), format_signed_clean(p.monthly_income_raw), jade));
+                lines.push(("Действий".to_string(), format!("{}", p.actions.len()), ivory));
+            }
+            TooltipTarget::CouncilSeat { council, seat } => {
+                let Some(c) = snap.councils.get(council) else { return };
+                let Some(st) = c.seats.get(seat) else { return };
+                title = st.name_ru.clone();
+                lines.push(("Совет".to_string(), c.name_ru.clone(), ivory));
+                lines.push(("Влияние".to_string(), format_clean(st.influence_raw), gold));
+                let loyalty_col = if st.loyalty_raw >= 7_000 { jade } else if st.loyalty_raw <= 3_000 { ruby } else { ivory };
+                lines.push(("Лояльность".to_string(), format_clean(st.loyalty_raw), loyalty_col));
+                if let Some(m) = &st.active_modifier_name {
+                    lines.push(("Модификатор".to_string(), m.clone(), gold));
+                }
+            }
+            TooltipTarget::Situation(idx) => {
+                let Some(sit) = snap.situations.get(idx) else { return };
+                title = sit.name_ru.clone();
+                lines.push(("Статус".to_string(), if sit.active { "Идёт".to_string() } else { "Завершено".to_string() }, if sit.active { ruby } else { jade }));
+                lines.push(("Прогресс".to_string(), format!("{} / {}", format_clean(sit.value_raw), format_clean(sit.max_raw)), gold));
+                lines.push(("Дрейф/м".to_string(), format_signed_clean(sit.drift_raw), if sit.drift_raw >= 0 { ruby } else { jade }));
+                if let Some(p) = &sit.phase_name {
+                    lines.push(("Фаза".to_string(), p.clone(), ivory));
+                }
+                if let Some(m) = &sit.modifier_name {
+                    lines.push(("Модификатор".to_string(), m.clone(), gold));
+                }
+                for phase in &sit.phases {
+                    let prefix = if phase.is_active { "▶ " } else { "" };
+                    lines.push((format!("{prefix}{}", phase.name_ru), format!("{}..{}", format_clean(phase.min_raw), format_clean(phase.max_raw)), if phase.is_active { gold } else { ivory }));
+                }
+            }
+            TooltipTarget::PendingEvent => {
+                let Some(ev) = &snap.pending_event else { return };
+                title = ev.title_ru.clone();
+                lines.push(("Решение".to_string(), "Выберите вариант ответа".to_string(), gold));
             }
             TooltipTarget::Simple(t, d) => {
                 title = t;

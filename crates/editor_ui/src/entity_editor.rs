@@ -273,7 +273,7 @@ impl EntityFormState {
                             s.thresholds = thresholds.iter().map(threshold_to_form).collect();
                             s.actions = actions.iter().map(action_to_form).collect();
                         }
-                        MechanicArchetype::ButtonSet { actions } => {
+                        MechanicArchetype::Pool { actions, .. } | MechanicArchetype::ButtonSet { actions } => {
                             s.strings
                                 .insert("archetype".to_string(), "button_set".to_string());
                             s.strings.insert("min".to_string(), "0.0".to_string());
@@ -282,6 +282,17 @@ impl EntityFormState {
                             s.strings
                                 .insert("monthly_drift".to_string(), "0.0".to_string());
                             s.actions = actions.iter().map(action_to_form).collect();
+                        }
+                        MechanicArchetype::Council { .. }
+                        | MechanicArchetype::Situation { .. } => {
+                            s.strings
+                                .insert("archetype".to_string(), "button_set".to_string());
+                            s.strings.insert("min".to_string(), "0.0".to_string());
+                            s.strings.insert("max".to_string(), "100.0".to_string());
+                            s.strings.insert("initial".to_string(), "50.0".to_string());
+                            s.strings
+                                .insert("monthly_drift".to_string(), "0.0".to_string());
+                            s.actions = m.archetype.actions().iter().map(action_to_form).collect();
                         }
                     }
                 }
@@ -1307,6 +1318,46 @@ fn action_to_form(a: &MechanicActionDef) -> ActionForm {
                     amount: "0.0".to_string(),
                     days: days.to_string(),
                 },
+                DeclarativeEffect::AddVar { var, amount } => EffectForm {
+                    kind: "add_var".to_string(),
+                    target: var.clone(),
+                    modifier: String::new(),
+                    amount: format_fixed64(*amount),
+                    days: "180".to_string(),
+                },
+                DeclarativeEffect::SetVar { var, value } => EffectForm {
+                    kind: "set_var".to_string(),
+                    target: var.clone(),
+                    modifier: String::new(),
+                    amount: format_fixed64(*value),
+                    days: "180".to_string(),
+                },
+                DeclarativeEffect::AddPool { target, amount } => EffectForm {
+                    kind: "add_pool".to_string(),
+                    target: target.clone(),
+                    modifier: String::new(),
+                    amount: format_fixed64(*amount),
+                    days: "180".to_string(),
+                },
+                DeclarativeEffect::AddSituation { target, amount } => EffectForm {
+                    kind: "add_situation".to_string(),
+                    target: target.clone(),
+                    modifier: String::new(),
+                    amount: format_fixed64(*amount),
+                    days: "180".to_string(),
+                },
+                DeclarativeEffect::AddCouncil {
+                    target,
+                    seat,
+                    influence,
+                    loyalty,
+                } => EffectForm {
+                    kind: "add_council".to_string(),
+                    target: target.clone(),
+                    modifier: seat.clone().unwrap_or_default(),
+                    amount: format_fixed64(*influence),
+                    days: loyalty.raw().to_string(),
+                },
             })
             .collect(),
     }
@@ -1459,10 +1510,7 @@ fn find_incoming_references(kind: EntityKind, id: &str, catalog: &CompiledCatalo
                 }
             }
             for m in &catalog.mechanics {
-                let acts = match &m.archetype {
-                    MechanicArchetype::Gauge { actions, .. } => actions,
-                    MechanicArchetype::ButtonSet { actions } => actions,
-                };
+                let acts = m.archetype.actions();
                 if acts.iter().any(|a| a.cost.contains_key(id)) {
                     refs.push(format!("mechanic:{}", m.id));
                 }
@@ -1487,12 +1535,16 @@ fn find_incoming_references(kind: EntityKind, id: &str, catalog: &CompiledCatalo
                     MechanicArchetype::Gauge { thresholds, .. } => {
                         thresholds.iter().any(|t| t.modifier.as_deref() == Some(id))
                     }
-                    MechanicArchetype::ButtonSet { .. } => false,
+                    MechanicArchetype::Pool { .. } | MechanicArchetype::ButtonSet { .. } => false,
+                    MechanicArchetype::Council { seats, .. } => seats.iter().any(|s| {
+                        s.high_loyalty_modifier.as_deref() == Some(id)
+                            || s.low_loyalty_modifier.as_deref() == Some(id)
+                    }),
+                    MechanicArchetype::Situation { phases, .. } => {
+                        phases.iter().any(|p| p.modifier.as_deref() == Some(id))
+                    }
                 };
-                let acts = match &m.archetype {
-                    MechanicArchetype::Gauge { actions, .. } => actions,
-                    MechanicArchetype::ButtonSet { actions } => actions,
-                };
+                let acts = m.archetype.actions();
                 let hit_act = acts.iter().any(|a| {
                     a.effects.iter().any(|e| {
                         matches!(e, DeclarativeEffect::AddModifier { modifier, .. } if modifier == id)
@@ -1512,10 +1564,7 @@ fn find_incoming_references(kind: EntityKind, id: &str, catalog: &CompiledCatalo
         }
         EntityKind::Mechanic => {
             for m in &catalog.mechanics {
-                let acts = match &m.archetype {
-                    MechanicArchetype::Gauge { actions, .. } => actions,
-                    MechanicArchetype::ButtonSet { actions } => actions,
-                };
+                let acts = m.archetype.actions();
                 if acts.iter().any(|a| {
                     a.effects.iter().any(|e| {
                         matches!(e, DeclarativeEffect::AddMechanicValue { target, .. } if target == id)

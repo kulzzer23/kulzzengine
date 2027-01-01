@@ -648,6 +648,22 @@ impl EngineSession {
                 let ok = treasury_raw >= a_rule.treasury_cost.raw();
                 cost_parts.push((format!("казна {}", game_ui::format_clean(a_rule.treasury_cost.raw())), ok));
             }
+            if a_rule.pool_cost.raw() > 0 {
+                let avail = self
+                    .world
+                    .mechanics
+                    .pool_value(cid_u16, mech_id)
+                    .map(|v| v.raw())
+                    .unwrap_or(0);
+                let ok = avail >= a_rule.pool_cost.raw();
+                if !ok {
+                    can_trigger = false;
+                }
+                cost_parts.push((
+                    format!("резерв {}", game_ui::format_clean(a_rule.pool_cost.raw())),
+                    ok,
+                ));
+            }
             for &(gid, g_cost) in &a_rule.good_costs {
                 let gi_opt = self.world.rules.good_index(gid);
                 let have = gi_opt.map(|gi| self.world.mechanics.good_amount(cid, gi).raw()).unwrap_or(0);
@@ -690,6 +706,49 @@ impl EngineSession {
                             positive: Some(true),
                         });
                     }
+                    vfs_parser::DeclarativeEffect::AddVar { var, amount } => {
+                        let r = amount.raw();
+                        effects.push(game_ui::UiEffectLine {
+                            text_ru: format!("Переменная {var}: {}", game_ui::format_signed_clean(r)),
+                            positive: Some(r >= 0),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::SetVar { var, value } => {
+                        effects.push(game_ui::UiEffectLine {
+                            text_ru: format!("Переменная {var} = {}", game_ui::format_clean(value.raw())),
+                            positive: Some(true),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddPool { target, amount } => {
+                        let r = amount.raw();
+                        effects.push(game_ui::UiEffectLine {
+                            text_ru: format!("Пул {target}: {}", game_ui::format_signed_clean(r)),
+                            positive: Some(r >= 0),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddSituation { target, amount } => {
+                        let r = amount.raw();
+                        effects.push(game_ui::UiEffectLine {
+                            text_ru: format!("Ситуация {target}: {}", game_ui::format_signed_clean(r)),
+                            positive: Some(r >= 0),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddCouncil {
+                        target,
+                        seat,
+                        influence,
+                        loyalty,
+                    } => {
+                        let seat_txt = seat.as_deref().unwrap_or("все места");
+                        effects.push(game_ui::UiEffectLine {
+                            text_ru: format!(
+                                "Совет {target} ({seat_txt}): влияние {}, лояльность {}",
+                                game_ui::format_signed_clean(influence.raw()),
+                                game_ui::format_signed_clean(loyalty.raw())
+                            ),
+                            positive: Some(influence.raw() >= 0 && loyalty.raw() >= 0),
+                        });
+                    }
                 }
             }
             game_ui::UiDecree {
@@ -706,6 +765,9 @@ impl EngineSession {
         };
 
         let mut gauges = Vec::new();
+        let mut pools = Vec::new();
+        let mut councils = Vec::new();
+        let mut situations = Vec::new();
         let mut decrees = Vec::new();
         let mut active_modifiers = Vec::new();
         if cid < self.world.country_treasuries.len() {
@@ -771,6 +833,159 @@ impl EngineSession {
                             if let Some(ar) = mech_rule.actions().get(ai) {
                                 decrees.push(build_decree(m_idx, mech_id, ai, ad, ar));
                             }
+                        }
+                    }
+                    (
+                        MechanicArchetype::Pool {
+                            min,
+                            max,
+                            monthly_income,
+                            actions,
+                            ..
+                        },
+                        MechanicKindRule::Pool { .. },
+                    ) => {
+                        if let Some(p_idx) = self.world.mechanics.pool_index(cid_u16, mech_id) {
+                            let ps = self.world.mechanics.pools[p_idx];
+                            let act_snaps = actions
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(ai, ad)| Some(build_decree(m_idx, mech_id, ai, ad, mech_rule.actions().get(ai)?)))
+                                .collect();
+                            pools.push(game_ui::UiPool {
+                                mechanic_id: m_idx as u16,
+                                name_ru: mech_def.name_ru.clone(),
+                                value_raw: ps.value.raw(),
+                                min_raw: min.raw(),
+                                max_raw: max.raw(),
+                                monthly_income_raw: monthly_income.raw(),
+                                actions: act_snaps,
+                            });
+                        }
+                    }
+                    (
+                        MechanicArchetype::Council { seats, actions, .. },
+                        MechanicKindRule::Council { .. },
+                    ) => {
+                        let mut seat_snaps = Vec::with_capacity(seats.len());
+                        for (seat_idx, seat_def) in seats.iter().enumerate() {
+                            let Some(state_idx) = self
+                                .world
+                                .mechanics
+                                .council_seat_index(cid_u16, mech_id, seat_idx as u16)
+                            else {
+                                continue;
+                            };
+                            let seat_state = self.world.mechanics.council_seats[state_idx];
+                            // Пассивный модификатор места выбирается по тем же порогам, что и в симуляции.
+                            let active_mod_id =
+                                if seat_state.loyalty.raw() >= seat_def.high_loyalty_threshold.raw() {
+                                    seat_def.high_loyalty_modifier.as_ref()
+                                } else if seat_state.loyalty.raw()
+                                    <= seat_def.low_loyalty_threshold.raw()
+                                {
+                                    seat_def.low_loyalty_modifier.as_ref()
+                                } else {
+                                    None
+                                };
+                            let active_modifier_name = active_mod_id
+                                .and_then(|mid| {
+                                    self.catalog.modifiers.iter().find(|m| m.id == *mid)
+                                })
+                                .map(|m| m.name_ru.clone());
+                            if let Some(mid) = active_mod_id
+                                && let Some(m_def) =
+                                    self.catalog.modifiers.iter().find(|m| m.id == *mid)
+                            {
+                                active_modifiers.push(game_ui::UiModifier {
+                                    name_ru: m_def.name_ru.clone(),
+                                    source_ru: format!(
+                                        "Совет «{}» · {}",
+                                        mech_def.name_ru, seat_def.name_ru
+                                    ),
+                                    days_remaining: None,
+                                    effects: modifier_effects_list_plain(&m_def.effects),
+                                });
+                            }
+                            seat_snaps.push(game_ui::UiCouncilSeat {
+                                name_ru: seat_def.name_ru.clone(),
+                                influence_raw: seat_state.influence.raw(),
+                                loyalty_raw: seat_state.loyalty.raw(),
+                                active_modifier_name,
+                                actions: Vec::new(),
+                            });
+                        }
+                        let act_snaps = actions
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(ai, ad)| Some(build_decree(m_idx, mech_id, ai, ad, mech_rule.actions().get(ai)?)))
+                            .collect();
+                        councils.push(game_ui::UiCouncil {
+                            mechanic_id: m_idx as u16,
+                            name_ru: mech_def.name_ru.clone(),
+                            seats: seat_snaps,
+                            actions: act_snaps,
+                        });
+                    }
+                    (
+                        MechanicArchetype::Situation {
+                            min,
+                            max,
+                            monthly_drift,
+                            phases,
+                            actions,
+                            ..
+                        },
+                        MechanicKindRule::Situation { .. },
+                    ) => {
+                        if let Some(s_idx) = self.world.mechanics.situation_index(cid_u16, mech_id) {
+                            let ss = self.world.mechanics.situations[s_idx];
+                            let api = ss.active_phase_idx.map(|i| i as usize);
+                            let phase_name = api
+                                .and_then(|i| phases.get(i))
+                                .map(|p| p.name_ru.clone());
+                            let modifier_name = api
+                                .and_then(|i| phases.get(i))
+                                .and_then(|p| p.modifier.as_ref())
+                                .and_then(|mid| {
+                                    self.catalog.modifiers.iter().find(|m| m.id == *mid)
+                                })
+                                .map(|m| m.name_ru.clone());
+                            let phase_snaps = phases
+                                .iter()
+                                .enumerate()
+                                .map(|(pi, p)| game_ui::UiSituationPhase {
+                                    name_ru: p.name_ru.clone(),
+                                    min_raw: p.range[0].raw(),
+                                    max_raw: p.range[1].raw(),
+                                    is_active: ss.active && api == Some(pi),
+                                    modifier_name: p.modifier.as_ref().and_then(|mid| {
+                                        self.catalog
+                                            .modifiers
+                                            .iter()
+                                            .find(|m| m.id == *mid)
+                                            .map(|m| m.name_ru.clone())
+                                    }),
+                                })
+                                .collect();
+                            let act_snaps = actions
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(ai, ad)| Some(build_decree(m_idx, mech_id, ai, ad, mech_rule.actions().get(ai)?)))
+                                .collect();
+                            situations.push(game_ui::UiSituation {
+                                mechanic_id: m_idx as u16,
+                                name_ru: mech_def.name_ru.clone(),
+                                value_raw: ss.value.raw(),
+                                min_raw: min.raw(),
+                                max_raw: max.raw(),
+                                drift_raw: monthly_drift.raw(),
+                                active: ss.active,
+                                phase_name,
+                                modifier_name,
+                                phases: phase_snaps,
+                                actions: act_snaps,
+                            });
                         }
                     }
                     _ => {}
@@ -849,8 +1064,38 @@ impl EngineSession {
             })
             .collect();
 
+        // Первое неразрешённое событие державы из `pending_events` (сортировка по дню и ID).
+        let pending_event = self
+            .world
+            .mechanics
+            .pending_events
+            .iter()
+            .filter(|pe| pe.country_id == cid_u16)
+            .min_by_key(|pe| (pe.triggered_day, pe.event_id.0))
+            .and_then(|pe| {
+                let rule = self.world.rules.event_rule(pe.event_id)?;
+                Some(game_ui::UiPendingEvent {
+                    event_id: pe.event_id.0,
+                    title_ru: rule.title.clone(),
+                    desc_ru: rule.desc.clone(),
+                    options: rule.options.iter().map(|o| o.label.clone()).collect(),
+                })
+            });
+
         // Алерты.
         let mut alerts = Vec::new();
+        if let Some(ev) = &pending_event {
+            alerts.push(game_ui::UiAlert {
+                kind: game_ui::UiAlertKind::GaugeThreshold,
+                severity: game_ui::UiAlertSeverity::Critical,
+                title: "Требуется решение".to_string(),
+                detail: ev.title_ru.clone(),
+                count: 1,
+                icon_path: "gfx/ui/icons/seal.png".to_string(),
+                target_tab: Some(game_ui::UiDrawerTab::Mechanics),
+                focus_province: None,
+            });
+        }
         let ready_count = gauges.iter().flat_map(|g| g.actions.iter()).chain(decrees.iter()).filter(|a| a.can_trigger).count();
         if ready_count > 0 {
             alerts.push(game_ui::UiAlert {
@@ -1030,8 +1275,12 @@ impl EngineSession {
             goods,
             max_pinned_goods: 6,
             gauges,
+            pools,
+            councils,
+            situations,
             decrees,
             active_modifiers,
+            pending_event,
             pop_strata,
             provinces,
             countries,
@@ -1076,13 +1325,30 @@ impl EngineSession {
                             .catalog
                             .mechanics
                             .get(mechanic_id as usize)
-                            .and_then(|m| match &m.archetype {
-                                MechanicArchetype::Gauge { actions, .. } => actions.get(action_idx as usize),
-                                MechanicArchetype::ButtonSet { actions } => actions.get(action_idx as usize),
-                            })
+                            .and_then(|m| m.archetype.actions().get(action_idx as usize))
                             .map(|a| a.name_ru.as_str())
                             .unwrap_or("указ");
                         self.push_game_ui_journal(format!("Применено: {label}"));
+                    }
+                }
+                game_ui::UiAction::ResolveEvent { country_id, event_id, option_idx } => {
+                    let cmd = Command::ResolveEvent { country_id, event_id, option_idx };
+                    if let Ok(CommandOutcome::Applied) = self.world.apply_command(&cmd) {
+                        self.province_dirty = true;
+                        let title = self
+                            .world
+                            .rules
+                            .event_rule(core_sim::EventId(event_id))
+                            .map(|e| e.title.clone())
+                            .unwrap_or_else(|| format!("событие #{event_id}"));
+                        let option = self
+                            .world
+                            .rules
+                            .event_rule(core_sim::EventId(event_id))
+                            .and_then(|e| e.options.get(option_idx as usize))
+                            .map(|o| o.label.clone())
+                            .unwrap_or_default();
+                        self.push_game_ui_journal(format!("Решение «{title}»: {option}"));
                     }
                 }
                 game_ui::UiAction::BuildBuilding { country_id, province_id, building_id } => {
@@ -1358,10 +1624,7 @@ impl EngineSession {
                     });
                 }
 
-                let action_defs = match &mech_def.archetype {
-                    MechanicArchetype::Gauge { actions, .. } => actions,
-                    MechanicArchetype::ButtonSet { actions } => actions,
-                };
+                let action_defs = mech_def.archetype.actions();
                 for (a_idx, a_def) in action_defs.iter().enumerate() {
                     let Some(a_rule) = mech_rule.actions().get(a_idx) else {
                         continue;
@@ -1614,10 +1877,7 @@ impl EngineSession {
                         .catalog
                         .mechanics
                         .get(mechanic_id as usize)
-                        .and_then(|m| match &m.archetype {
-                            MechanicArchetype::Gauge { actions, .. } => actions.get(action_idx as usize),
-                            MechanicArchetype::ButtonSet { actions } => actions.get(action_idx as usize),
-                        })
+                        .and_then(|m| m.archetype.actions().get(action_idx as usize))
                         .map(|a| a.name_ru.as_str())
                         .unwrap_or("действие");
                     let msg = format!("Применено: {label}");
@@ -2011,6 +2271,58 @@ impl EngineSession {
                         effects.push(PlayerEffectLine {
                             text_ru: format!("Модификатор «{mod_ru}» на {} дн.", days.abs()),
                             positive: Some(true),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddVar { var, amount } => {
+                        let raw = amount.raw();
+                        let sign = if raw >= 0 { "+" } else { "-" };
+                        effects.push(PlayerEffectLine {
+                            text_ru: format!("Переменная {var}: {}{}", sign, format_clean_raw(raw.abs())),
+                            positive: Some(raw >= 0),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::SetVar { var, value } => {
+                        effects.push(PlayerEffectLine {
+                            text_ru: format!("Переменная {var} = {}", format_clean_raw(value.raw())),
+                            positive: Some(true),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddPool { target, amount } => {
+                        let raw = amount.raw();
+                        let sign = if raw >= 0 { "+" } else { "-" };
+                        effects.push(PlayerEffectLine {
+                            text_ru: format!("Пул {target}: {}{}", sign, format_clean_raw(raw.abs())),
+                            positive: Some(raw >= 0),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddSituation { target, amount } => {
+                        let raw = amount.raw();
+                        let sign = if raw >= 0 { "+" } else { "-" };
+                        effects.push(PlayerEffectLine {
+                            text_ru: format!("Ситуация {target}: {}{}", sign, format_clean_raw(raw.abs())),
+                            positive: Some(raw >= 0),
+                        });
+                    }
+                    vfs_parser::DeclarativeEffect::AddCouncil {
+                        target,
+                        seat,
+                        influence,
+                        loyalty,
+                    } => {
+                        let seat_txt = seat.as_deref().unwrap_or("все места");
+                        let inf = influence.raw();
+                        let loy = loyalty.raw();
+                        let sign_inf = if inf >= 0 { "+" } else { "-" };
+                        let sign_loy = if loy >= 0 { "+" } else { "-" };
+                        effects.push(PlayerEffectLine {
+                            text_ru: format!(
+                                "Совет {target} ({seat_txt}): влияние {}{}, лояльность {}{}",
+                                sign_inf,
+                                format_clean_raw(inf.abs()),
+                                sign_loy,
+                                format_clean_raw(loy.abs())
+                            ),
+                            positive: Some(inf >= 0 && loy >= 0),
                         });
                     }
                 }
@@ -3934,6 +4246,100 @@ mod tests {
             Err(rep) => rep,
         };
         assert!(err.has_errors());
+    }
+
+    #[test]
+    fn pool_council_situation_and_event_reach_game_ui_snapshot() {
+        let root = workspace_root();
+        let mut session = EngineSession::load_from_project_dir(&root)
+            .expect("workspace project.toml should load cleanly");
+        session.player_country_id = 1;
+
+        let snap = session.game_ui_snapshot().clone();
+        assert!(
+            !snap.pools.is_empty(),
+            "Pool «Резерв векселей» must reach UiSnapshot"
+        );
+        assert_eq!(snap.pools[0].name_ru, "Резерв векселей");
+        assert_eq!(snap.pools[0].monthly_income_raw, 25_000);
+        assert_eq!(snap.pools[0].value_raw, 180_000);
+        assert!(!snap.pools[0].actions.is_empty());
+        assert_eq!(snap.pools[0].actions[0].label_ru, "Учесть векселя");
+
+        assert!(
+            !snap.councils.is_empty(),
+            "Council «Коллегия шлюзов» must reach UiSnapshot"
+        );
+        assert_eq!(snap.councils[0].name_ru, "Коллегия шлюзов");
+        assert_eq!(snap.councils[0].seats.len(), 4);
+
+        assert!(
+            !snap.situations.is_empty(),
+            "Situation «Огонь и сажа» must reach UiSnapshot"
+        );
+        let sit = &snap.situations[0];
+        assert_eq!(sit.name_ru, "Огонь и сажа");
+        assert!(sit.active);
+        assert_eq!(sit.phases.len(), 3);
+        assert_eq!(sit.drift_raw, 120_000);
+
+        // Дрейф +12/мес приводит к входу во 2-ю фазу и постановке события soot_crisis.1.
+        let soot_rule = session
+            .catalog
+            .mechanic_index
+            .get("mech_soot_crisis")
+            .copied()
+            .expect("soot crisis mechanic");
+        let mut months = 0;
+        while session.world.mechanics.pending_events.is_empty() && months < 12 {
+            for _ in 0..30 {
+                session.world.step_day();
+            }
+            months += 1;
+        }
+        assert!(
+            !session.world.mechanics.pending_events.is_empty(),
+            "soot crisis must enqueue an event within 12 months"
+        );
+        assert!(session.world.mechanics.situations.iter().any(|s| {
+            s.mechanic_id.0 == soot_rule && s.active_phase_idx == Some(1)
+        }));
+
+        // Событие обязано попасть в снимок как модальное окно с вариантами ответа.
+        let snap = session.game_ui_snapshot().clone();
+        let ev = snap
+            .pending_event
+            .as_ref()
+            .expect("pending event must surface in UiSnapshot");
+        assert_eq!(ev.title_ru, "Дым над шлюзами");
+        assert_eq!(ev.options.len(), 2);
+        assert_eq!(ev.options[0], "Заплатить гильдии");
+
+        // Выбор варианта разрешает событие через Command::ResolveEvent и очищает очередь.
+        let treasury_before = session.world.country_treasuries[1].raw();
+        let event_id = ev.event_id;
+        let (_, _) = session.apply_game_ui_actions(vec![game_ui::UiAction::ResolveEvent {
+            country_id: 1,
+            event_id,
+            option_idx: 0,
+        }]);
+        assert!(
+            session
+                .world
+                .mechanics
+                .pending_events
+                .iter()
+                .all(|pe| pe.country_id != 1 || pe.event_id.0 != event_id),
+            "resolved event must leave country 1's pending queue"
+        );
+        assert_eq!(
+            session.world.country_treasuries[1].raw(),
+            treasury_before - 250_000,
+            "option 0 must sink 25 treasury via EconLedger"
+        );
+        assert_eq!(session.world.ledger.last_mismatch, None);
+        let snap = session.game_ui_snapshot().clone();
+        assert!(snap.pending_event.is_none(), "modal must close after choice");
     }
 
     #[test]

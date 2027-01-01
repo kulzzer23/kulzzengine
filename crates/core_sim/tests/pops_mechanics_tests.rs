@@ -81,11 +81,13 @@ fn test_rules() -> SimRules {
                         min: Fixed64::ZERO,
                         max: Fixed64::from_int(29),
                         modifier: Some(ModifierId(0)),
+                        on_enter_event: None,
                     },
                     GaugeThresholdRule {
                         min: Fixed64::from_int(70),
                         max: Fixed64::from_int(100),
                         modifier: Some(ModifierId(1)),
+                        on_enter_event: None,
                     },
                 ],
                 actions: Vec::new(),
@@ -102,6 +104,7 @@ fn test_rules() -> SimRules {
                     MechanicActionRule {
                         cooldown_days: 10,
                         treasury_cost: Fixed64::from_int(5),
+                        pool_cost: Fixed64::ZERO,
                         good_costs: vec![(GoodId(1), Fixed64::from_int(2))],
                         effects: vec![
                             EffectRule::AddTreasury {
@@ -121,6 +124,7 @@ fn test_rules() -> SimRules {
                     MechanicActionRule {
                         cooldown_days: 5,
                         treasury_cost: Fixed64::ZERO,
+                        pool_cost: Fixed64::ZERO,
                         good_costs: Vec::new(),
                         effects: vec![EffectRule::AddMechanicValue {
                             target: MechanicId(99),
@@ -131,6 +135,7 @@ fn test_rules() -> SimRules {
                     MechanicActionRule {
                         cooldown_days: 5,
                         treasury_cost: Fixed64::from_int(99_999),
+                        pool_cost: Fixed64::ZERO,
                         good_costs: Vec::new(),
                         effects: Vec::new(),
                     },
@@ -152,6 +157,8 @@ fn test_rules() -> SimRules {
         modifiers,
         mechanics,
         buildings: Vec::new(),
+        dynamic_vars: Vec::new(),
+        events: Vec::new(),
     }
 }
 

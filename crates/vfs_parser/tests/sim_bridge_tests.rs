@@ -33,7 +33,9 @@ fn build_sim_rules_base_project_and_smoke_12_months() {
     assert_eq!(rules.goods.len(), 3);
     assert_eq!(rules.pop_types.len(), 3);
     assert_eq!(rules.modifiers.len(), 3);
-    assert_eq!(rules.mechanics.len(), 2);
+    assert_eq!(rules.mechanics.len(), 5);
+    assert_eq!(rules.events.len(), 2);
+    assert_eq!(rules.dynamic_vars.len(), 2);
 
     // Deterministic hash
     let mut r2 = DiagnosticReport::new();

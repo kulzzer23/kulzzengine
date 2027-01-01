@@ -28,6 +28,12 @@ pub enum Command {
         mechanic_id: u16,
         action_idx: u16,
     },
+    /// Разрешает ожидающее событие из очереди державы, применяя выбранный вариант.
+    ResolveEvent {
+        country_id: u16,
+        event_id: u16,
+        option_idx: u16,
+    },
     /// Строит (если нет) или улучшает на 1 уровень здание в провинции.
     BuildOrUpgradeBuilding {
         country_id: u16,
@@ -79,6 +85,9 @@ pub enum CommandError {
     Econ(EconError),
     InvalidMechanic,
     InvalidAction,
+    InvalidEvent,
+    EventNotPending,
+    InvalidEventOption,
     MechanicNotEnabled,
     ActionOnCooldown,
     InsufficientFunds,
@@ -104,6 +113,9 @@ impl fmt::Display for CommandError {
             Self::Econ(err) => write!(f, "ledger error: {}", err),
             Self::InvalidMechanic => write!(f, "mechanic id not found"),
             Self::InvalidAction => write!(f, "mechanic action index out of bounds"),
+            Self::InvalidEvent => write!(f, "event id not found"),
+            Self::EventNotPending => write!(f, "event is not pending for this country"),
+            Self::InvalidEventOption => write!(f, "event option index out of bounds"),
             Self::MechanicNotEnabled => write!(f, "mechanic is not enabled for this country"),
             Self::ActionOnCooldown => write!(f, "mechanic action is on cooldown"),
             Self::InsufficientFunds => write!(f, "insufficient treasury funds for action"),

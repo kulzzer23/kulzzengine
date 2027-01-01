@@ -4,16 +4,18 @@
 
 use crate::catalog::{
     CompiledCatalog, DeclarativeEffect, EnabledFor, GaugeThresholdDef, MechanicActionDef,
-    MechanicArchetype,
+    MechanicArchetype, SituationPhaseDef,
 };
 use crate::diagnostics::DiagnosticReport;
 use crate::dsl::parse_fixed64;
 use crate::map_data::LoadedMap;
 use core_sim::{
-    BuildingId, BuildingRule, DEFAULT_MODIFIER_DURATION_DAYS, EconError, EconLedger, EffectRule,
+    ALL_COUNCIL_SEATS, BuildingId, BuildingRule, CouncilSeatRule, DEFAULT_MODIFIER_DURATION_DAYS,
+    DynamicVarRule, EconError, EconLedger, EffectRule, EventId, EventOptionRule, EventRule,
     Fixed64, GaugeThresholdRule, GoodId, GoodRule, MechanicActionRule, MechanicId,
     MechanicKindRule, MechanicRule, ModifierBundle, ModifierId, ModifierRule, PopCohortInit,
-    PopStore, PopTypeId, PopTypeRule, SimDefines, SimRules, WorldState,
+    PopStore, PopTypeId, PopTypeRule, SimDefines, SimRules, SituationPhaseRule, VarKeyId,
+    WorldState,
 };
 
 /// Стартовый запас каждого товара для активной державы (`6.0000`).
@@ -198,8 +200,88 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
                     actions: mapped_actions,
                 }
             }
+            MechanicArchetype::Pool {
+                min,
+                max,
+                initial,
+                monthly_income,
+                actions,
+            } => MechanicKindRule::Pool {
+                min: *min,
+                max: *max,
+                initial: *initial,
+                monthly_income: *monthly_income,
+                actions: map_actions(actions, catalog, &mech.id, report),
+            },
             MechanicArchetype::ButtonSet { actions } => MechanicKindRule::ButtonSet {
                 actions: map_actions(actions, catalog, &mech.id, report),
+            },
+            MechanicArchetype::Council {
+                seats,
+                initial_influence,
+                initial_loyalty,
+                actions,
+            } => {
+                let mut all_actions = map_actions(actions, catalog, &mech.id, report);
+                let mut sorted_seats: Vec<&crate::catalog::CouncilSeatDef> =
+                    seats.iter().collect();
+                sorted_seats.sort_by(|a, b| a.id.cmp(&b.id));
+                let mut mapped_seats = Vec::with_capacity(sorted_seats.len());
+                for seat in sorted_seats {
+                    let high_loyalty_modifier = map_optional_modifier(
+                        &seat.high_loyalty_modifier,
+                        catalog,
+                        &format!("{}.{}.high_loyalty_modifier", mech.id, seat.id),
+                        report,
+                    );
+                    let low_loyalty_modifier = map_optional_modifier(
+                        &seat.low_loyalty_modifier,
+                        catalog,
+                        &format!("{}.{}.low_loyalty_modifier", mech.id, seat.id),
+                        report,
+                    );
+                    all_actions.extend(map_actions(
+                        &seat.actions,
+                        catalog,
+                        &format!("{}.{}", mech.id, seat.id),
+                        report,
+                    ));
+                    mapped_seats.push(CouncilSeatRule {
+                        id: seat.id.clone(),
+                        name_ru: seat.name_ru.clone(),
+                        initial_influence: seat.initial_influence,
+                        initial_loyalty: seat.initial_loyalty,
+                        high_loyalty_modifier,
+                        low_loyalty_modifier,
+                        high_loyalty_threshold: seat.high_loyalty_threshold,
+                        low_loyalty_threshold: seat.low_loyalty_threshold,
+                    });
+                }
+                MechanicKindRule::Council {
+                    seats: mapped_seats,
+                    initial_influence: *initial_influence,
+                    initial_loyalty: *initial_loyalty,
+                    actions: all_actions,
+                }
+            }
+            MechanicArchetype::Situation {
+                min,
+                max,
+                initial,
+                monthly_drift,
+                phases,
+                actions,
+                auto_complete,
+                auto_complete_at,
+            } => MechanicKindRule::Situation {
+                min: *min,
+                max: *max,
+                initial: *initial,
+                monthly_drift: *monthly_drift,
+                phases: map_situation_phases(phases, catalog, &mech.id, report),
+                actions: map_actions(actions, catalog, &mech.id, report),
+                auto_complete: *auto_complete,
+                auto_complete_at: *auto_complete_at,
             },
         };
 
@@ -254,6 +336,42 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
         });
     }
 
+    let mut dynamic_vars = Vec::with_capacity(catalog.dynamic_vars.len());
+    for (idx, var) in catalog.dynamic_vars.iter().enumerate() {
+        let scope = match var.scope.as_str() {
+            "province" => 1u8,
+            _ => 0u8,
+        };
+        dynamic_vars.push(DynamicVarRule {
+            id: VarKeyId(idx as u32),
+            scope,
+            default_value: var.default_value,
+        });
+    }
+
+    let mut events = Vec::with_capacity(catalog.events.len());
+    for (idx, event) in catalog.events.iter().enumerate() {
+        let mut options = Vec::with_capacity(event.options.len());
+        for opt in &event.options {
+            let effects = map_declarative_effects(
+                &opt.effects,
+                catalog,
+                &format!("event '{}.{}'", event.id, opt.id),
+                report,
+            );
+            options.push(EventOptionRule {
+                label: opt.label_ru.clone(),
+                effects,
+            });
+        }
+        events.push(EventRule {
+            id: EventId(idx as u16),
+            title: event.title_ru.clone(),
+            desc: event.desc_ru.clone(),
+            options,
+        });
+    }
+
     SimRules {
         catalog_rev: catalog.revision.0,
         defines,
@@ -262,6 +380,8 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
         modifiers,
         mechanics,
         buildings,
+        dynamic_vars,
+        events,
     }
 }
 
@@ -273,30 +393,94 @@ fn map_thresholds(
 ) -> Vec<GaugeThresholdRule> {
     let mut out = Vec::with_capacity(thresholds.len());
     for t in thresholds {
-        let modifier = match &t.modifier {
-            Some(mod_key) => match catalog.modifier_index.get(mod_key) {
-                Some(&mid) => Some(ModifierId(mid)),
-                None => {
-                    report.push_warning(
-                        "SIM_UNKNOWN_REF",
-                        format!(
-                            "mechanic '{}' порог '{}': неизвестный модификатор '{}'",
-                            mech_id, t.id, mod_key
-                        ),
-                        None,
-                    );
-                    None
-                }
-            },
-            None => None,
-        };
+        let modifier = map_optional_modifier(
+            &t.modifier,
+            catalog,
+            &format!("{}.threshold.{}", mech_id, t.id),
+            report,
+        );
+        let on_enter_event = map_optional_event(
+            &t.on_enter_event,
+            catalog,
+            &format!("{}.threshold.{}", mech_id, t.id),
+            report,
+        );
         out.push(GaugeThresholdRule {
             min: t.min,
             max: t.max,
             modifier,
+            on_enter_event,
         });
     }
     out
+}
+
+fn map_situation_phases(
+    phases: &[SituationPhaseDef],
+    catalog: &CompiledCatalog,
+    mech_id: &str,
+    report: &mut DiagnosticReport,
+) -> Vec<SituationPhaseRule> {
+    let mut out = Vec::with_capacity(phases.len());
+    for (idx, phase) in phases.iter().enumerate() {
+        out.push(SituationPhaseRule {
+            range: phase.range,
+            name_ru: phase.name_ru.clone(),
+            modifier: map_optional_modifier(
+                &phase.modifier,
+                catalog,
+                &format!("{}.phase.{}", mech_id, idx),
+                report,
+            ),
+            on_enter_event: map_optional_event(
+                &phase.on_enter_event,
+                catalog,
+                &format!("{}.phase.{}", mech_id, idx),
+                report,
+            ),
+        });
+    }
+    out
+}
+
+fn map_optional_modifier(
+    key: &Option<String>,
+    catalog: &CompiledCatalog,
+    context: &str,
+    report: &mut DiagnosticReport,
+) -> Option<ModifierId> {
+    let mod_key = key.as_deref()?;
+    match catalog.modifier_index.get(mod_key) {
+        Some(&mid) => Some(ModifierId(mid)),
+        None => {
+            report.push_warning(
+                "SIM_UNKNOWN_REF",
+                format!("{}: неизвестный модификатор '{}'", context, mod_key),
+                None,
+            );
+            None
+        }
+    }
+}
+
+fn map_optional_event(
+    key: &Option<String>,
+    catalog: &CompiledCatalog,
+    context: &str,
+    report: &mut DiagnosticReport,
+) -> Option<EventId> {
+    let ev_key = key.as_deref()?;
+    match catalog.event_index.get(ev_key) {
+        Some(&eid) => Some(EventId(eid)),
+        None => {
+            report.push_warning(
+                "SIM_UNKNOWN_REF",
+                format!("{}: неизвестное событие '{}'", context, ev_key),
+                None,
+            );
+            None
+        }
+    }
 }
 
 fn map_actions(
@@ -309,12 +493,18 @@ fn map_actions(
     for a in actions {
         let cooldown_days = a.cooldown_days.clamp(0, i32::MAX as i64) as i32;
         let mut treasury_cost = Fixed64::ZERO;
+        let mut pool_cost = Fixed64::ZERO;
         let mut good_costs = Vec::new();
 
         for (cost_key, &amount) in &a.cost {
             if cost_key == "treasury" {
                 treasury_cost = Fixed64::from_raw(
                     (treasury_cost.raw() as i128 + amount.raw() as i128)
+                        .clamp(0, i64::MAX as i128) as i64,
+                );
+            } else if cost_key == "pool" {
+                pool_cost = Fixed64::from_raw(
+                    (pool_cost.raw() as i128 + amount.raw() as i128)
                         .clamp(0, i64::MAX as i128) as i64,
                 );
             } else if let Some(&gid) = catalog.good_index.get(cost_key) {
@@ -332,62 +522,182 @@ fn map_actions(
         }
         good_costs.sort_by_key(|&(gid, _)| gid);
 
-        let mut effects = Vec::with_capacity(a.effects.len());
-        for eff in &a.effects {
-            match eff {
-                DeclarativeEffect::AddTreasury { amount } => {
-                    effects.push(EffectRule::AddTreasury { amount: *amount });
-                }
-                DeclarativeEffect::AddMechanicValue { target, amount } => {
-                    if let Some(&target_id) = catalog.mechanic_index.get(target) {
-                        effects.push(EffectRule::AddMechanicValue {
-                            target: MechanicId(target_id),
-                            delta: *amount,
-                        });
-                    } else {
-                        report.push_warning(
-                            "SIM_UNKNOWN_REF",
-                            format!(
-                                "mechanic '{}' действие '{}': неизвестная цель '{}'",
-                                mech_id, a.id, target
-                            ),
-                            None,
-                        );
-                    }
-                }
-                DeclarativeEffect::AddModifier { modifier, days } => {
-                    if let Some(&mod_id) = catalog.modifier_index.get(modifier) {
-                        let duration_days = if *days > 0 {
-                            (*days).min(i32::MAX as i64) as i32
-                        } else {
-                            DEFAULT_MODIFIER_DURATION_DAYS
-                        };
-                        effects.push(EffectRule::AddModifier {
-                            modifier: ModifierId(mod_id),
-                            duration_days,
-                        });
-                    } else {
-                        report.push_warning(
-                            "SIM_UNKNOWN_REF",
-                            format!(
-                                "mechanic '{}' действие '{}': неизвестный модификатор '{}'",
-                                mech_id, a.id, modifier
-                            ),
-                            None,
-                        );
-                    }
-                }
-            }
-        }
+        let effects = map_declarative_effects(
+            &a.effects,
+            catalog,
+            &format!("mechanic '{}' action '{}'", mech_id, a.id),
+            report,
+        );
 
         out.push(MechanicActionRule {
             cooldown_days,
             treasury_cost,
+            pool_cost,
             good_costs,
             effects,
         });
     }
     out
+}
+
+fn map_declarative_effects(
+    effects: &[DeclarativeEffect],
+    catalog: &CompiledCatalog,
+    context: &str,
+    report: &mut DiagnosticReport,
+) -> Vec<EffectRule> {
+    let mut out = Vec::with_capacity(effects.len());
+    for eff in effects {
+        match eff {
+            DeclarativeEffect::AddTreasury { amount } => {
+                out.push(EffectRule::AddTreasury { amount: *amount });
+            }
+            DeclarativeEffect::AddMechanicValue { target, amount } => {
+                if let Some(&target_id) = catalog.mechanic_index.get(target) {
+                    out.push(EffectRule::AddMechanicValue {
+                        target: MechanicId(target_id),
+                        delta: *amount,
+                    });
+                } else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: неизвестная цель '{}'", context, target),
+                    );
+                }
+            }
+            DeclarativeEffect::AddModifier { modifier, days } => {
+                if let Some(&mod_id) = catalog.modifier_index.get(modifier) {
+                    let duration_days = if *days > 0 {
+                        (*days).min(i32::MAX as i64) as i32
+                    } else {
+                        DEFAULT_MODIFIER_DURATION_DAYS
+                    };
+                    out.push(EffectRule::AddModifier {
+                        modifier: ModifierId(mod_id),
+                        duration_days,
+                    });
+                } else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: неизвестный модификатор '{}'", context, modifier),
+                    );
+                }
+            }
+            DeclarativeEffect::AddVar { var, amount } => {
+                if let Some(&var_id) = catalog.dynamic_var_index.get(var) {
+                    out.push(EffectRule::AddVar {
+                        var_id: VarKeyId(var_id),
+                        delta: *amount,
+                    });
+                } else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: неизвестная dynamic_var '{}'", context, var),
+                    );
+                }
+            }
+            DeclarativeEffect::SetVar { var, value } => {
+                if let Some(&var_id) = catalog.dynamic_var_index.get(var) {
+                    out.push(EffectRule::SetVar {
+                        var_id: VarKeyId(var_id),
+                        value: *value,
+                    });
+                } else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: неизвестная dynamic_var '{}'", context, var),
+                    );
+                }
+            }
+            DeclarativeEffect::AddPool { target, amount } => {
+                if let Some(&target_id) = catalog.mechanic_index.get(target) {
+                    out.push(EffectRule::AddPool {
+                        target: MechanicId(target_id),
+                        delta: *amount,
+                    });
+                } else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: неизвестный Pool '{}'", context, target),
+                    );
+                }
+            }
+            DeclarativeEffect::AddSituation { target, amount } => {
+                if let Some(&target_id) = catalog.mechanic_index.get(target) {
+                    out.push(EffectRule::AddSituation {
+                        target: MechanicId(target_id),
+                        delta: *amount,
+                    });
+                } else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: неизвестная Situation '{}'", context, target),
+                    );
+                }
+            }
+            DeclarativeEffect::AddCouncil {
+                target,
+                seat,
+                influence,
+                loyalty,
+            } => {
+                let Some(&target_id) = catalog.mechanic_index.get(target) else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: неизвестный Council '{}'", context, target),
+                    );
+                    continue;
+                };
+                let Some(target_def) = catalog.mechanics.get(target_id as usize) else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: неизвестный Council '{}'", context, target),
+                    );
+                    continue;
+                };
+                let MechanicArchetype::Council { seats, .. } = &target_def.archetype else {
+                    push_sim_warning(
+                        report,
+                        format!("{}: механика '{}' не является Council", context, target),
+                    );
+                    continue;
+                };
+                let mut ordered_seats: Vec<&crate::catalog::CouncilSeatDef> =
+                    seats.iter().collect();
+                ordered_seats.sort_by(|a, b| a.id.cmp(&b.id));
+                let seat_idx = match seat {
+                    Some(seat_id) => match ordered_seats
+                        .iter()
+                        .position(|s| &s.id == seat_id)
+                    {
+                        Some(idx) => idx as u16,
+                        None => {
+                            push_sim_warning(
+                                report,
+                                format!(
+                                    "{}: неизвестное место '{}' в Council '{}'",
+                                    context, seat_id, target
+                                ),
+                            );
+                            continue;
+                        }
+                    },
+                    None => ALL_COUNCIL_SEATS,
+                };
+                out.push(EffectRule::AddCouncil {
+                    target: MechanicId(target_id),
+                    seat_idx,
+                    influence_delta: *influence,
+                    loyalty_delta: *loyalty,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn push_sim_warning(report: &mut DiagnosticReport, message: String) {
+    report.push_warning("SIM_UNKNOWN_REF", message, None);
 }
 
 /// Детерминированно генерирует стартовые когорты Попов из `LoadedMap` и `CompiledCatalog`.

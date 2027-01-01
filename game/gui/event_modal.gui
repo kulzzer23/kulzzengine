@@ -1,0 +1,28 @@
+include "styles.gui"
+
+# Компактное модальное окно события поверх карты.
+# Геометрия и кнопки вариантов собираются в game_ui::GameUiEngine::draw_event_modal
+# (ширина <= 430, высота вписывается в 1280x720), а этот документ задаёт оформление фолианта.
+panel {
+    id = "event_modal"
+    style = bronze_ribbed_card
+    clip_children = false
+    position = absolute
+    width = 430
+    max_height = 420
+    col {
+        panel { id = "event_modal_header" style = ornate_header height = 34 }
+        divider { frame_3slice = "gfx/ui/frames/divider_ornate.png" height = 12 }
+        row {
+            gap = 6
+            text { bind = "event_title" font = display font_size = 15 }
+        }
+        rich_text { bind = "event_desc" }
+        col {
+            id = "event_modal_options"
+            repeat = event_options
+            gap = 6
+            button { style = brass_button height = 30 bind = "event_option_label" }
+        }
+    }
+}

@@ -12,9 +12,10 @@ pub mod writer;
 
 pub use catalog::{
     CatalogChanged, CatalogCountryInit, CatalogRevision, CategoryChecksums, CompiledCatalog,
-    CountryDef, DeclarativeEffect, DefinesDef, EnabledFor, GaugeThresholdDef, GoodDef,
-    MechanicActionDef, MechanicArchetype, MechanicDef, ModifierDef, PopTypeDef,
-    compile_catalog_from_vfs, compile_catalog_from_vfs_with_overlay,
+    CouncilSeatDef, CountryDef, DeclarativeEffect, DefinesDef, DynamicVarDef, EnabledFor, EventDef,
+    EventOptionDef, GaugeThresholdDef, GoodDef, MechanicActionDef, MechanicArchetype, MechanicDef,
+    ModifierDef, PopTypeDef, SituationPhaseDef, compile_catalog_from_vfs,
+    compile_catalog_from_vfs_with_overlay,
 };
 pub use diagnostics::{Diagnostic, DiagnosticReport, Severity};
 pub use dsl::{

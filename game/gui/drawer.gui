@@ -31,3 +31,124 @@ row {
         }
     }
 }
+
+# Вкладка «Механики и Указы»: декларативное описание всех пяти архетипов.
+# Числовые значения и кнопки собираются в game_ui::GameUiEngine::draw_drawer,
+# а этот экран задаёт состав и оформление секций фолианта.
+panel {
+    id = "mechanics_tab"
+    style = paradox_panel
+    width = 398
+    visible_if = tab_mechanics
+    col {
+        gap = 8
+
+        # 1. Gauge — шкала с порогами и дрейфом.
+        panel {
+            id = "mechanics_section_gauge"
+            style = bronze_ribbed_card
+            repeat = gauges
+            col {
+                gap = 4
+                text { bind = "gauge_name" font = display font_size = 14 }
+                bar { id = "gauge_bar" style = gauge_bar height = 12 bind = "gauge_value_frac" }
+                text { bind = "gauge_threshold" font = ui font_size = 11.5 }
+                row {
+                    id = "gauge_actions"
+                    gap = 6
+                    repeat = gauge_actions
+                    button { style = brass_button height = 30 bind = "decree_label" on_click = "trigger_decree" }
+                }
+            }
+        }
+
+        # 2. Pool — накопленный спецресурс с месячным начислением.
+        panel {
+            id = "mechanics_section_pool"
+            style = bronze_ribbed_card
+            repeat = pools
+            col {
+                gap = 4
+                text { bind = "pool_name" font = display font_size = 14 }
+                bar { id = "pool_bar" style = gauge_bar height = 12 bind = "pool_value_frac" }
+                text { bind = "pool_income" font = ui font_size = 11.5 }
+                row {
+                    id = "pool_actions"
+                    gap = 6
+                    repeat = pool_actions
+                    button { style = brass_button height = 30 bind = "decree_label" on_click = "trigger_decree" }
+                }
+            }
+        }
+
+        # 3. Council — места фракций с влиянием и лояльностью.
+        panel {
+            id = "mechanics_section_council"
+            style = bronze_ribbed_card
+            repeat = councils
+            col {
+                gap = 4
+                text { bind = "council_name" font = display font_size = 14 }
+                row {
+                    id = "council_seats"
+                    gap = 4
+                    repeat = council_seats
+                    col {
+                        gap = 2
+                        text { bind = "council_seat_name" font = ui font_size = 12 }
+                        text { bind = "council_seat_stats" font = mono font_size = 11 }
+                        text { bind = "council_seat_modifier" font = ui font_size = 10.5 }
+                    }
+                }
+                row {
+                    id = "council_actions"
+                    gap = 6
+                    repeat = council_actions
+                    button { style = brass_button height = 30 bind = "decree_label" on_click = "trigger_decree" }
+                }
+            }
+        }
+
+        # 4. Situation — многофазный кризис с дрейфом и авто-завершением.
+        panel {
+            id = "mechanics_section_situation"
+            style = bronze_ribbed_card
+            repeat = situations
+            col {
+                gap = 4
+                text { bind = "situation_name" font = display font_size = 14 }
+                bar { id = "situation_bar" style = gauge_bar height = 12 bind = "situation_value_frac" }
+                text { bind = "situation_phase" font = ui font_size = 11.5 }
+                row {
+                    id = "situation_phases"
+                    gap = 4
+                    repeat = situation_phases
+                    text { bind = "situation_phase_name" font = ui font_size = 10.5 }
+                }
+                row {
+                    id = "situation_actions"
+                    gap = 6
+                    repeat = situation_actions
+                    button { style = brass_button height = 30 bind = "decree_label" on_click = "trigger_decree" }
+                }
+            }
+        }
+
+        # 5. ButtonSet — указы управления.
+        panel {
+            id = "mechanics_section_buttonset"
+            style = bronze_ribbed_card
+            repeat = decrees
+            col {
+                gap = 4
+                text { bind = "decree_name" font = display font_size = 14 }
+                row {
+                    id = "decreeset_actions"
+                    gap = 6
+                    repeat = decree_actions
+                    button { style = brass_button height = 30 bind = "decree_label" on_click = "trigger_decree" }
+                }
+            }
+        }
+    }
+}

@@ -1,8 +1,9 @@
 use crate::{
-    ActiveMechanics, BASE_MONTHLY_POP_GROWTH_RATE, BuildingId, BuildingStallReason, BuildingStore,
-    Command, CommandError, CommandOutcome, CsrGraph, EconLedger, EffectRule, Fixed64,
-    GoodFlowTable, GoodId, HAPPY_POP_THRESHOLD, MechanicId, MechanicKindRule, ModifierBundle,
-    PopStore, ProvinceId, ReasonCode, SimRng, SimRules, allocate_largest_remainder_with_scratch,
+    ALL_COUNCIL_SEATS, ActiveMechanics, BASE_MONTHLY_POP_GROWTH_RATE, BuildingId,
+    BuildingStallReason, BuildingStore, Command, CommandError, CommandOutcome, CsrGraph,
+    EconLedger, EffectRule, EventId, Fixed64, GoodFlowTable, GoodId, HAPPY_POP_THRESHOLD,
+    MechanicId, MechanicKindRule, ModifierBundle, PopStore, ProvinceId, ReasonCode, SimRng,
+    SimRules, allocate_largest_remainder_with_scratch,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,13 @@ struct ProvinceMonthDelta {
     taxes: Vec<Fixed64>,
     new_sizes: Vec<i64>,
     new_growth_accum: Vec<i64>,
+}
+
+#[inline]
+fn add_fixed_clamped(a: Fixed64, b: Fixed64) -> Fixed64 {
+    Fixed64::from_raw(
+        (a.raw() as i128 + b.raw() as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+    )
 }
 
 impl WorldState {
@@ -434,6 +442,11 @@ impl WorldState {
                 mechanic_id,
                 action_idx,
             } => self.apply_trigger_mechanic_action(country_id, mechanic_id, action_idx),
+            Command::ResolveEvent {
+                country_id,
+                event_id,
+                option_idx,
+            } => self.apply_resolve_event(country_id, event_id, option_idx),
         }
     }
 
@@ -470,8 +483,30 @@ impl WorldState {
         if treasury_cost.raw() < 0 {
             return Err(CommandError::InvalidAmount);
         }
+        let pool_cost = action.pool_cost;
+        if pool_cost.raw() < 0 {
+            return Err(CommandError::InvalidAmount);
+        }
+        if pool_cost.raw() > 0 {
+            if !matches!(mech_rule.kind, MechanicKindRule::Pool { .. }) {
+                return Err(CommandError::InvalidEffectTarget);
+            }
+            let Some(pool_idx) = self.mechanics.pool_index(country_id, mech_id) else {
+                return Err(CommandError::InvalidEffectTarget);
+            };
+            let available = self
+                .mechanics
+                .pools
+                .get(pool_idx)
+                .map(|p| p.value.raw())
+                .unwrap_or(i64::MIN);
+            if available < pool_cost.raw() {
+                return Err(CommandError::InsufficientFunds);
+            }
+        }
+
         let start_treasury = self.country_treasuries[cid].raw();
-        let Some(mut sim_treasury) = start_treasury.checked_sub(treasury_cost.raw()) else {
+        let Some(sim_treasury) = start_treasury.checked_sub(treasury_cost.raw()) else {
             return Err(CommandError::Overflow);
         };
         if sim_treasury < 0 {
@@ -493,38 +528,7 @@ impl WorldState {
         }
 
         // Проверяем все эффекты и возможные переполнения до любой мутации.
-        for eff in &action.effects {
-            match *eff {
-                EffectRule::AddTreasury { amount } => {
-                    if amount.raw() == i64::MIN {
-                        return Err(CommandError::Overflow);
-                    }
-                    let Some(next) = sim_treasury.checked_add(amount.raw()) else {
-                        return Err(CommandError::Overflow);
-                    };
-                    if next < 0 {
-                        return Err(CommandError::InsufficientFunds);
-                    }
-                    sim_treasury = next;
-                }
-                EffectRule::AddMechanicValue { target, .. } => {
-                    if self.mechanics.gauge_index(country_id, target).is_none() {
-                        return Err(CommandError::InvalidEffectTarget);
-                    }
-                    let Some(target_rule) = self.rules.mechanic_rule(target) else {
-                        return Err(CommandError::InvalidEffectTarget);
-                    };
-                    if !target_rule.is_gauge() {
-                        return Err(CommandError::InvalidEffectTarget);
-                    }
-                }
-                EffectRule::AddModifier { modifier, .. } => {
-                    if self.rules.modifier_rule(modifier).is_none() {
-                        return Err(CommandError::InvalidEffectTarget);
-                    }
-                }
-            }
-        }
+        self.validate_effects(country_id, sim_treasury, &action.effects)?;
 
         // Фаза мутации: все проверки пройдены, откат невозможен.
         let cooldown_days = action.cooldown_days;
@@ -551,53 +555,223 @@ impl WorldState {
             }
         }
 
+        if pool_cost.raw() > 0
+            && let Some(pool_idx) = self.mechanics.pool_index(country_id, mech_id)
+            && let Some(pool) = self.mechanics.pools.get_mut(pool_idx)
+        {
+            let next = (pool.value.raw() as i128 - pool_cost.raw() as i128).max(i64::MIN as i128);
+            pool.value = Fixed64::from_raw(next as i64);
+        }
+
         self.mechanics
             .set_cooldown(country_id, mech_id, action_idx, cooldown_days);
 
+        self.apply_effects(country_id, &effects)?;
+
+        let happy_flags = self.compute_happy_pop_flags();
+        self.mechanics
+            .recompute_modifiers(&self.rules, &happy_flags);
+        self.command_seq = self.command_seq.wrapping_add(1);
+        Ok(CommandOutcome::Applied)
+    }
+
+    fn apply_resolve_event(
+        &mut self,
+        country_id: u16,
+        event_id: u16,
+        option_idx: u16,
+    ) -> Result<CommandOutcome, CommandError> {
+        let cid = country_id as usize;
+        if cid >= self.country_treasuries.len() {
+            return Err(CommandError::InvalidCountry);
+        }
+        let eid = EventId(event_id);
+        let Some(event) = self.rules.event_rule(eid) else {
+            return Err(CommandError::InvalidEvent);
+        };
+        if self
+            .mechanics
+            .pending_event_index(country_id, eid)
+            .is_none()
+        {
+            return Err(CommandError::EventNotPending);
+        }
+        let Some(option) = event.options.get(option_idx as usize) else {
+            return Err(CommandError::InvalidEventOption);
+        };
+        let effects = option.effects.clone();
+        let start_treasury = self.country_treasuries[cid].raw();
+        self.validate_effects(country_id, start_treasury, &effects)?;
+        self.apply_effects(country_id, &effects)?;
+        self.mechanics.remove_pending_event(country_id, eid);
+        let happy_flags = self.compute_happy_pop_flags();
+        self.mechanics
+            .recompute_modifiers(&self.rules, &happy_flags);
+        self.command_seq = self.command_seq.wrapping_add(1);
+        Ok(CommandOutcome::Applied)
+    }
+
+    fn validate_effects(
+        &self,
+        country_id: u16,
+        mut sim_treasury: i64,
+        effects: &[EffectRule],
+    ) -> Result<(), CommandError> {
         for eff in effects {
-            match eff {
+            match *eff {
                 EffectRule::AddTreasury { amount } => {
-                    if amount.raw() > 0 {
-                        self.ledger
-                            .apply_source(
-                                &mut self.country_treasuries,
-                                cid,
-                                amount,
-                                ReasonCode::ScriptEffect,
-                            )
-                            .map_err(CommandError::Econ)?;
-                    } else if amount.raw() < 0
-                        && let Some(abs_raw) = amount.raw().checked_neg()
-                    {
-                        self.ledger
-                            .apply_sink(
-                                &mut self.country_treasuries,
-                                cid,
-                                Fixed64::from_raw(abs_raw),
-                                ReasonCode::ScriptEffect,
-                            )
-                            .map_err(CommandError::Econ)?;
+                    if amount.raw() == i64::MIN {
+                        return Err(CommandError::Overflow);
+                    }
+                    let Some(next) = sim_treasury.checked_add(amount.raw()) else {
+                        return Err(CommandError::Overflow);
+                    };
+                    if next < 0 {
+                        return Err(CommandError::InsufficientFunds);
+                    }
+                    sim_treasury = next;
+                }
+                EffectRule::AddMechanicValue { target, .. } => {
+                    let Some(rule) = self.rules.mechanic_rule(target) else {
+                        return Err(CommandError::InvalidEffectTarget);
+                    };
+                    match &rule.kind {
+                        MechanicKindRule::Gauge { .. } => {
+                            if self.mechanics.gauge_index(country_id, target).is_none() {
+                                return Err(CommandError::InvalidEffectTarget);
+                            }
+                        }
+                        MechanicKindRule::Pool { .. } => {
+                            if self.mechanics.pool_index(country_id, target).is_none() {
+                                return Err(CommandError::InvalidEffectTarget);
+                            }
+                        }
+                        MechanicKindRule::Situation { .. } => {
+                            if self
+                                .mechanics
+                                .situation_index(country_id, target)
+                                .is_none()
+                            {
+                                return Err(CommandError::InvalidEffectTarget);
+                            }
+                        }
+                        MechanicKindRule::ButtonSet { .. } | MechanicKindRule::Council { .. } => {
+                            return Err(CommandError::InvalidEffectTarget);
+                        }
                     }
                 }
-                EffectRule::AddMechanicValue { target, delta } => {
-                    if let Some(g_idx) = self.mechanics.gauge_index(country_id, target)
-                        && let Some(target_rule) = self.rules.mechanic_rule(target)
-                        && let MechanicKindRule::Gauge {
-                            min,
-                            max,
-                            thresholds,
-                            ..
-                        } = &target_rule.kind
-                    {
-                        let lo = min.raw() as i128;
-                        let hi = (max.raw() as i128).max(lo);
-                        let cur = self.mechanics.gauges[g_idx].value.raw() as i128;
-                        let next = (cur + delta.raw() as i128).clamp(lo, hi) as i64;
-                        let next_val = Fixed64::from_raw(next);
-                        self.mechanics.gauges[g_idx].value = next_val;
-                        self.mechanics.gauges[g_idx].active_threshold =
-                            ActiveMechanics::find_threshold(thresholds, next_val);
+                EffectRule::AddModifier { modifier, .. } => {
+                    if self.rules.modifier_rule(modifier).is_none() {
+                        return Err(CommandError::InvalidEffectTarget);
                     }
+                }
+                EffectRule::AddVar { var_id, .. } | EffectRule::SetVar { var_id, .. } => {
+                    if self.rules.dynamic_var_rule(var_id).is_none() {
+                        return Err(CommandError::InvalidEffectTarget);
+                    }
+                }
+                EffectRule::AddPool { target, .. } => {
+                    let Some(rule) = self.rules.mechanic_rule(target) else {
+                        return Err(CommandError::InvalidEffectTarget);
+                    };
+                    if !matches!(rule.kind, MechanicKindRule::Pool { .. })
+                        || self.mechanics.pool_index(country_id, target).is_none()
+                    {
+                        return Err(CommandError::InvalidEffectTarget);
+                    }
+                }
+                EffectRule::AddSituation { target, .. } => {
+                    let Some(rule) = self.rules.mechanic_rule(target) else {
+                        return Err(CommandError::InvalidEffectTarget);
+                    };
+                    if !matches!(rule.kind, MechanicKindRule::Situation { .. })
+                        || self
+                            .mechanics
+                            .situation_index(country_id, target)
+                            .is_none()
+                    {
+                        return Err(CommandError::InvalidEffectTarget);
+                    }
+                }
+                EffectRule::AddCouncil {
+                    target, seat_idx, ..
+                } => {
+                    let Some(rule) = self.rules.mechanic_rule(target) else {
+                        return Err(CommandError::InvalidEffectTarget);
+                    };
+                    let MechanicKindRule::Council { seats, .. } = &rule.kind else {
+                        return Err(CommandError::InvalidEffectTarget);
+                    };
+                    if seat_idx == ALL_COUNCIL_SEATS {
+                        if !seats.is_empty()
+                            && self
+                                .mechanics
+                                .council_seat_index(country_id, target, 0)
+                                .is_none()
+                        {
+                            return Err(CommandError::InvalidEffectTarget);
+                        }
+                    } else if (seat_idx as usize) >= seats.len()
+                        || self
+                            .mechanics
+                            .council_seat_index(country_id, target, seat_idx)
+                            .is_none()
+                    {
+                        return Err(CommandError::InvalidEffectTarget);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_effects(
+        &mut self,
+        country_id: u16,
+        effects: &[EffectRule],
+    ) -> Result<(), CommandError> {
+        let cid = country_id as usize;
+        // Фаза 1: все денежные эффекты применяются к копии казны и журнала.
+        // При ошибке реальное состояние мира не меняется.
+        let mut next_treasuries = self.country_treasuries.clone();
+        let mut next_ledger = self.ledger.clone();
+        for eff in effects {
+            if let EffectRule::AddTreasury { amount } = *eff {
+                if amount.raw() > 0 {
+                    next_ledger
+                        .apply_source(
+                            &mut next_treasuries,
+                            cid,
+                            amount,
+                            ReasonCode::ScriptEffect,
+                        )
+                        .map_err(CommandError::Econ)?;
+                } else if amount.raw() < 0 {
+                    let Some(abs_raw) = amount.raw().checked_neg() else {
+                        return Err(CommandError::Overflow);
+                    };
+                    next_ledger
+                        .apply_sink(
+                            &mut next_treasuries,
+                            cid,
+                            Fixed64::from_raw(abs_raw),
+                            ReasonCode::ScriptEffect,
+                        )
+                        .map_err(CommandError::Econ)?;
+                }
+            }
+        }
+        self.country_treasuries = next_treasuries;
+        self.ledger = next_ledger;
+
+        // Фаза 2: неденежные эффекты (после успешной проверки всех целей).
+        for eff in effects {
+            match *eff {
+                EffectRule::AddTreasury { .. } => {}
+                EffectRule::AddMechanicValue { target, delta }
+                | EffectRule::AddPool { target, delta }
+                | EffectRule::AddSituation { target, delta } => {
+                    self.apply_mechanic_delta(country_id, target, delta);
                 }
                 EffectRule::AddModifier {
                     modifier,
@@ -606,14 +780,128 @@ impl WorldState {
                     self.mechanics
                         .upsert_timed_modifier(country_id, modifier, duration_days);
                 }
+                EffectRule::AddVar { var_id, delta } => {
+                    self.mechanics.add_country_var(country_id, var_id, delta);
+                }
+                EffectRule::SetVar { var_id, value } => {
+                    self.mechanics
+                        .set_country_var(country_id, var_id, value);
+                }
+                EffectRule::AddCouncil {
+                    target,
+                    seat_idx,
+                    influence_delta,
+                    loyalty_delta,
+                } => {
+                    let seat_indices: Vec<usize> = if seat_idx == ALL_COUNCIL_SEATS {
+                        self.mechanics
+                            .council_seats
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, s)| {
+                                s.country_id == country_id && s.mechanic_id == target
+                            })
+                            .map(|(idx, _)| idx)
+                            .collect()
+                    } else {
+                        self.mechanics
+                            .council_seat_index(country_id, target, seat_idx)
+                            .into_iter()
+                            .collect()
+                    };
+                    for idx in seat_indices {
+                        if let Some(seat) = self.mechanics.council_seats.get_mut(idx) {
+                            seat.influence = add_fixed_clamped(seat.influence, influence_delta);
+                            seat.loyalty = add_fixed_clamped(seat.loyalty, loyalty_delta);
+                        }
+                    }
+                }
             }
         }
+        Ok(())
+    }
 
-        let happy_flags = self.compute_happy_pop_flags();
-        self.mechanics
-            .recompute_modifiers(&self.rules, &happy_flags);
-        self.command_seq = self.command_seq.wrapping_add(1);
-        Ok(CommandOutcome::Applied)
+    fn apply_mechanic_delta(&mut self, country_id: u16, target: MechanicId, delta: Fixed64) {
+        let Some(rule) = self.rules.mechanic_rule(target) else {
+            return;
+        };
+        match &rule.kind {
+            MechanicKindRule::Gauge {
+                min,
+                max,
+                thresholds,
+                ..
+            } => {
+                let Some(g_idx) = self.mechanics.gauge_index(country_id, target) else {
+                    return;
+                };
+                let lo = min.raw() as i128;
+                let hi = (max.raw() as i128).max(lo);
+                let cur = self.mechanics.gauges[g_idx].value.raw() as i128;
+                let next_val = Fixed64::from_raw((cur + delta.raw() as i128).clamp(lo, hi) as i64);
+                let old_idx = self.mechanics.gauges[g_idx].active_threshold;
+                let new_idx = ActiveMechanics::find_threshold(thresholds, next_val);
+                let event_id = new_idx
+                    .and_then(|idx| thresholds.get(idx as usize))
+                    .and_then(|t| t.on_enter_event);
+                self.mechanics.gauges[g_idx].value = next_val;
+                self.mechanics.gauges[g_idx].active_threshold = new_idx;
+                if new_idx != old_idx
+                    && let Some(event_id) = event_id
+                {
+                    self.mechanics
+                        .enqueue_event(country_id, event_id, self.day);
+                }
+            }
+            MechanicKindRule::Pool { min, max, .. } => {
+                let Some(p_idx) = self.mechanics.pool_index(country_id, target) else {
+                    return;
+                };
+                let lo = min.raw() as i128;
+                let hi = (max.raw() as i128).max(lo);
+                let cur = self.mechanics.pools[p_idx].value.raw() as i128;
+                let next_val = Fixed64::from_raw((cur + delta.raw() as i128).clamp(lo, hi) as i64);
+                self.mechanics.pools[p_idx].value = next_val;
+            }
+            MechanicKindRule::Situation {
+                min,
+                max,
+                phases,
+                auto_complete,
+                auto_complete_at,
+                ..
+            } => {
+                let Some(s_idx) = self.mechanics.situation_index(country_id, target) else {
+                    return;
+                };
+                let active = self.mechanics.situations[s_idx].active;
+                let old_idx = self.mechanics.situations[s_idx].active_phase_idx;
+                let cur = self.mechanics.situations[s_idx].value.raw() as i128;
+                let lo = min.raw() as i128;
+                let hi = (max.raw() as i128).max(lo);
+                let next_val = Fixed64::from_raw((cur + delta.raw() as i128).clamp(lo, hi) as i64);
+                let new_idx = ActiveMechanics::find_phase(phases, next_val);
+                let event_id = new_idx
+                    .and_then(|idx| phases.get(idx as usize))
+                    .and_then(|p| p.on_enter_event);
+                self.mechanics.situations[s_idx].value = next_val;
+                self.mechanics.situations[s_idx].active_phase_idx = new_idx;
+                if active
+                    && new_idx != old_idx
+                    && let Some(event_id) = event_id
+                {
+                    self.mechanics
+                        .enqueue_event(country_id, event_id, self.day);
+                }
+                if active && *auto_complete {
+                    let threshold = auto_complete_at.unwrap_or(*max);
+                    if next_val.raw() >= threshold.raw() {
+                        self.mechanics.situations[s_idx].active = false;
+                    }
+                }
+            }
+            MechanicKindRule::ButtonSet { .. } | MechanicKindRule::Council { .. } => {}
+        }
     }
 
     /// Advances the simulation by one day using Read -> Parallel Compute -> Deterministic Reduce.
@@ -707,6 +995,12 @@ impl WorldState {
         }
 
         let _ = self.ledger.verify_and_close_month(&self.country_treasuries);
+
+        // Тик механик также нужен для синтетических карт без PopStore.
+        self.mechanics.tick_month(&self.rules, self.day);
+        let happy_flags = self.compute_happy_pop_flags();
+        self.mechanics
+            .recompute_modifiers(&self.rules, &happy_flags);
     }
 
     /// Полный месячный тик с CSR-хранилищем `PopStore`, `ModifierBundle`, двойным аудитом `EconLedger`
@@ -1123,8 +1417,8 @@ impl WorldState {
             .verify_and_close_month(&self.pops.wealth);
         let _ = self.ledger.verify_and_close_month(&self.country_treasuries);
 
-        // 6. Тик шкал Gauge и пересчёт модификаторов под новые пороги.
-        self.mechanics.tick_month_gauges(&self.rules);
+        // 6. Тик механик (Gauge/Pool/Situation) и пересчёт модификаторов под новые пороги.
+        self.mechanics.tick_month(&self.rules, self.day);
         let happy_flags_post = self.compute_happy_pop_flags();
         self.mechanics
             .recompute_modifiers(&self.rules, &happy_flags_post);
@@ -1196,6 +1490,52 @@ impl WorldState {
                 }
                 None => mech.update(&[0]),
             }
+        }
+        mech.update(&(self.mechanics.pools.len() as u64).to_le_bytes());
+        for p in &self.mechanics.pools {
+            mech.update(&p.country_id.to_le_bytes());
+            mech.update(&p.mechanic_id.0.to_le_bytes());
+            mech.update(&p.value.raw().to_le_bytes());
+        }
+        mech.update(&(self.mechanics.council_seats.len() as u64).to_le_bytes());
+        for s in &self.mechanics.council_seats {
+            mech.update(&s.country_id.to_le_bytes());
+            mech.update(&s.mechanic_id.0.to_le_bytes());
+            mech.update(&s.seat_idx.to_le_bytes());
+            mech.update(&s.influence.raw().to_le_bytes());
+            mech.update(&s.loyalty.raw().to_le_bytes());
+        }
+        mech.update(&(self.mechanics.situations.len() as u64).to_le_bytes());
+        for s in &self.mechanics.situations {
+            mech.update(&s.country_id.to_le_bytes());
+            mech.update(&s.mechanic_id.0.to_le_bytes());
+            mech.update(&s.value.raw().to_le_bytes());
+            match s.active_phase_idx {
+                Some(idx) => {
+                    mech.update(&[1]);
+                    mech.update(&idx.to_le_bytes());
+                }
+                None => mech.update(&[0]),
+            }
+            mech.update(&[u8::from(s.active)]);
+        }
+        mech.update(&(self.mechanics.country_vars.len() as u64).to_le_bytes());
+        for v in &self.mechanics.country_vars {
+            mech.update(&v.country_id.to_le_bytes());
+            mech.update(&v.var_id.0.to_le_bytes());
+            mech.update(&v.value.raw().to_le_bytes());
+        }
+        mech.update(&(self.mechanics.province_vars.len() as u64).to_le_bytes());
+        for v in &self.mechanics.province_vars {
+            mech.update(&v.province_id.to_le_bytes());
+            mech.update(&v.var_id.0.to_le_bytes());
+            mech.update(&v.value.raw().to_le_bytes());
+        }
+        mech.update(&(self.mechanics.pending_events.len() as u64).to_le_bytes());
+        for e in &self.mechanics.pending_events {
+            mech.update(&e.country_id.to_le_bytes());
+            mech.update(&e.event_id.0.to_le_bytes());
+            mech.update(&e.triggered_day.to_le_bytes());
         }
         mech.update(&(self.mechanics.cooldowns.len() as u64).to_le_bytes());
         for c in &self.mechanics.cooldowns {

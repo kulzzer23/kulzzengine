@@ -34,3 +34,8 @@ pub struct BuildingId(pub u16);
 #[repr(transparent)]
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
 pub struct VarKeyId(pub u32);
+
+/// Идентификатор события по порогам (`events/*.dsl`).
+#[repr(transparent)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
+pub struct EventId(pub u16);

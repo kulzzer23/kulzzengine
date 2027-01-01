@@ -1,6 +1,7 @@
 use game_ui::{
     AttachmentAnchor, AttachmentSpec, AxisStretchMode, Edges, GameUiEngine, GuiDocumentSet,
-    UiAlert, UiAlertKind, UiAlertSeverity, UiDrawerTab, UiGood, UiProvince, UiRect, UiScale,
+    UiAlert, UiAlertKind, UiAlertSeverity, UiCouncil, UiCouncilSeat, UiDecree, UiDrawerTab,
+    UiGood, UiPendingEvent, UiPool, UiProvince, UiRect, UiScale, UiSituation, UiSituationPhase,
     UiSnapshot, compute_attachment_rect, parse_gui_document,
 };
 use std::path::PathBuf;
@@ -86,6 +87,91 @@ fn sample_snapshot(num_goods: usize) -> UiSnapshot {
     }
 }
 
+fn sample_decree(mechanic_id: u16, action_idx: u16, label: &str) -> UiDecree {
+    UiDecree {
+        mechanic_id,
+        action_idx,
+        label_ru: label.to_string(),
+        cost_parts: vec![("казна 5".to_string(), true)],
+        effects: vec![],
+        cooldown_days: 0,
+        max_cooldown_days: 30,
+        can_trigger: true,
+        disabled_reason: None,
+    }
+}
+
+/// Снимок со всеми пятью архетипами механик и ожидающим событием.
+fn snapshot_with_v2_mechanics() -> UiSnapshot {
+    let mut snap = sample_snapshot(2);
+    snap.pools = vec![UiPool {
+        mechanic_id: 2,
+        name_ru: "Резерв векселей".to_string(),
+        value_raw: 18_000,
+        min_raw: 0,
+        max_raw: 120_000,
+        monthly_income_raw: 25_000,
+        actions: vec![sample_decree(2, 0, "Учесть векселя")],
+    }];
+    snap.councils = vec![UiCouncil {
+        mechanic_id: 3,
+        name_ru: "Коллегия шлюзов".to_string(),
+        seats: vec![
+            UiCouncilSeat {
+                name_ru: "Смотрители шлюзов".to_string(),
+                influence_raw: 60_000,
+                loyalty_raw: 72_000,
+                active_modifier_name: Some("Порядок".to_string()),
+                actions: vec![],
+            },
+            UiCouncilSeat {
+                name_ru: "Гильдия сажи".to_string(),
+                influence_raw: 30_000,
+                loyalty_raw: 26_000,
+                active_modifier_name: Some("Кризис".to_string()),
+                actions: vec![],
+            },
+        ],
+        actions: vec![sample_decree(3, 0, "Созвать коллегию")],
+    }];
+    snap.situations = vec![UiSituation {
+        mechanic_id: 4,
+        name_ru: "Огонь и сажа".to_string(),
+        value_raw: 40_000,
+        min_raw: 0,
+        max_raw: 100_000,
+        drift_raw: 120_000,
+        active: true,
+        phase_name: Some("Дым над шлюзами".to_string()),
+        modifier_name: Some("Кризис".to_string()),
+        phases: vec![
+            UiSituationPhase {
+                name_ru: "Тлеющие очаги".to_string(),
+                min_raw: 0,
+                max_raw: 32_000,
+                is_active: false,
+                modifier_name: None,
+            },
+            UiSituationPhase {
+                name_ru: "Дым над шлюзами".to_string(),
+                min_raw: 33_000,
+                max_raw: 69_000,
+                is_active: true,
+                modifier_name: Some("Кризис".to_string()),
+            },
+        ],
+        actions: vec![sample_decree(4, 0, "Затопить штольни")],
+    }];
+    snap.pending_event = Some(UiPendingEvent {
+        event_id: 0,
+        title_ru: "Дым над шлюзами".to_string(),
+        desc_ru: "Сажа забила решётки, и вода уходит из шлюзов. Гильдия требует денег на чистку."
+            .to_string(),
+        options: vec!["Заплатить гильдии".to_string(), "Согнать вольницу".to_string()],
+    });
+    snap
+}
+
 #[test]
 fn parses_all_real_gui_files() {
     let docs = load_real_gui_docs();
@@ -143,6 +229,44 @@ fn goods_overflow_over_six_items() {
     let snap = sample_snapshot(9);
     assert_eq!(snap.pinned_goods().len(), 6);
     assert_eq!(snap.overflow_goods_count(), 3);
+}
+
+#[test]
+fn event_modal_and_v2_mechanics_fit_1280x720() {
+    let docs = load_real_gui_docs();
+    let snap = snapshot_with_v2_mechanics();
+
+    for (w, h) in [(1280u32, 720u32), (1280, 800), (1920, 1080), (2560, 1440)] {
+        for us in [1.0f32, 1.25] {
+            let mut engine = GameUiEngine::new(docs.clone(), &[]);
+            engine.scale.user_scale = us;
+            engine.active_tab = Some(UiDrawerTab::Mechanics);
+            engine.drawer_anim_t = 1.0;
+
+            let b = engine.compute_bounds(w, h, 1.0, &snap);
+            let wf = w as f32;
+            let hf = h as f32;
+
+            let modal = b
+                .event_modal
+                .expect("pending event must produce a modal rect");
+            assert!(
+                in_bounds(modal, wf, hf),
+                "event modal out of bounds at {w}x{h} scale {us}: {modal:?}"
+            );
+            assert!(
+                modal.w <= wf && modal.h <= hf,
+                "event modal larger than viewport at {w}x{h} scale {us}"
+            );
+
+            // Полный кадр не должен паниковать и обязан выдать отрисовку модального окна.
+            let (draw_list, _actions) = engine.update_and_draw(w, h, 1.0, &snap, 0.016);
+            assert!(
+                !draw_list.batches.is_empty(),
+                "expected draw batches at {w}x{h} scale {us}"
+            );
+        }
+    }
 }
 
 #[test]

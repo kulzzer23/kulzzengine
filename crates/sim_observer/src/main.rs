@@ -189,7 +189,8 @@ fn run_smoke_sim(cli: &Cli, months: u64) -> ExitCode {
                     .get(t_idx as usize)
                     .map(|t| t.id.as_str())
                     .unwrap_or("none"),
-                MechanicArchetype::ButtonSet { .. } => "none",
+                MechanicArchetype::Pool { .. } | MechanicArchetype::ButtonSet { .. } => "none",
+                MechanicArchetype::Council { .. } | MechanicArchetype::Situation { .. } => "none",
             },
             _ => "none",
         };
@@ -198,7 +199,9 @@ fn run_smoke_sim(cli: &Cli, months: u64) -> ExitCode {
             .mechanic_rule(g.mechanic_id)
             .and_then(|r| match r.kind {
                 MechanicKindRule::Gauge { min, max, .. } => Some((min.raw(), max.raw())),
-                MechanicKindRule::ButtonSet { .. } => None,
+                MechanicKindRule::Pool { .. } | MechanicKindRule::ButtonSet { .. } => None,
+                MechanicKindRule::Council { .. } => None,
+                MechanicKindRule::Situation { min, max, .. } => Some((min.raw(), max.raw())),
             })
             .unwrap_or((0, 0));
         println!(

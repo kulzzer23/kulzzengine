@@ -52,6 +52,8 @@ fn build_test_world() -> WorldState {
             upkeep_treasury: Fixed64::from_int(5),
             max_level: 2,
         }],
+        dynamic_vars: Vec::new(),
+        events: Vec::new(),
     };
 
     let pops = PopStore::from_cohorts_grouped(
