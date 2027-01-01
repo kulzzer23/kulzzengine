@@ -5,3 +5,4 @@
 *.sav
 .editor_state.json
 builds/
+/dist
