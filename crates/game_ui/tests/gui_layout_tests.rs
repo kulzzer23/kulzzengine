@@ -357,6 +357,109 @@ fn event_option_tooltip_draws_above_modal_with_effects() {
     );
 }
 
+/// Даже при переполнении (много вариантов с длинными последствиями) карточки
+/// обязаны оставаться внутри окна, не наезжать друг на друга и не выходить за экран.
+#[test]
+fn event_modal_cards_stay_inside_when_content_overflows() {
+    let docs = load_real_gui_docs();
+    let mut snap = sample_snapshot(1);
+    let long_effect = |i: usize| UiEffectLine {
+        text_ru: format!(
+            "Коллегия шлюзов · Гильдия сажи номер {i}: лояльность -0.15 и очень длинное пояснение последствий"
+        ),
+        positive: Some(false),
+    };
+    snap.pending_event = Some(UiPendingEvent {
+        event_id: 7,
+        title_ru: "Дым над шлюзами".to_string(),
+        desc_ru: "Сажа забила решётки, и вода уходит из шлюзов. Гильдия требует денег на чистку, \
+                  а вольница отказывается работать, пока не выплатят жалование за прошлый сезон."
+            .to_string(),
+        options: (0..6)
+            .map(|i| UiPendingOption {
+                label_ru: format!("Вариант решения номер {i} с длинным названием"),
+                effects: vec![long_effect(i), long_effect(i + 10), long_effect(i + 20)],
+            })
+            .collect(),
+    });
+
+    for (w, h) in [(1280u32, 720u32), (1280, 800)] {
+        for us in [1.0f32, 1.25] {
+            let mut engine = GameUiEngine::new(docs.clone(), &[]);
+            engine.scale.user_scale = us;
+            engine.active_tab = Some(UiDrawerTab::Mechanics);
+            engine.drawer_anim_t = 1.0;
+
+            let b = engine.compute_bounds(w, h, 1.0, &snap);
+            let modal = b.event_modal.expect("overflow event must produce a modal");
+            assert!(
+                in_bounds(modal, w as f32, h as f32),
+                "overflow modal out of bounds at {w}x{h} scale {us}: {modal:?}"
+            );
+            let vp = b
+                .event_modal_options_viewport
+                .expect("options viewport must be reported");
+            assert!(
+                vp.y >= modal.y && vp.y + vp.h <= modal.y + modal.h + 0.5,
+                "options viewport must lie inside the modal at {w}x{h} scale {us}: {vp:?}"
+            );
+
+            let cards = &b.event_modal_options;
+            assert_eq!(cards.len(), 6, "each option must get a card");
+            for i in 1..cards.len() {
+                let prev = cards[i - 1].card;
+                let cur = cards[i].card;
+                assert!(
+                    cur.y >= prev.y + prev.h - 0.5,
+                    "overflow: card {i} overlaps card {} at {w}x{h} scale {us}",
+                    i - 1
+                );
+            }
+            // Строки последствий всегда внутри своей карточки.
+            for (i, c) in cards.iter().enumerate() {
+                for line in &c.effects {
+                    assert!(
+                        line.y >= c.card.y - 0.5 && line.y + line.h <= c.card.y + c.card.h + 0.5,
+                        "overflow: effect line of card {i} sticks out of the card"
+                    );
+                }
+            }
+
+            let overflows = b.event_modal_options_content_h > vp.h + 0.5;
+            if overflows {
+                // Прокрутка до конца обязана показать последнюю карточку целиком:
+                // иначе вариант был бы недоступен и событие стало бы неразрешимым.
+                let max_scroll = b.event_modal_options_content_h - vp.h;
+                engine
+                    .input
+                    .scroll_offsets
+                    .insert("event_modal_options".to_string(), max_scroll);
+                let scrolled = engine.compute_bounds(w, h, 1.0, &snap);
+                let last = scrolled
+                    .event_modal_options
+                    .last()
+                    .expect("last card must exist")
+                    .card;
+                assert!(
+                    last.y >= vp.y - 0.5 && last.y + last.h <= vp.y + vp.h + 0.5,
+                    "after scrolling to the end the last card must be fully visible \
+                     at {w}x{h} scale {us}: {last:?} vs viewport {vp:?}"
+                );
+            } else {
+                // Без переполнения каждая карточка обязана быть видна сразу.
+                for (i, c) in cards.iter().enumerate() {
+                    assert!(
+                        c.card.y >= vp.y - 0.5 && c.card.y + c.card.h <= vp.y + vp.h + 0.5,
+                        "card {i} must be visible without scrolling at {w}x{h} scale {us}: \
+                         {:?} vs viewport {vp:?}",
+                        c.card
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn event_modal_and_v2_mechanics_fit_1280x720() {
     let docs = load_real_gui_docs();

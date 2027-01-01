@@ -12,7 +12,7 @@ pub mod text;
 pub use draw_list::{PrimitiveKind, UiDrawBatch, UiDrawList, UiPrimitive, UiRect};
 pub use dsl::{GuiDocument, GuiDocumentSet, GuiNode, GuiParseError, WidgetKind, parse_gui_document};
 pub use input::{HitRegion, TooltipTarget, UiInputState};
-pub use layout::{GameUiEngine, LayoutBoundsReport, compute_attachment_rect};
+pub use layout::{EventOptionGeometry, GameUiEngine, LayoutBoundsReport, compute_attachment_rect};
 pub use scale::UiScale;
 pub use snapshot::{
     UiAction, UiAlert, UiAlertKind, UiAlertSeverity, UiBuilding, UiCouncil, UiCouncilSeat,

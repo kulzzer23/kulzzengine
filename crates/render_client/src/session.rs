@@ -96,13 +96,16 @@ fn effect_rule_lines(
 ) -> Vec<game_ui::UiEffectLine> {
     let mut out = Vec::with_capacity(effects.len());
     for eff in effects {
-        let (text_ru, positive) = match *eff {
+        // Один эффект может дать несколько строк (совет меняет и влияние, и лояльность),
+        // поэтому сначала собираем строки, потом дописываем их в результат.
+        let mut lines: Vec<(String, Option<bool>)> = Vec::new();
+        match *eff {
             core_sim::EffectRule::AddTreasury { amount } => {
                 let r = amount.raw();
-                (
+                lines.push((
                     format!("Казна: {}", game_ui::format_signed_clean(r)),
                     Some(r >= 0),
-                )
+                ));
             }
             core_sim::EffectRule::AddMechanicValue { target, delta } => {
                 let label = catalog
@@ -111,10 +114,10 @@ fn effect_rule_lines(
                     .map(|m| m.name_ru.as_str())
                     .unwrap_or("механика");
                 let r = delta.raw();
-                (
+                lines.push((
                     format!("{label}: {}", game_ui::format_signed_clean(r)),
                     Some(r >= 0),
-                )
+                ));
             }
             core_sim::EffectRule::AddModifier {
                 modifier,
@@ -125,10 +128,10 @@ fn effect_rule_lines(
                     .get(modifier.0 as usize)
                     .map(|m| m.name_ru.as_str())
                     .unwrap_or("модификатор");
-                (
+                lines.push((
                     format!("Модификатор «{mr}» на {} дн.", duration_days.abs()),
                     Some(true),
-                )
+                ));
             }
             core_sim::EffectRule::AddVar { var_id, delta } => {
                 let label = catalog
@@ -137,10 +140,10 @@ fn effect_rule_lines(
                     .map(|v| v.name_ru.as_str())
                     .unwrap_or("переменная");
                 let r = delta.raw();
-                (
+                lines.push((
                     format!("{label}: {}", game_ui::format_signed_clean(r)),
                     Some(r >= 0),
-                )
+                ));
             }
             core_sim::EffectRule::SetVar { var_id, value } => {
                 let label = catalog
@@ -148,10 +151,10 @@ fn effect_rule_lines(
                     .get(var_id.0 as usize)
                     .map(|v| v.name_ru.as_str())
                     .unwrap_or("переменная");
-                (
+                lines.push((
                     format!("{label} = {}", game_ui::format_clean(value.raw())),
                     Some(true),
-                )
+                ));
             }
             core_sim::EffectRule::AddPool { target, delta } => {
                 let label = catalog
@@ -160,10 +163,10 @@ fn effect_rule_lines(
                     .map(|m| m.name_ru.as_str())
                     .unwrap_or("резерв");
                 let r = delta.raw();
-                (
+                lines.push((
                     format!("{label}: {}", game_ui::format_signed_clean(r)),
                     Some(r >= 0),
-                )
+                ));
             }
             core_sim::EffectRule::AddSituation { target, delta } => {
                 let label = catalog
@@ -173,10 +176,10 @@ fn effect_rule_lines(
                     .unwrap_or("кризис");
                 let r = delta.raw();
                 // Рост кризиса — ухудшение, снижение — улучшение.
-                (
+                lines.push((
                     format!("{label}: {}", game_ui::format_signed_clean(r)),
                     Some(r <= 0),
-                )
+                ));
             }
             core_sim::EffectRule::AddCouncil {
                 target,
@@ -203,29 +206,34 @@ fn effect_rule_lines(
                         })
                         .unwrap_or_else(|| format!("место #{}", seat_idx))
                 };
-                let mut parts = Vec::new();
                 if influence_delta.raw() != 0 {
-                    parts.push(format!(
-                        "влияние {}",
-                        game_ui::format_signed_clean(influence_delta.raw())
+                    // Влияние — нейтральный сдвиг: янтарный, без оценки «хорошо/плохо».
+                    lines.push((
+                        format!(
+                            "{label} · {seat_txt}: влияние {}",
+                            game_ui::format_signed_clean(influence_delta.raw())
+                        ),
+                        None,
                     ));
                 }
                 if loyalty_delta.raw() != 0 {
-                    parts.push(format!(
-                        "лояльность {}",
-                        game_ui::format_signed_clean(loyalty_delta.raw())
+                    let r = loyalty_delta.raw();
+                    lines.push((
+                        format!(
+                            "{label} · {seat_txt}: лояльность {}",
+                            game_ui::format_signed_clean(r)
+                        ),
+                        Some(r >= 0),
                     ));
                 }
-                if parts.is_empty() {
-                    parts.push("без изменений".to_string());
+                if lines.is_empty() {
+                    lines.push((format!("{label} · {seat_txt}: без изменений"), None));
                 }
-                (
-                    format!("{label} · {seat_txt}: {}", parts.join(", ")),
-                    Some(influence_delta.raw() >= 0 && loyalty_delta.raw() >= 0),
-                )
             }
-        };
-        out.push(game_ui::UiEffectLine { text_ru, positive });
+        }
+        for (text_ru, positive) in lines {
+            out.push(game_ui::UiEffectLine { text_ru, positive });
+        }
     }
     out
 }
@@ -275,21 +283,23 @@ fn declarative_effect_lines(
 ) -> Vec<game_ui::UiEffectLine> {
     let mut out = Vec::with_capacity(effects.len());
     for eff in effects {
-        let (text_ru, positive) = match eff {
+        // Один эффект может дать несколько строк (совет меняет и влияние, и лояльность).
+        let mut lines: Vec<(String, Option<bool>)> = Vec::new();
+        match eff {
             vfs_parser::DeclarativeEffect::AddTreasury { amount } => {
                 let r = amount.raw();
-                (
+                lines.push((
                     format!("Казна: {}", game_ui::format_signed_clean(r)),
                     Some(r >= 0),
-                )
+                ));
             }
             vfs_parser::DeclarativeEffect::AddMechanicValue { target, amount } => {
                 let label = mechanic_label_ru(catalog, target);
                 let r = amount.raw();
-                (
+                lines.push((
                     format!("{label}: {}", game_ui::format_signed_clean(r)),
                     Some(r >= 0),
-                )
+                ));
             }
             vfs_parser::DeclarativeEffect::AddModifier { modifier, days } => {
                 let mr = catalog
@@ -298,42 +308,42 @@ fn declarative_effect_lines(
                     .find(|m| m.id == *modifier)
                     .map(|m| m.name_ru.as_str())
                     .unwrap_or(modifier.as_str());
-                (
+                lines.push((
                     format!("Модификатор «{mr}» на {} дн.", days.abs()),
                     Some(true),
-                )
+                ));
             }
             vfs_parser::DeclarativeEffect::AddVar { var, amount } => {
                 let label = dynamic_var_label_ru(catalog, var);
                 let r = amount.raw();
-                (
+                lines.push((
                     format!("{label}: {}", game_ui::format_signed_clean(r)),
                     Some(r >= 0),
-                )
+                ));
             }
             vfs_parser::DeclarativeEffect::SetVar { var, value } => {
                 let label = dynamic_var_label_ru(catalog, var);
-                (
+                lines.push((
                     format!("{label} = {}", game_ui::format_clean(value.raw())),
                     Some(true),
-                )
+                ));
             }
             vfs_parser::DeclarativeEffect::AddPool { target, amount } => {
                 let label = mechanic_label_ru(catalog, target);
                 let r = amount.raw();
-                (
+                lines.push((
                     format!("{label}: {}", game_ui::format_signed_clean(r)),
                     Some(r >= 0),
-                )
+                ));
             }
             vfs_parser::DeclarativeEffect::AddSituation { target, amount } => {
                 let label = mechanic_label_ru(catalog, target);
                 let r = amount.raw();
                 // Для кризиса рост значения — ухудшение, снижение — улучшение.
-                (
+                lines.push((
                     format!("{label}: {}", game_ui::format_signed_clean(r)),
                     Some(r <= 0),
-                )
+                ));
             }
             vfs_parser::DeclarativeEffect::AddCouncil {
                 target,
@@ -346,29 +356,34 @@ fn declarative_effect_lines(
                     .as_deref()
                     .map(|s| council_seat_label_ru(catalog, target, s))
                     .unwrap_or_else(|| "все места".to_string());
-                let mut parts = Vec::new();
                 if influence.raw() != 0 {
-                    parts.push(format!(
-                        "влияние {}",
-                        game_ui::format_signed_clean(influence.raw())
+                    // Влияние — нейтральный сдвиг: янтарный, без оценки «хорошо/плохо».
+                    lines.push((
+                        format!(
+                            "{label} · {seat_txt}: влияние {}",
+                            game_ui::format_signed_clean(influence.raw())
+                        ),
+                        None,
                     ));
                 }
                 if loyalty.raw() != 0 {
-                    parts.push(format!(
-                        "лояльность {}",
-                        game_ui::format_signed_clean(loyalty.raw())
+                    let r = loyalty.raw();
+                    lines.push((
+                        format!(
+                            "{label} · {seat_txt}: лояльность {}",
+                            game_ui::format_signed_clean(r)
+                        ),
+                        Some(r >= 0),
                     ));
                 }
-                if parts.is_empty() {
-                    parts.push("без изменений".to_string());
+                if lines.is_empty() {
+                    lines.push((format!("{label} · {seat_txt}: без изменений"), None));
                 }
-                (
-                    format!("{label} · {seat_txt}: {}", parts.join(", ")),
-                    Some(influence.raw() >= 0 && loyalty.raw() >= 0),
-                )
             }
-        };
-        out.push(game_ui::UiEffectLine { text_ru, positive });
+        }
+        for (text_ru, positive) in lines {
+            out.push(game_ui::UiEffectLine { text_ru, positive });
+        }
     }
     out
 }
@@ -4677,6 +4692,76 @@ mod tests {
                     && btn.rect.x + btn.rect.w <= modal.x + modal.w + 1.0,
                 "option {oi} must lie inside the modal: {:?} vs {modal:?}",
                 btn.rect
+            );
+        }
+
+        // Карточки: каждая следующая начинается строго ниже предыдущей, без наложения.
+        let cards = &bounds.event_modal_options;
+        assert_eq!(
+            cards.len(),
+            ev.options.len(),
+            "every option must get its own card geometry"
+        );
+        for i in 1..cards.len() {
+            let prev = cards[i - 1].card;
+            let cur = cards[i].card;
+            assert!(
+                cur.y >= prev.y + prev.h - 0.5,
+                "card {i} must start below card {}: {:?} vs {:?}",
+                i - 1,
+                cur,
+                prev
+            );
+        }
+
+        // Внутри каждой карточки: подпись и все строки последствий лежат в её границах
+        // с непустым отступом снизу, а эффектов ровно столько, сколько строк.
+        for (i, (card, opt)) in cards.iter().zip(ev.options.iter()).enumerate() {
+            assert!(
+                card.card.y + card.card.h <= modal.y + modal.h + 0.5,
+                "card {i} must fit inside the modal: {:?} vs {modal:?}",
+                card.card
+            );
+            assert_eq!(
+                card.effects.len(),
+                opt.effects.len().max(1),
+                "card {i} must have one text rect per effect line"
+            );
+            assert!(
+                card.label.y >= card.card.y && card.label.y + card.label.h <= card.card.y + card.card.h,
+                "card {i} label must lie inside the card"
+            );
+            let last = card
+                .effects
+                .last()
+                .copied()
+                .expect("card must have at least one effect line rect");
+            let bottom_margin = card.card.y + card.card.h - (last.y + last.h);
+            assert!(
+                bottom_margin > 0.5,
+                "card {i}: last effect line must keep a bottom margin, got {bottom_margin} (line {last:?}, card {:?})",
+                card.card
+            );
+            for (li, line) in card.effects.iter().enumerate() {
+                assert!(
+                    line.y >= card.card.y && line.y + line.h <= card.card.y + card.card.h,
+                    "card {i} effect line {li} must lie strictly inside the card: {line:?} vs {:?}",
+                    card.card
+                );
+                assert!(
+                    line.x >= card.card.x && line.x + line.w <= card.card.x + card.card.w + 0.5,
+                    "card {i} effect line {li} must not overflow the card horizontally: {line:?}"
+                );
+            }
+        }
+
+        // Внизу окна не должно оставаться лишней пустоты: последняя карточка почти
+        // упирается в нижнюю внутреннюю кромку (отступ не больше одного padding).
+        if let Some(last) = cards.last() {
+            let leftover = (modal.y + modal.h) - (last.card.y + last.card.h);
+            assert!(
+                leftover <= 40.0,
+                "modal has too much empty space below the last card: {leftover}px"
             );
         }
     }

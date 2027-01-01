@@ -59,15 +59,28 @@ fn find_node_by_id<'a>(nodes: &'a [GuiNode], id: &str) -> Option<&'a GuiNode> {
     None
 }
 
-/// Геометрия модального окна события: прямоугольник и высоты блоков.
-#[derive(Clone, Copy, Debug)]
+/// Геометрия одной карточки варианта ответа: рамка, ромб с номером, подпись и строки последствий.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventOptionGeometry {
+    pub card: UiRect,
+    pub number: UiRect,
+    pub label: UiRect,
+    /// По одной строке на каждый эффект (при отсутствии эффектов — одна строка-заглушка).
+    pub effects: Vec<UiRect>,
+}
+
+/// Геометрия модального окна события: рамка фолианта и блоки содержимого.
+#[derive(Clone, Debug)]
 struct EventModalGeometry {
     rect: UiRect,
-    pad: f32,
-    title_h: f32,
-    desc_h: f32,
-    option_h: f32,
-    option_gap: f32,
+    title: UiRect,
+    desc: UiRect,
+    /// Область списка вариантов: одновременно область клика колесом и границы обрезки.
+    options_viewport: UiRect,
+    /// Полная высота содержимого списка вариантов (может превышать высоту области).
+    options_content_h: f32,
+    /// Карточки вариантов в координатах содержимого (без учёта прокрутки).
+    options: Vec<EventOptionGeometry>,
 }
 
 /// Результат проверки геометрии панелей на экране (для тестов на 4 разрешениях).
@@ -82,6 +95,12 @@ pub struct LayoutBoundsReport {
     pub province_card: Option<UiRect>,
     /// Прямоугольник модального окна ожидающего события (если событие есть в очереди).
     pub event_modal: Option<UiRect>,
+    /// Видимая область списка вариантов (по ней обрезается и по ней же идёт прокрутка).
+    pub event_modal_options_viewport: Option<UiRect>,
+    /// Полная высота содержимого списка вариантов (может превышать видимую область).
+    pub event_modal_options_content_h: f32,
+    /// Карточки вариантов ответа ожидающего события (в порядке показа, с учётом прокрутки).
+    pub event_modal_options: Vec<EventOptionGeometry>,
 }
 
 /// Внутренние UI-команды, обрабатываемые самим `GameUiEngine` (вкладки, поповеры).
@@ -106,12 +125,15 @@ pub struct GameUiEngine {
     pub outliner_collapsed: bool,
     pub drawer_anim_t: f32,
 
-    last_layout_key: (u64, u32, u32, u32, Option<UiDrawerTab>, bool, bool, u32, bool),
+    last_layout_key: (u64, u32, u32, u32, Option<UiDrawerTab>, bool, bool, u32, bool, u32),
     cached_bounds: Option<LayoutBoundsReport>,
     taffy: TaffyTree<()>,
 }
 
 impl GameUiEngine {
+    /// Идентификатор области прокрутки списка вариантов в модальном окне события.
+    const EVENT_OPTIONS_SCROLL: &'static str = "event_modal_options";
+
     pub fn new(docs: GuiDocumentSet, extra_fonts: &[(&str, Vec<u8>)]) -> Self {
         Self {
             docs,
@@ -122,7 +144,7 @@ impl GameUiEngine {
             country_picker_open: false,
             outliner_collapsed: false,
             drawer_anim_t: 0.0,
-            last_layout_key: (u64::MAX, 0, 0, 0, None, false, false, 0, false),
+            last_layout_key: (u64::MAX, 0, 0, 0, None, false, false, 0, false, 0),
             cached_bounds: None,
             taffy: TaffyTree::new(),
         }
@@ -165,6 +187,8 @@ impl GameUiEngine {
             snap.selected_province.is_some(),
             anim_q,
             snap.pending_event.is_some(),
+            // Смещение прокрутки списка вариантов влияет на раскладку модалки.
+            (self.input.scroll_of(Self::EVENT_OPTIONS_SCROLL) * 100.0).round() as u32,
         );
         if self.last_layout_key == key
             && let Some(b) = &self.cached_bounds
@@ -296,10 +320,16 @@ impl GameUiEngine {
             Some(UiRect::new(px, s.viewport_h - ch - s.px(14.0), cw, ch))
         });
 
-        let event_modal = snap
+        let event_geometry = snap
             .pending_event
             .as_ref()
-            .map(|ev| self.event_modal_geometry(ev).rect);
+            .map(|ev| self.event_modal_geometry(ev));
+        let event_modal = event_geometry.as_ref().map(|g| g.rect);
+        let event_modal_options_viewport =
+            event_geometry.as_ref().map(|g| g.options_viewport);
+        let event_modal_options_content_h =
+            event_geometry.as_ref().map(|g| g.options_content_h).unwrap_or(0.0);
+        let event_modal_options = event_geometry.map(|g| g.options).unwrap_or_default();
 
         let report = LayoutBoundsReport {
             top_bar,
@@ -310,6 +340,9 @@ impl GameUiEngine {
             map_controls,
             province_card,
             event_modal,
+            event_modal_options_viewport,
+            event_modal_options_content_h,
+            event_modal_options,
         };
         self.cached_bounds = Some(report.clone());
         report
@@ -422,11 +455,21 @@ impl GameUiEngine {
         // Модальное окно ожидающего события — отдельным батчем поверх карты и всего HUD.
         if let Some(ev) = &snap.pending_event {
             let mut modal_prims = Vec::new();
-            self.draw_event_modal(&mut modal_prims, snap, ev, bounds.event_modal);
+            let mut option_prims = Vec::new();
+            let option_scissor =
+                self.draw_event_modal(&mut modal_prims, &mut option_prims, snap, ev, bounds.event_modal);
             if !modal_prims.is_empty() {
                 batches.push(UiDrawBatch {
                     scissor: None,
                     primitives: modal_prims,
+                });
+            }
+            // Список вариантов обрезается по своей области: если вариантов больше,
+            // чем влезает в окно, он прокручивается, а не вылезает за фолиант.
+            if !option_prims.is_empty() {
+                batches.push(UiDrawBatch {
+                    scissor: option_scissor,
+                    primitives: option_prims,
                 });
             }
         }
@@ -713,10 +756,64 @@ impl GameUiEngine {
             0.09,
             ColorRgba::from_rgba8(185, 175, 155, 255),
         ));
+        // Справа оставлено место под кнопку закрытия/сворачивания у панелей,
+        // которые её рисуют поверх шапки.
         out.push(UiPrimitive::sdf_panel(UiRect::new(rect.x + s.px(10.0), rect.y + s.px(5.0), rect.w - s.px(38.0), rect.h - s.px(10.0)), ColorRgba::from_rgba8(12, 16, 20, 140), ColorRgba::from_rgba8(12, 16, 20, 140), ColorRgba::TRANSPARENT, 0.0).with_style(s.px(2.0), false, 0.0));
         let ivory = self.style_color("ivory", ColorRgba::IVORY);
         let fsz = s.text_px(font_size);
         self.text.emit_text(out, title, UiRect::new(rect.x + s.px(18.0), rect.y + (rect.h - fsz * 1.15) * 0.5, rect.w - s.px(44.0), 0.0), (FontRole::Display, fsz), ivory, true);
+    }
+
+    /// Шапка с РАВНЫМИ полями слева и справа — для панелей без кнопок поверх шапки.
+    ///
+    /// Нужна там, где асимметричный отступ `emit_header` выглядел бы как
+    /// оборванная справа полоса (например, заголовок окна события).
+    fn emit_header_symmetric(
+        &mut self,
+        out: &mut Vec<UiPrimitive>,
+        rect: UiRect,
+        title: &str,
+        font_size: f32,
+    ) {
+        let s = self.scale;
+        out.push(UiPrimitive::slice_3h(
+            rect,
+            "gfx/ui/frames/header_banner.png".to_string(),
+            0.18,
+            0.09,
+            ColorRgba::from_rgba8(185, 175, 155, 255),
+        ));
+        let inset_x = s.px(12.0);
+        out.push(
+            UiPrimitive::sdf_panel(
+                UiRect::new(
+                    rect.x + inset_x,
+                    rect.y + s.px(5.0),
+                    (rect.w - inset_x * 2.0).max(s.px(8.0)),
+                    rect.h - s.px(10.0),
+                ),
+                ColorRgba::from_rgba8(12, 16, 20, 140),
+                ColorRgba::from_rgba8(12, 16, 20, 140),
+                ColorRgba::TRANSPARENT,
+                0.0,
+            )
+            .with_style(s.px(2.0), false, 0.0),
+        );
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
+        let fsz = s.text_px(font_size);
+        self.text.emit_text(
+            out,
+            title,
+            UiRect::new(
+                rect.x + s.px(18.0),
+                rect.y + (rect.h - fsz * 1.15) * 0.5,
+                (rect.w - s.px(36.0)).max(s.px(8.0)),
+                0.0,
+            ),
+            (FontRole::Display, fsz),
+            ivory,
+            true,
+        );
     }
 
     fn emit_button(&mut self, out: &mut Vec<UiPrimitive>, id: &str, rect: UiRect, (label, font_size): (&str, f32), (enabled, selected): (bool, bool), (action, tooltip): (Option<UiAction>, Option<TooltipTarget>)) {
@@ -1780,55 +1877,222 @@ impl GameUiEngine {
         }
     }
 
-    /// Компактное модальное окно ожидающего события: заголовок, описание и кнопки вариантов.
-    /// Всегда вписывается в вьюпорт (`1280x720` включительно) и закрывается после выбора.
-    /// Геометрия модального окна события: прямоугольник окна и высоты блоков.
+    /// Геометрия модального окна события.
     ///
-    /// Считается один раз и используется и отрисовкой, и отчётом `event_modal`,
-    /// чтобы они не расходились. Размеры шрифтов берутся через `text_px`.
+    /// Единственный источник правды: используется и отрисовкой, и отчётом
+    /// `LayoutBoundsReport`, поэтому они не могут разойтись.
+    ///
+    /// Высота КАЖДОЙ карточки варианта считается по фактическому числу
+    /// перенесённых строк последствий (плюс верхний и нижний padding), а высота
+    /// окна — как сумма этих высот и зазоров. Поэтому внизу нет пустоты,
+    /// а карточки не наезжают друг на друга. Если контента слишком много для
+    /// вьюпорта, гибкие зазоры и padding сжимаются до минимума, чтобы карточки
+    /// остались внутри окна.
     fn event_modal_geometry(
         &mut self,
         ev: &crate::snapshot::UiPendingEvent,
     ) -> EventModalGeometry {
         let s = self.scale;
-        let pad = s.text_px(18.0);
         let modal_w = s.px(560.0).min(s.viewport_w - s.px(24.0)).max(s.px(300.0));
-        let inner_w = modal_w - pad * 2.0;
+        let inner_w = (modal_w - s.px(20.0)).max(s.px(120.0));
+
         let title_h = s.text_px(34.0);
+        let divider_h = s.px(12.0);
+        let desc_font = s.text_px(13.5);
+        let label_font = s.text_px(14.5);
+        let eff_font = s.text_px(11.5);
+        let num_size = s.text_px(22.0);
+        let label_gap = s.px(4.0);
+        let num_x_off = s.px(10.0);
+        let text_x_off = num_x_off + num_size + s.px(10.0);
+        let text_w = (inner_w - text_x_off - s.px(12.0)).max(s.px(60.0));
+
         let desc_h = self
             .text
-            .measure(&ev.desc_ru, FontRole::Ui, s.text_px(13.5), inner_w)
+            .measure(&ev.desc_ru, FontRole::Ui, desc_font, inner_w)
             .1
             .max(s.text_px(18.0));
-        let option_h = s.text_px(40.0);
-        let option_gap = s.px(8.0);
-        let options_h = ev.options.len().max(1) as f32 * option_h
-            + (ev.options.len().saturating_sub(1)) as f32 * option_gap;
-        let total_h = pad + title_h + s.px(10.0) + desc_h + s.px(16.0) + options_h + pad;
-        let modal_h = total_h.min(s.viewport_h - s.px(16.0));
+
+        // Каждый эффект — отдельная строка: меньше переносов и свой цвет по знаку.
+        // Высоты зависят только от шрифтов и ширины, поэтому измеряем их один раз.
+        let mut labels: Vec<f32> = Vec::with_capacity(ev.options.len());
+        let mut line_sets: Vec<Vec<f32>> = Vec::with_capacity(ev.options.len());
+        for opt in &ev.options {
+            labels.push(
+                self.text
+                    .measure(&opt.label_ru, FontRole::Display, label_font, text_w)
+                    .1
+                    .max(label_font * 1.25),
+            );
+            let lines: Vec<f32> = if opt.effects.is_empty() {
+                vec![eff_font * 1.25]
+            } else {
+                opt.effects
+                    .iter()
+                    .map(|e| {
+                        self.text
+                            .measure(&e.text_ru, FontRole::Ui, eff_font, text_w)
+                            .1
+                            .max(eff_font * 1.25)
+                    })
+                    .collect()
+            };
+            line_sets.push(lines);
+        }
+
+        let eff_totals: Vec<f32> = line_sets.iter().map(|ls| ls.iter().sum::<f32>()).collect();
+
+        // Гибкие интервалы: при нехватке высоты сжимаются от `full` к `min`.
+        let pad_full = s.px(16.0);
+        let pad_min = s.px(10.0);
+        let card_pad_full = s.px(9.0);
+        let card_pad_min = s.px(3.0);
+        let opt_gap_full = s.px(8.0);
+        let opt_gap_min = s.px(3.0);
+        let g_title_full = s.px(2.0);
+        let g_title_min = s.px(1.0);
+        let g_div_full = s.px(8.0);
+        let g_div_min = s.px(4.0);
+        let g_desc_full = s.px(14.0);
+        let g_desc_min = s.px(6.0);
+
+        let avail = (s.viewport_h - s.px(16.0)).max(s.px(120.0));
+        let count = line_sets.len();
+        let lerp = |full: f32, min: f32, t: f32| min + (full - min) * t;
+        // Высота шапки (заголовок + описание) при данном сжатии `t`.
+        let head_for = |t: f32| {
+            let pad = lerp(pad_full, pad_min, t);
+            pad * 2.0
+                + title_h
+                + lerp(g_title_full, g_title_min, t)
+                + divider_h
+                + lerp(g_div_full, g_div_min, t)
+                + desc_h
+                + lerp(g_desc_full, g_desc_min, t)
+        };
+        let cards_for = |cpy: f32| -> f32 {
+            (0..count)
+                .map(|i| cpy * 2.0 + labels[i] + label_gap + eff_totals[i])
+                .sum()
+        };
+        let total_for = |t: f32| {
+            let cpy = lerp(card_pad_full, card_pad_min, t);
+            let gap = lerp(opt_gap_full, opt_gap_min, t);
+            head_for(t) + cards_for(cpy) + gap * (count.saturating_sub(1)) as f32
+        };
+
+        // Минимальное сжатие, при котором окно ещё влезает во вьюпорт.
+        // Если не влезает даже при полном сжатии — список вариантов станет прокручиваемым.
+        let mut t = 0.0f32;
+        for step in 0..=50 {
+            let cand = 1.0 - step as f32 / 50.0;
+            if total_for(cand) <= avail {
+                t = cand;
+                break;
+            }
+        }
+        let pad = lerp(pad_full, pad_min, t);
+        let card_pad_y = lerp(card_pad_full, card_pad_min, t);
+        let option_gap = lerp(opt_gap_full, opt_gap_min, t);
+        let g_title = lerp(g_title_full, g_title_min, t);
+        let g_div = lerp(g_div_full, g_div_min, t);
+        let g_desc = lerp(g_desc_full, g_desc_min, t);
+
+        let head_h = head_for(t);
+        let cards_h = cards_for(card_pad_y) + option_gap * (count.saturating_sub(1)) as f32;
+        let modal_h = (head_h + cards_h).min(avail).max(s.px(120.0));
         let rect = UiRect::new(
             ((s.viewport_w - modal_w) * 0.5).max(s.px(8.0)),
             ((s.viewport_h - modal_h) * 0.5).max(s.px(8.0)),
             modal_w,
             modal_h,
         );
+
+        // Все блоки внутри окна имеют РАВНЫЕ отступы слева и справа.
+        let title = UiRect::new(rect.x + pad, rect.y + pad, inner_w, title_h);
+        let desc = UiRect::new(
+            title.x,
+            title.y + title_h + g_title + divider_h + g_div,
+            inner_w,
+            desc_h,
+        );
+
+        // Область списка вариантов: остаток окна после шапки и нижнего поля.
+        // Если содержимое выше — список прокручивается, а не вылезает за фолиант.
+        let list_top = desc.y + desc_h + g_desc;
+        let options_viewport = UiRect::new(
+            rect.x + pad,
+            list_top,
+            inner_w,
+            (rect.y + rect.h - pad - list_top).max(0.0),
+        );
+
+        let mut options = Vec::with_capacity(count);
+        let mut y = list_top;
+        for i in 0..count {
+            let card_h = card_pad_y * 2.0 + labels[i] + label_gap + eff_totals[i];
+            let card = UiRect::new(rect.x + pad, y, inner_w, card_h);
+            let number = UiRect::new(
+                card.x + num_x_off,
+                card.y + (card.h - num_size) * 0.5,
+                num_size,
+                num_size,
+            );
+            let label = UiRect::new(card.x + text_x_off, card.y + card_pad_y, text_w, labels[i]);
+            let mut lines = Vec::with_capacity(line_sets[i].len());
+            let mut ly = label.y + labels[i] + label_gap;
+            for lh in &line_sets[i] {
+                lines.push(UiRect::new(card.x + text_x_off, ly, text_w, *lh));
+                ly += *lh;
+            }
+            options.push(EventOptionGeometry {
+                card,
+                number,
+                label,
+                effects: lines,
+            });
+            y += card_h + option_gap;
+        }
+
+        // Прокрутка списка вариантов: сдвигаем карточки вверх на текущее смещение.
+        // Ограничение применяется здесь же, поэтому перекрутить список нельзя.
+        let max_scroll = (cards_h - options_viewport.h).max(0.0);
+        let scroll = self.input.scroll_of(Self::EVENT_OPTIONS_SCROLL).clamp(0.0, max_scroll);
+        if scroll > 0.0 {
+            for o in &mut options {
+                let shift = |r: &mut UiRect| r.y -= scroll;
+                shift(&mut o.card);
+                shift(&mut o.number);
+                shift(&mut o.label);
+                for e in &mut o.effects {
+                    shift(e);
+                }
+            }
+        }
+
         EventModalGeometry {
             rect,
-            pad,
-            title_h,
-            desc_h,
-            option_h,
-            option_gap,
+            title,
+            desc,
+            options_viewport,
+            options_content_h: cards_h,
+            options,
         }
     }
 
+    /// Рисует модальное окно события.
+    ///
+    /// Хром фолианта идёт в `out` (без обрезки), а карточки вариантов — в
+    /// `options_out`, который рисуется отдельным батчем с обрезкой по области
+    /// списка. Возвращает прямоугольник обрезки для этого батча.
     fn draw_event_modal(
         &mut self,
         out: &mut Vec<UiPrimitive>,
+        options_out: &mut Vec<UiPrimitive>,
         snap: &UiSnapshot,
         ev: &crate::snapshot::UiPendingEvent,
         modal_rect: Option<UiRect>,
-    ) {
+    ) -> Option<[u32; 4]> {
         let s = self.scale;
         let bronze = self.style_color("bronze_mid", ColorRgba::from_rgba8(176, 139, 79, 255));
         let gold = self.style_color("bronze_bright", ColorRgba::from_rgba8(223, 194, 134, 255));
@@ -1852,13 +2116,27 @@ impl GameUiEngine {
         self.input.blocking_rects.push(veil);
 
         // Геометрия считается в `compute_bounds`, чтобы отрисовка и отчёт совпадали.
-        let g = match modal_rect {
-            Some(r) => EventModalGeometry {
-                rect: r,
-                ..self.event_modal_geometry(ev)
-            },
-            None => self.event_modal_geometry(ev),
-        };
+        let mut g = self.event_modal_geometry(ev);
+        if let Some(r) = modal_rect {
+            // Сдвигаем все блоки вместе с окном, сохраняя относительную раскладку.
+            let dx = r.x - g.rect.x;
+            let dy = r.y - g.rect.y;
+            let shift = |x: &mut UiRect| {
+                x.x += dx;
+                x.y += dy;
+            };
+            g.rect = r;
+            shift(&mut g.title);
+            shift(&mut g.desc);
+            for o in &mut g.options {
+                shift(&mut o.card);
+                shift(&mut o.number);
+                shift(&mut o.label);
+                for e in &mut o.effects {
+                    shift(e);
+                }
+            }
+        }
         let mr = g.rect;
 
         // Фолиант: рифлёная карта из `event_modal.gui` + углы и корешок.
@@ -1924,35 +2202,37 @@ impl GameUiEngine {
         }
         self.input.blocking_rects.push(mr);
 
-        // Заголовок: баннер с золотой линией.
-        let title_r = UiRect::new(
-            mr.x + g.pad,
-            mr.y + g.pad,
-            mr.w - g.pad * 2.0,
-            g.title_h,
-        );
-        self.emit_header(out, title_r, &ev.title_ru, 17.0);
+        // Заголовок: баннер ровно по внутренней ширине фолианта, с равными полями.
+        self.emit_header_symmetric(out, g.title, &ev.title_ru, 17.0);
         out.push(UiPrimitive::slice_3h(
-            UiRect::new(title_r.x, title_r.y + title_r.h + s.px(2.0), title_r.w, s.px(12.0)),
+            UiRect::new(g.title.x, g.title.y + g.title.h + s.px(2.0), g.title.w, s.px(12.0)),
             "gfx/ui/frames/divider_ornate.png".to_string(),
             0.14,
             0.09,
             ColorRgba::WHITE,
         ));
 
-        // Описание: крупнее и с межстрочным интервалом из `text_px`.
-        let desc_r = UiRect::new(
-            title_r.x + s.px(4.0),
-            title_r.y + title_r.h + s.px(10.0),
-            title_r.w - s.px(8.0),
-            g.desc_h,
+        // Описание: крупнее, перенос по внутренней ширине.
+        self.text.emit_text(
+            out,
+            &ev.desc_ru,
+            g.desc,
+            (FontRole::Ui, s.text_px(13.5)),
+            ivory,
+            false,
         );
-        self.text.emit_text(out, &ev.desc_ru, desc_r, (FontRole::Ui, s.text_px(13.5)), ivory, false);
 
-        // Варианты: крупные карточки-кнопки с эффектами прямо в них.
-        let mut by = desc_r.y + g.desc_h + s.px(16.0);
-        for (oi, opt) in ev.options.iter().enumerate() {
-            let br = UiRect::new(title_r.x, by, title_r.w, g.option_h);
+        // Список вариантов прокручивается, если не влезает в окно.
+        let max_scroll = (g.options_content_h - g.options_viewport.h).max(0.0);
+        self.input.scroll_regions.push((
+            Self::EVENT_OPTIONS_SCROLL.to_string(),
+            g.options_viewport,
+            max_scroll,
+        ));
+
+        // Варианты: карточки, высота которых посчитана по числу строк последствий.
+        for (oi, (opt, og)) in ev.options.iter().zip(g.options.iter()).enumerate() {
+            let br = og.card;
             let hovered = self.input.hovered_id.as_deref() == Some(&format!("event_option_{oi}"));
             let (bg_top, bg_bot, border_c) = if hovered {
                 (
@@ -1967,73 +2247,103 @@ impl GameUiEngine {
                     bronze,
                 )
             };
-            out.push(
+            options_out.push(
                 UiPrimitive::sdf_panel(br, bg_top, bg_bot, border_c, s.stroke_px(1.0))
                     .with_style(s.px(3.0), hovered, 0.0),
             );
             // Номер варианта в ромбе слева.
-            let num_r = UiRect::new(br.x + s.px(10.0), br.y + (br.h - s.text_px(22.0)) * 0.5, s.text_px(22.0), s.text_px(22.0));
-            out.push(
-                UiPrimitive::sdf_panel(num_r, gold, bronze, ColorRgba::from_rgba8(14, 18, 22, 255), s.stroke_px(1.0))
-                    .with_style(s.px(11.0), true, 0.0),
+            options_out.push(
+                UiPrimitive::sdf_panel(
+                    og.number,
+                    gold,
+                    bronze,
+                    ColorRgba::from_rgba8(14, 18, 22, 255),
+                    s.stroke_px(1.0),
+                )
+                .with_style(s.px(11.0), true, 0.0),
             );
             self.text.emit_text(
-                out,
+                options_out,
                 &format!("{}", oi + 1),
-                UiRect::new(num_r.x + s.px(7.0), num_r.y + s.px(3.0), num_r.w, 0.0),
+                UiRect::new(
+                    og.number.x + s.px(7.0),
+                    og.number.y + s.px(3.0),
+                    og.number.w,
+                    0.0,
+                ),
                 (FontRole::Display, s.text_px(12.5)),
                 ColorRgba::from_rgba8(18, 22, 26, 255),
                 false,
             );
             self.text.emit_text(
-                out,
+                options_out,
                 &opt.label_ru,
-                UiRect::new(num_r.x + num_r.w + s.px(10.0), br.y + s.px(7.0), br.w - num_r.w - s.px(30.0), 0.0),
+                og.label,
                 (FontRole::Display, s.text_px(14.5)),
                 ivory,
                 false,
             );
-            // Эффекты варианта — короткой строкой прямо под подписью.
-            let eff_txt = if opt.effects.is_empty() {
-                "без последствий".to_string()
+
+            // Каждый эффект — отдельной строкой и своим цветом по знаку:
+            // ухудшение — красный, улучшение — зелёный, нейтральный сдвиг — янтарный.
+            if opt.effects.is_empty() {
+                if let Some(r) = og.effects.first() {
+                    self.text.emit_text(
+                        options_out,
+                        "без последствий",
+                        *r,
+                        (FontRole::Ui, s.text_px(11.5)),
+                        sec,
+                        false,
+                    );
+                }
             } else {
-                opt.effects
-                    .iter()
-                    .map(|e| e.text_ru.as_str())
-                    .collect::<Vec<_>>()
-                    .join("  •  ")
-            };
-            let eff_col = if opt.effects.is_empty() {
-                sec
-            } else if opt.effects.iter().all(|e| e.positive == Some(true)) {
-                jade
-            } else if opt.effects.iter().all(|e| e.positive == Some(false)) {
-                ruby
-            } else {
-                sec
-            };
-            self.text.emit_text(
-                out,
-                &eff_txt,
-                UiRect::new(num_r.x + num_r.w + s.px(10.0), br.y + s.text_px(25.0), br.w - num_r.w - s.px(30.0), 0.0),
-                (FontRole::Ui, s.text_px(11.5)),
-                eff_col,
-                false,
-            );
-            self.input.hit_regions.push(HitRegion {
-                id: format!("event_option_{oi}"),
-                rect: br,
-                action: Some(UiAction::ResolveEvent {
-                    country_id: snap.country_id,
-                    event_id: ev.event_id,
-                    option_idx: oi as u16,
-                }),
-                tooltip: Some(TooltipTarget::PendingEvent(oi)),
-                scroll_container_id: None,
-                slider_country_id: None,
-            });
-            by += g.option_h + g.option_gap;
+                for (eff, r) in opt.effects.iter().zip(og.effects.iter()) {
+                    let col = match eff.positive {
+                        Some(true) => jade,
+                        Some(false) => ruby,
+                        None => gold,
+                    };
+                    self.text.emit_text(
+                        options_out,
+                        &eff.text_ru,
+                        *r,
+                        (FontRole::Ui, s.text_px(11.5)),
+                        col,
+                        false,
+                    );
+                }
+            }
+
+            // Кликабельна только видимая часть карточки: прокрученную за край
+            // часть списка нажимать нельзя, иначе выбор срабатывал бы «вслепую».
+            let top = br.y.max(g.options_viewport.y);
+            let bottom = (br.y + br.h).min(g.options_viewport.y + g.options_viewport.h);
+            if bottom - top > 1.0 {
+                self.input.hit_regions.push(HitRegion {
+                    id: format!("event_option_{oi}"),
+                    rect: UiRect::new(br.x, top, br.w, bottom - top),
+                    action: Some(UiAction::ResolveEvent {
+                        country_id: snap.country_id,
+                        event_id: ev.event_id,
+                        option_idx: oi as u16,
+                    }),
+                    tooltip: Some(TooltipTarget::PendingEvent(oi)),
+                    scroll_container_id: None,
+                    slider_country_id: None,
+                });
+            }
         }
+
+        // Обрезка только по вертикали: по горизонтали карточки и так внутри окна,
+        // а скруглённые края фолианта не должны срезать их рамки по бокам.
+        let vp = g.options_viewport;
+        Some([
+            mr.x.max(0.0) as u32,
+            vp.y.max(0.0) as u32,
+            mr.w.max(1.0) as u32,
+            vp.h.max(1.0) as u32,
+        ])
     }
 
     fn draw_tooltip(&mut self, out: &mut Vec<UiPrimitive>, snap: &UiSnapshot) {
