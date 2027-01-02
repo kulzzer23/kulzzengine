@@ -1,6 +1,7 @@
 //! Virtual filesystem, manifest loader, DSL parser, schema, catalog, and diagnostics for 4X Sandbox.
 
 pub mod catalog;
+pub mod client_config;
 pub mod diagnostics;
 pub mod dsl;
 pub mod manifest;
@@ -13,9 +14,17 @@ pub mod writer;
 pub use catalog::{
     CatalogChanged, CatalogCountryInit, CatalogRevision, CategoryChecksums, CompiledCatalog,
     CouncilSeatDef, CountryDef, DeclarativeEffect, DefinesDef, DynamicVarDef, EnabledFor, EventDef,
-    EventOptionDef, GaugeThresholdDef, GoodDef, MechanicActionDef, MechanicArchetype, MechanicDef,
-    ModifierDef, PopTypeDef, SituationPhaseDef, compile_catalog_from_vfs,
-    compile_catalog_from_vfs_with_overlay,
+    EventOptionDef, FortDef, GaugeThresholdDef, GoodDef, MechanicActionDef, MechanicArchetype,
+    MechanicDef, ModifierDef, PopTypeDef, SituationPhaseDef, TacticDef, UnitDef,
+    compile_catalog_from_vfs, compile_catalog_from_vfs_with_overlay,
+};
+pub use client_config::{
+    CLIENT_TIME_SETTINGS_REL_PATH, ClientTimeSettings, DAYS_PER_YEAR, DEFAULT_DAYS_PER_SECOND,
+    DEFAULT_FIXED_TIME_OF_DAY, DEFAULT_MAX_DT_SEC, DEFAULT_MAX_STEPS_PER_FRAME,
+    DEFAULT_MAX_VISUAL_CYCLES_PER_SEC, DEFAULT_SIM_DAYS_PER_CYCLE, DayNightMode,
+    MAX_DAYS_PER_SECOND, MAX_MAX_DT_SEC, MAX_MAX_STEPS_PER_FRAME, MAX_SIM_DAYS_PER_CYCLE,
+    MAX_VISUAL_CYCLES_PER_SEC, MIN_DAYS_PER_SECOND, MIN_MAX_DT_SEC, MIN_MAX_STEPS_PER_FRAME,
+    MIN_SIM_DAYS_PER_CYCLE, MIN_VISUAL_CYCLES_PER_SEC, client_time_settings_path,
 };
 pub use diagnostics::{Diagnostic, DiagnosticReport, Severity};
 pub use dsl::{

@@ -95,12 +95,8 @@ impl RenderStyleParams {
     pub fn apply_time_of_day(&mut self, hours: f32) {
         let h = hours.rem_euclid(24.0);
         // Солнечная дуга: рассвет 6:00, полдень 12:30, закат 19:00.
-        let sun_angle = ((h - 6.0) / 13.0) * std::f32::consts::PI;
-        let raw_sin = if (5.0..=20.0).contains(&h) {
-            sun_angle.sin()
-        } else {
-            -0.5
-        };
+        let phase = (h - 12.5) * std::f32::consts::TAU / 24.0;
+        let raw_sin = phase.cos() + 0.13;
 
         // Плавный коэффициент ночи: 0 (день) → 1 (глубокая ночь).
         let night = 1.0 - smoothstep_f32(-0.18, 0.26, raw_sin);
@@ -109,23 +105,10 @@ impl RenderStyleParams {
         self.night_factor = night;
         self.twilight_factor = twilight * (1.0 - night * 0.45);
 
-        if night < 0.78 {
-            // Дневная дуга солнца (восток → юг → запад).
-            let az_deg = 25.0 + (h - 6.0).clamp(-1.0, 14.0) * 14.5;
-            let el_deg = (raw_sin.max(0.0) * 44.0).clamp(9.0, 48.0);
-            self.sun_azimuth = az_deg.to_radians();
-            self.sun_elevation = el_deg.to_radians();
-        } else {
-            // Лунная дуга ночью (спокойный прохладный боковой свет).
-            let moon_t = if h >= 20.0 {
-                (h - 20.0) / 10.0
-            } else {
-                (h + 4.0) / 10.0
-            };
-            let az_deg = 215.0 + moon_t.clamp(0.0, 1.0) * 110.0;
-            self.sun_azimuth = az_deg.to_radians();
-            self.sun_elevation = (22.0 + (moon_t * std::f32::consts::PI).sin() * 14.0).to_radians();
-        }
+        self.sun_azimuth = (25.0 + (h - 6.0) * 15.0).to_radians();
+        let sun_height = 8.0 + 38.0 * raw_sin.max(0.0);
+        let moon_height = 8.0 + 21.0 * (-raw_sin).max(0.0);
+        self.sun_elevation = (sun_height + (moon_height - sun_height)*night).to_radians();
     }
 
     pub fn with_surface_srgb(mut self, is_srgb: bool) -> Self {
@@ -397,6 +380,21 @@ mod tests {
         assert_eq!(std::mem::size_of::<RenderStyleParams>(), 80);
         assert_eq!(std::mem::size_of::<RenderStyleParams>() % 16, 0);
         assert!(std::mem::align_of::<RenderStyleParams>() >= 4);
+    }
+
+    #[test]
+    fn lighting_is_continuous_across_a_full_day() {
+        let mut style = RenderStyleParams::default();
+        style.apply_time_of_day(0.0);
+        for minute in 1..=1440 {
+            let prev = style;
+            style.apply_time_of_day(minute as f32 / 60.0);
+            let turn = style.sun_azimuth - prev.sun_azimuth;
+            assert!(turn.sin().atan2(turn.cos()).abs() < 0.01);
+            assert!((style.sun_elevation - prev.sun_elevation).abs() < 0.01);
+            assert!((style.night_factor - prev.night_factor).abs() < 0.025);
+            assert!((style.twilight_factor - prev.twilight_factor).abs() < 0.025);
+        }
     }
 
     #[test]

@@ -218,6 +218,25 @@ impl StrategyCamera {
         let hit = near + dir * t;
         Some(Vec2::new(hit.x, hit.z))
     }
+
+    /// Проецирует мировую позицию на экранные координаты viewport.
+    pub fn world_to_screen(&self, world_pos: Vec3, viewport_size: Vec2) -> Option<Vec2> {
+        if viewport_size.x <= 1.0 || viewport_size.y <= 1.0 {
+            return None;
+        }
+        let clip = self.view_proj_with_aspect(viewport_size.x / viewport_size.y)
+            * Vec4::new(world_pos.x, world_pos.y, world_pos.z, 1.0);
+        if clip.w <= 1e-4 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        if ndc.z < 0.0 || ndc.z > 1.0 {
+            return None;
+        }
+        let sx = (ndc.x + 1.0) * 0.5 * viewport_size.x;
+        let sy = (1.0 - ndc.y) * 0.5 * viewport_size.y;
+        Some(Vec2::new(sx, sy))
+    }
 }
 
 fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {

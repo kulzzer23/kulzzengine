@@ -38,6 +38,7 @@ pub struct App {
     pan_down: bool,
     pan_left: bool,
     pan_right: bool,
+    rmb_down_pos: Option<Vec2>,
     last_frame_instant: Instant,
     displayed_paper: Option<f32>,
     start_instant: Instant,
@@ -104,6 +105,7 @@ impl App {
             pan_down: false,
             pan_left: false,
             pan_right: false,
+            rmb_down_pos: None,
             last_frame_instant: now,
             displayed_paper: None,
             start_instant: now,
@@ -347,6 +349,12 @@ impl App {
                 .unwrap_or(1.0);
 
             let (draw_list, ui_actions) = {
+                let _ = self.session.game_ui_snapshot();
+                self.session.project_military_overlays(
+                    &self.camera,
+                    gpu.config.width as f32,
+                    gpu.config.height as f32,
+                );
                 let snap = self.session.game_ui_snapshot();
                 self.game_ui.update_and_draw(
                     gpu.config.width,
@@ -953,11 +961,31 @@ impl ApplicationHandler for App {
                     MouseButton::Middle | MouseButton::Right => {
                         if state == ElementState::Released {
                             self.dragging_pan = false;
+                            if button == MouseButton::Right
+                                && let Some(down_pos) = self.rmb_down_pos.take()
+                                && self.is_player_mode
+                                && in_vp
+                                && !overlay_blocks_ptr
+                                && down_pos.distance(self.cursor_pos) < 5.0
+                                && self.session.selected_army.is_some()
+                                && let (Some(gpu), Some(vp)) = (self.gpu.as_ref(), self.viewport_px)
+                                && let Some(xz) = self.camera.screen_to_world_xz_in_rect(
+                                    self.cursor_pos,
+                                    vp,
+                                    gpu.map_gpu.sea_y,
+                                )
+                                && let Some(pid) = gpu.map_gpu.world_to_province_id(xz.x, xz.y)
+                            {
+                                self.session.move_selected_army_to(pid);
+                            }
                         } else if in_vp && !overlay_blocks_ptr {
                             self.dragging_pan = true;
                             self.last_drag_pos = self.cursor_pos;
                             self.last_drag_instant = Instant::now();
                             self.camera.pan_velocity = Vec2::ZERO;
+                            if button == MouseButton::Right {
+                                self.rmb_down_pos = Some(self.cursor_pos);
+                            }
                         }
                     }
                     MouseButton::Left => {

@@ -444,6 +444,39 @@ fn format_clean_raw(raw: i64) -> String {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GameUiCacheKey {
+    catalog_rev: u64,
+    day: u64,
+    command_seq: u64,
+    player_country_id: u16,
+    selected_province: Option<u16>,
+    selected_army: Option<u32>,
+    map_mode: u8,
+    paper_mode: bool,
+    lighting_preset: u8,
+    paused: bool,
+    speed: u8,
+}
+
+impl Default for GameUiCacheKey {
+    fn default() -> Self {
+        Self {
+            catalog_rev: u64::MAX,
+            day: u64::MAX,
+            command_seq: u64::MAX,
+            player_country_id: u16::MAX,
+            selected_province: None,
+            selected_army: None,
+            map_mode: 0,
+            paper_mode: false,
+            lighting_preset: 0,
+            paused: false,
+            speed: 0,
+        }
+    }
+}
+
 /// Инкапсулирует все ресурсы активного проекта, VFS, растровой карты и симуляции.
 pub struct EngineSession {
     pub project_name: String,
@@ -459,6 +492,7 @@ pub struct EngineSession {
     pub hovered_province: Option<u16>,
     /// Растровый ID провинции из `R16Uint` (`1..=65534`).
     pub selected_province: Option<u16>,
+    pub selected_army: Option<u32>,
     pub province_dirty: bool,
     pub borders_dirty: bool,
     pub style: RenderStyleParams,
@@ -468,6 +502,11 @@ pub struct EngineSession {
     pub show_markers: bool,
     pub day_night_enabled: bool,
     pub time_of_day_hours: f32,
+    /// Клиентские настройки темпа симуляции и цикла дня/ночи
+    /// (`game/config/time_settings.toml`). Не влияют на `simulation_checksum`.
+    pub client_time: vfs_parser::ClientTimeSettings,
+    /// Результат последней загрузки/сохранения настроек времени (для статус-строки).
+    pub time_settings_status: Option<String>,
     pub last_action_status: Option<String>,
     pub project_dir: PathBuf,
     pub player_country_id: u16,
@@ -476,7 +515,7 @@ pub struct EngineSession {
     province_centers: Vec<(f32, f32)>,
     game_ui_journal: Vec<game_ui::UiJournalEntry>,
     cached_game_ui_snapshot: game_ui::UiSnapshot,
-    cached_game_ui_key: (u64, u64, u64, u16, Option<u16>, u8, bool, u8, bool, u8),
+    cached_game_ui_key: GameUiCacheKey,
     #[cfg(feature = "editor")]
     pub active_mods: Vec<String>,
     #[cfg(feature = "editor")]
@@ -535,6 +574,7 @@ pub struct EngineSession {
     pending_def_tax_updates: BTreeMap<u16, i64>,
     last_tick: Instant,
     accumulator: Duration,
+    day_night_clock: crate::time_clock::DayNightClock,
 }
 
 impl EngineSession {
@@ -560,6 +600,16 @@ impl EngineSession {
                 eprintln!("[catalog] {}", item);
             }
         }
+
+        // Клиентские настройки времени: читаются всегда (в том числе в режиме
+        // игрока без фичи `editor`), с безопасным откатом на дефолты.
+        let time_settings_path = vfs_parser::client_time_settings_path(
+            project_dir,
+            &vfs.manifest.paths.base_game,
+        );
+        let (client_time, time_settings_status) =
+            vfs_parser::ClientTimeSettings::load_or_default(&time_settings_path);
+        let client_time = client_time.sanitized();
 
         let edges: Vec<(u32, u32, Fixed64, u32)> = map
             .adjacency_edges
@@ -667,6 +717,7 @@ impl EngineSession {
             speed: 1,
             hovered_province: None,
             selected_province: None,
+            selected_army: None,
             province_dirty: true,
             borders_dirty: false,
             style: RenderStyleParams::default(),
@@ -676,6 +727,8 @@ impl EngineSession {
             show_markers: true,
             day_night_enabled: true,
             time_of_day_hours: 10.5,
+            client_time,
+            time_settings_status,
             last_action_status: None,
             project_dir: project_dir.to_path_buf(),
             player_country_id: default_player_country,
@@ -687,7 +740,7 @@ impl EngineSession {
                 message: "Хроника державы открыта.".to_string(),
             }],
             cached_game_ui_snapshot: game_ui::UiSnapshot::default(),
-            cached_game_ui_key: (u64::MAX, u64::MAX, u64::MAX, u16::MAX, None, 0, false, 0, false, 0),
+            cached_game_ui_key: GameUiCacheKey::default(),
             #[cfg(feature = "editor")]
             active_mods: Vec::new(),
             #[cfg(feature = "editor")]
@@ -751,7 +804,10 @@ impl EngineSession {
             #[cfg(feature = "editor")]
             pending_def_tax_updates: BTreeMap::new(),
             last_tick: Instant::now(),
-            accumulator: Duration::ZERO,
+            accumulator: crate::time_clock::step_duration(&client_time, 1).mul_f64(10.5/24.0),
+            day_night_clock: crate::time_clock::DayNightClock::new(
+                client_time.fixed_time_of_day,
+            ),
         })
     }
 
@@ -760,8 +816,15 @@ impl EngineSession {
         self.last_tick = Instant::now();
     }
 
+    fn day_fraction(&self) -> f64 {
+        let step = crate::time_clock::step_duration(&self.client_time, self.speed);
+        (self.accumulator.as_secs_f64() / step.as_secs_f64()).clamp(0.0, 1.0)
+    }
+
     pub fn set_speed(&mut self, speed: u8) {
+        let fraction = self.day_fraction();
         self.speed = speed.clamp(1, 5);
+        self.accumulator = crate::time_clock::step_duration(&self.client_time, self.speed).mul_f64(fraction);
     }
 
     pub fn step_one_day(&mut self) {
@@ -814,22 +877,28 @@ impl EngineSession {
         let paper_mode = self.style.paper_map_blend_override > 0.5;
         let preset = self.current_lighting_preset();
         let map_mode_u8 = self.style.map_mode.round().clamp(0.0, 2.0) as u8;
-        let key = (
-            self.catalog.revision.0,
-            self.world.day,
-            self.world.command_seq,
-            self.player_country_id,
-            self.selected_province,
-            map_mode_u8,
+        let key = GameUiCacheKey {
+            catalog_rev: self.catalog.revision.0,
+            day: self.world.day,
+            command_seq: self.world.command_seq,
+            player_country_id: self.player_country_id,
+            selected_province: self.selected_province,
+            selected_army: self.selected_army,
+            map_mode: map_mode_u8,
             paper_mode,
-            preset,
-            self.paused,
-            self.speed,
-        );
+            lighting_preset: preset,
+            paused: self.paused,
+            speed: self.speed,
+        };
         if self.cached_game_ui_key != key {
             self.cached_game_ui_key = key;
             let rev = self.cached_game_ui_snapshot.revision.wrapping_add(1).max(1);
             self.cached_game_ui_snapshot = self.build_game_ui_snapshot(rev, paper_mode, preset);
+        }
+        let minute = (self.day_fraction()*1440.0).min(1439.0) as u16;
+        if self.cached_game_ui_snapshot.sim_minute != minute {
+            self.cached_game_ui_snapshot.sim_minute = minute;
+            self.cached_game_ui_snapshot.revision = self.cached_game_ui_snapshot.revision.wrapping_add(1);
         }
         &self.cached_game_ui_snapshot
     }
@@ -906,6 +975,7 @@ impl EngineSession {
                 pops: Vec::new(),
                 buildings: Vec::new(),
                 has_stalled,
+                fort: None,
                 center_x: cx,
                 center_z: cz,
             });
@@ -1473,6 +1543,22 @@ impl EngineSession {
                 pops,
                 buildings,
                 has_stalled: false,
+                fort: self.world.military.forts.get(&(idx as u32)).map(|f| {
+                    let occ_id = f.occupier.map(|c| c.0);
+                    let occ_name = occ_id.map(|oid| {
+                        self.catalog
+                            .country_by_owner_id(oid)
+                            .map(|c| c.name_ru.clone())
+                            .unwrap_or_else(|| format!("Держава #{oid}"))
+                    });
+                    game_ui::UiProvinceFort {
+                        fort_level: f.fort_level,
+                        wall_integrity_raw: f.wall_integrity.raw(),
+                        fort_supply_raw: f.fort_supply.raw(),
+                        occupier_id: occ_id,
+                        occupier_name: occ_name,
+                    }
+                }),
                 center_x: cx,
                 center_z: cz,
             })
@@ -1489,6 +1575,142 @@ impl EngineSession {
             })
             .collect();
 
+        let unit_types = self
+            .catalog
+            .units
+            .iter()
+            .enumerate()
+            .map(|(i, u)| game_ui::UiUnitType {
+                id: i as u16,
+                name_ru: u.name_ru.clone(),
+                category: u.category.clone(),
+                cost_raw: u.cost_treasury.raw(),
+            })
+            .collect();
+
+        let active_wars = self
+            .world
+            .military
+            .war_pairs
+            .iter()
+            .filter_map(|&(a, b)| {
+                if a.0 == cid_u16 {
+                    Some(b.0)
+                } else if b.0 == cid_u16 {
+                    Some(a.0)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        let armies = self
+            .world
+            .military
+            .armies
+            .iter()
+            .filter_map(|(aid, army)| {
+                let def = self.map.definitions.get(army.location as usize)?;
+                let (o_name, o_col) = self
+                    .catalog
+                    .country_by_owner_id(army.owner.0)
+                    .map(|c| (c.name_ru.clone(), c.color))
+                    .unwrap_or_else(|| (format!("Держава #{}", army.owner.0), [140, 140, 140]));
+                let mut total_men: i128 = 0;
+                let mut morale_pct_sum: i128 = 0;
+                let mut reg_cnt: i128 = 0;
+                for r in &army.regiments {
+                    total_men += i128::from(r.manpower.raw().max(0));
+                    if let Some(rule) = self.world.rules.unit_type_rule(r.unit_type)
+                        && rule.max_morale.raw() > 0
+                    {
+                        morale_pct_sum +=
+                            i128::from(r.morale.raw().max(0)) * 100 / i128::from(rule.max_morale.raw());
+                        reg_cnt += 1;
+                    }
+                }
+                let avg_morale_pct = if reg_cnt > 0 {
+                    (morale_pct_sum / reg_cnt).clamp(0, 100) as u8
+                } else {
+                    0
+                };
+                let path_provinces = army
+                    .path
+                    .iter()
+                    .filter_map(|&p| self.map.definitions.get(p as usize).map(|d| u32::from(d.id)))
+                    .collect();
+                Some(game_ui::UiArmy {
+                    id: aid.0,
+                    owner: army.owner.0,
+                    owner_name: o_name,
+                    owner_color: o_col,
+                    province_id: u32::from(def.id),
+                    total_manpower_raw: total_men.clamp(0, i64::MAX as i128) as i64,
+                    avg_morale_pct,
+                    supply_days_raw: army.supply_days.raw(),
+                    regiment_count: army.regiments.len(),
+                    is_moving: !army.path.is_empty(),
+                    in_combat: army.in_combat.is_some(),
+                    retreating: army.retreating_to.is_some(),
+                    path_provinces,
+                    screen_pos: None,
+                })
+            })
+            .collect();
+
+        let combats = self
+            .world
+            .military
+            .combats
+            .iter()
+            .filter_map(|(cid_combat, c)| {
+                let def = self.map.definitions.get(c.province_id as usize)?;
+                let a = self.world.military.armies.get(&c.attacker)?;
+                let d = self.world.military.armies.get(&c.defender)?;
+                let (a_name, a_col) = self
+                    .catalog
+                    .country_by_owner_id(a.owner.0)
+                    .map(|ct| (ct.name_ru.clone(), ct.color))
+                    .unwrap_or_else(|| (format!("Держава #{}", a.owner.0), [180, 120, 120]));
+                let (d_name, d_col) = self
+                    .catalog
+                    .country_by_owner_id(d.owner.0)
+                    .map(|ct| (ct.name_ru.clone(), ct.color))
+                    .unwrap_or_else(|| (format!("Держава #{}", d.owner.0), [120, 120, 180]));
+                let a_men: i128 = a.regiments.iter().map(|r| i128::from(r.manpower.raw().max(0))).sum();
+                let d_men: i128 = d.regiments.iter().map(|r| i128::from(r.manpower.raw().max(0))).sum();
+                let phase_ru = match c.phase {
+                    core_sim::CombatPhase::Skirmish => "Перестрелка",
+                    core_sim::CombatPhase::Shock => "Шок",
+                    core_sim::CombatPhase::Pursuit => "Преследование",
+                }
+                .to_string();
+                let a_tac = c
+                    .attacker_tactic
+                    .and_then(|t| self.catalog.tactics.get(t.0 as usize))
+                    .map(|t| t.name_ru.clone());
+                let d_tac = c
+                    .defender_tactic
+                    .and_then(|t| self.catalog.tactics.get(t.0 as usize))
+                    .map(|t| t.name_ru.clone());
+                Some(game_ui::UiCombat {
+                    id: cid_combat.0,
+                    province_id: u32::from(def.id),
+                    province_name: def.name.clone(),
+                    phase_ru,
+                    attacker_name: a_name,
+                    attacker_color: a_col,
+                    attacker_men_raw: a_men.clamp(0, i64::MAX as i128) as i64,
+                    attacker_tactic: a_tac,
+                    defender_name: d_name,
+                    defender_color: d_col,
+                    defender_men_raw: d_men.clamp(0, i64::MAX as i128) as i64,
+                    defender_tactic: d_tac,
+                    screen_pos: None,
+                })
+            })
+            .collect();
+
         game_ui::UiSnapshot {
             revision,
             day: self.world.day,
@@ -1496,6 +1718,7 @@ impl EngineSession {
             speed: self.speed,
             map_mode: self.style.map_mode.round().clamp(0.0, 2.0) as u8,
             paper_mode,
+            sim_minute: (self.day_fraction()*1440.0).min(1439.0) as u16,
             time_of_day_hours: self.time_of_day_hours,
             lighting_preset,
             country_id: cid_u16,
@@ -1528,6 +1751,79 @@ impl EngineSession {
             alerts,
             selected_province,
             capital_pos,
+            unit_types,
+            active_wars,
+            armies,
+            combats,
+            selected_army_id: self.selected_army,
+            selected_army_path_screen: Vec::new(),
+        }
+    }
+
+    /// Проецирует мировые координаты армий, боёв и маршрута выбранной армии на экран.
+    pub fn project_military_overlays(&mut self, camera: &crate::camera::StrategyCamera, width: f32, height: f32) {
+        let vp = glam::Vec2::new(width, height);
+        for army in &mut self.cached_game_ui_snapshot.armies {
+            let pos = self
+                .map
+                .index_of_id(army.province_id as u16)
+                .and_then(|idx| self.province_centers.get(idx).copied())
+                .and_then(|(cx, cz)| camera.world_to_screen(glam::Vec3::new(cx, 1.0, cz), vp));
+            army.screen_pos = pos.map(|p| [p.x, p.y]);
+        }
+        for combat in &mut self.cached_game_ui_snapshot.combats {
+            let pos = self
+                .map
+                .index_of_id(combat.province_id as u16)
+                .and_then(|idx| self.province_centers.get(idx).copied())
+                .and_then(|(cx, cz)| camera.world_to_screen(glam::Vec3::new(cx, 1.0, cz), vp));
+            combat.screen_pos = pos.map(|p| [p.x, p.y]);
+        }
+        self.cached_game_ui_snapshot.selected_army_path_screen.clear();
+        if let Some(sel_id) = self.selected_army
+            && let Some(army) = self
+                .cached_game_ui_snapshot
+                .armies
+                .iter()
+                .find(|a| a.id == sel_id)
+        {
+            let mut pts = Vec::new();
+            if let Some(sp) = army.screen_pos {
+                pts.push(sp);
+            }
+            for &pid in &army.path_provinces {
+                if let Some(idx) = self.map.index_of_id(pid as u16)
+                    && let Some(&(cx, cz)) = self.province_centers.get(idx)
+                    && let Some(sp) = camera.world_to_screen(glam::Vec3::new(cx, 1.0, cz), vp)
+                {
+                    pts.push([sp.x, sp.y]);
+                }
+            }
+            self.cached_game_ui_snapshot.selected_army_path_screen = pts;
+        }
+    }
+
+    /// Отправляет выбранную армию на указанный растровый ID провинции (ПКМ по карте).
+    pub fn move_selected_army_to(&mut self, raster_province_id: u16) {
+        let Some(aid) = self.selected_army else {
+            return;
+        };
+        let Some(dense) = self.map.index_of_id(raster_province_id) else {
+            return;
+        };
+        let cmd = Command::MoveArmy {
+            army_id: core_sim::ArmyId(aid),
+            target: dense as u32,
+        };
+        match self.world.apply_command(&cmd) {
+            Ok(CommandOutcome::Applied) => {
+                self.province_dirty = true;
+                self.push_game_ui_journal(format!("Марш армии #{aid} к провинции #{raster_province_id}"));
+            }
+            Ok(CommandOutcome::NoOp) => {}
+            Err(err) => {
+                self.push_game_ui_journal(format!("Марш невозможен: {err}"));
+            }
         }
     }
 
@@ -1628,15 +1924,90 @@ impl EngineSession {
                     self.style_dirty = true;
                 }
                 game_ui::UiAction::SetTimePreset(p) => {
-                    self.day_night_enabled = false;
-                    self.time_of_day_hours = match p {
+                    // Ручной пресет света = режим `Fixed`, чтобы не было двух
+                    // конфликтующих источников времени суток.
+                    self.set_fixed_time_of_day(match p {
                         0 => 7.0,
                         1 => 11.5,
                         2 => 19.0,
                         _ => 23.0,
-                    };
+                    });
                     self.style.apply_time_of_day(self.time_of_day_hours);
                     self.style_dirty = true;
+                }
+                game_ui::UiAction::DeclareWar(target) => {
+                    let cmd = Command::DeclareWar {
+                        attacker: core_sim::CountryId(self.player_country_id),
+                        defender: core_sim::CountryId(target),
+                    };
+                    if let Ok(CommandOutcome::Applied) = self.world.apply_command(&cmd) {
+                        self.province_dirty = true;
+                        let name = self
+                            .catalog
+                            .country_by_owner_id(target)
+                            .map(|c| c.name_ru.as_str())
+                            .unwrap_or("державе");
+                        self.push_game_ui_journal(format!("Объявлена война: {name}"));
+                    }
+                }
+                game_ui::UiAction::MakePeace(target) => {
+                    let cmd = Command::MakePeace {
+                        a: core_sim::CountryId(self.player_country_id),
+                        b: core_sim::CountryId(target),
+                    };
+                    if let Ok(CommandOutcome::Applied) = self.world.apply_command(&cmd) {
+                        self.province_dirty = true;
+                        let name = self
+                            .catalog
+                            .country_by_owner_id(target)
+                            .map(|c| c.name_ru.as_str())
+                            .unwrap_or("державой");
+                        self.push_game_ui_journal(format!("Заключён мир с: {name}"));
+                    }
+                }
+                game_ui::UiAction::RecruitArmy {
+                    province_id,
+                    unit_type_id,
+                    count,
+                } => {
+                    if let Some(dense) = self.map.index_of_id(province_id as u16) {
+                        let cmd = Command::RecruitArmy {
+                            country_id: core_sim::CountryId(self.player_country_id),
+                            province_id: dense as u32,
+                            composition: vec![(core_sim::UnitTypeId(unit_type_id), count)],
+                        };
+                        match self.world.apply_command(&cmd) {
+                            Ok(CommandOutcome::Applied) => {
+                                self.province_dirty = true;
+                                if let Some((&last_id, _)) = self.world.military.armies.iter().next_back() {
+                                    self.selected_army = Some(last_id.0);
+                                }
+                                let u_name = self
+                                    .catalog
+                                    .units
+                                    .get(unit_type_id as usize)
+                                    .map(|u| u.name_ru.as_str())
+                                    .unwrap_or("полк");
+                                self.push_game_ui_journal(format!("Нанята армия: {u_name}"));
+                            }
+                            Ok(CommandOutcome::NoOp) => {}
+                            Err(err) => {
+                                self.push_game_ui_journal(format!("Найм отклонён: {err}"));
+                            }
+                        }
+                    }
+                }
+                game_ui::UiAction::SelectArmy(aid) => {
+                    self.selected_army = aid;
+                }
+                game_ui::UiAction::StopArmy(aid) => {
+                    let cmd = Command::StopArmy {
+                        army_id: core_sim::ArmyId(aid),
+                    };
+                    if let Ok(CommandOutcome::Applied) = self.world.apply_command(&cmd) {
+                        self.province_dirty = true;
+                        self.push_game_ui_journal(format!("Армия #{aid} остановлена"));
+                    }
                 }
             }
         }
@@ -1659,41 +2030,114 @@ impl EngineSession {
         let dt = now.saturating_duration_since(self.last_tick);
         self.last_tick = now;
 
+        self.advance_simulation(dt);
+    }
+
+    fn advance_simulation(&mut self, dt: Duration) {
         if self.paused {
             return;
         }
 
-        // Плавный визуальный цикл дня и ночи, масштабируемый от скорости симуляции
-        // (с мягким потолком на x5, чтобы не было стробоскопа).
-        if self.day_night_enabled {
-            let hrs_per_sec = match self.speed {
-                1 => 0.70,
-                2 => 1.35,
-                3 => 2.50,
-                4 => 4.20,
-                _ => 6.40,
-            };
-            self.time_of_day_hours = (self.time_of_day_hours + dt.as_secs_f32() * hrs_per_sec).rem_euclid(24.0);
-            self.style.apply_time_of_day(self.time_of_day_hours);
-            self.style_dirty = true;
-        }
+        let settings = self.client_time.sanitized();
+        let plan = crate::time_clock::plan_ticks(self.accumulator, dt, &settings, self.speed);
+        self.accumulator = plan.accumulator;
 
-        self.accumulator += dt;
-        let step_ms = match self.speed {
-            1 => 500,
-            2 => 250,
-            3 => 100,
-            4 => 40,
-            _ => 16,
-        };
-        let step = Duration::from_millis(step_ms);
-        let mut steps = 0;
-        while self.accumulator >= step && steps < 4 {
-            self.accumulator -= step;
+        for _ in 0..plan.steps {
             self.world.step_day();
             self.province_dirty = true;
-            steps += 1;
         }
+
+        // Время суток: `Fixed` держит ручное значение, остальные режимы идут от
+        // игрового дня. Ручной ползунок/пресеты переключают флаг `day_night_enabled`,
+        // поэтому конфликтующих источников времени не возникает.
+        let mode = if self.day_night_enabled {
+            settings.day_night_mode
+        } else {
+            vfs_parser::DayNightMode::Fixed
+        };
+        let new_hours = if mode == vfs_parser::DayNightMode::Fixed {
+            self.time_of_day_hours.rem_euclid(crate::time_clock::HOURS_PER_DAY)
+        } else {
+            crate::time_clock::desired_hours_for(mode, self.world.day, plan.day_fraction, &settings)
+                .unwrap_or(self.time_of_day_hours)
+
+        };
+        if (new_hours - self.time_of_day_hours).abs() > 1e-4 {
+            self.time_of_day_hours = new_hours;
+            self.style.apply_time_of_day(new_hours);
+            self.style_dirty = true;
+        }
+    }
+
+    /// Синхронизирует визуальные часы с текущим временем суток (без рывка света).
+    pub fn sync_clock(&mut self, hours: f32) {
+        self.day_night_clock = crate::time_clock::DayNightClock::new(hours);
+    }
+
+    /// Переключает на ручное время суток (`Fixed`) и запоминает его в настройках,
+    /// чтобы ползунок и пресеты жили в одном источнике правды.
+    pub fn set_fixed_time_of_day(&mut self, hours: f32) {
+        let hours = hours.rem_euclid(crate::time_clock::HOURS_PER_DAY);
+        self.day_night_enabled = false;
+        self.time_of_day_hours = hours;
+        let fraction = self.day_fraction();
+        self.client_time.day_night_mode = vfs_parser::DayNightMode::Fixed;
+        self.accumulator = crate::time_clock::step_duration(&self.client_time, self.speed).mul_f64(fraction);
+        self.client_time.fixed_time_of_day = hours;
+        self.sync_clock(hours);
+    }
+
+    /// Живое применение настроек времени: темп, предохранители и режим дня/ночи.
+    /// Аккумулятор зажимается под новый шаг, чтобы смена скорости не давала рывка.
+    pub fn apply_client_time_settings(&mut self, settings: vfs_parser::ClientTimeSettings) {
+        let settings = settings.sanitized();
+        let fraction = self.day_fraction();
+        self.client_time = settings;
+        self.accumulator = crate::time_clock::step_duration(&settings, self.speed).mul_f64(fraction);
+        self.day_night_enabled = settings.day_night_mode.is_running();
+        // В `Fixed` источник правды — само поле времени суток, иначе ползунок
+        // в секции настроек не двигал бы свет.
+        if !settings.day_night_mode.is_running() {
+            self.time_of_day_hours =
+                settings.fixed_time_of_day.rem_euclid(crate::time_clock::HOURS_PER_DAY);
+        }
+        self.sync_clock(self.time_of_day_hours);
+        self.style.apply_time_of_day(self.time_of_day_hours);
+        self.style_dirty = true;
+    }
+
+    /// Путь к файлу клиентских настроек времени.
+    pub fn time_settings_path(&self) -> std::path::PathBuf {
+        vfs_parser::client_time_settings_path(
+            &self.project_dir,
+            &self.vfs.manifest.paths.base_game,
+        )
+    }
+
+    /// Атомарно сохраняет настройки времени и пишет статус для интерфейса.
+    /// Никогда не паникует: ошибка ввода-вывода попадает в статус-строку.
+    pub fn save_client_time_settings(&mut self) -> bool {
+        let path = self.time_settings_path();
+        match self.client_time.sanitized().save_to_path(&path) {
+            Ok(()) => {
+                self.time_settings_status =
+                    Some(format!("Настройки времени сохранены: {}", path.display()));
+                true
+            }
+            Err(err) => {
+                self.time_settings_status =
+                    Some(format!("Не удалось сохранить настройки времени: {err}"));
+                false
+            }
+        }
+    }
+
+    /// Возвращает настройки времени к дефолтам (в памяти, без записи на диск).
+    pub fn reset_client_time_settings(&mut self) {
+        let defaults = vfs_parser::ClientTimeSettings::default();
+        self.day_night_enabled = true;
+        self.apply_client_time_settings(defaults);
+        self.time_settings_status = Some("Настройки времени сброшены по умолчанию".to_string());
     }
 
     /// Переключает владельца выбранной сухопутной провинции (`1..country_count`)
@@ -1754,6 +2198,8 @@ impl EngineSession {
             hovered: self.province_snapshot(self.hovered_province),
             selected: self.province_snapshot(self.selected_province),
             last_action_status: self.last_action_status.clone(),
+            client_time: self.client_time,
+            time_settings_status: self.time_settings_status.clone(),
             look_dev: self.style.to_look_dev(
                 self.show_forests,
                 self.show_rocks,
@@ -2140,7 +2586,13 @@ impl EngineSession {
             self.show_rocks = true;
             self.show_markers = true;
             self.day_night_enabled = true;
-            self.time_of_day_hours = 10.5;
+            // Галочка цикла не должна быть мёртвой: после сброса стиля включаем
+            // рабочий режим, если настройки остались в `Fixed`.
+            if !self.client_time.day_night_mode.is_running() {
+                self.client_time.day_night_mode = vfs_parser::DayNightMode::SimDay;
+            }
+            self.time_of_day_hours = vfs_parser::DEFAULT_FIXED_TIME_OF_DAY;
+            self.sync_clock(self.time_of_day_hours);
             self.style.apply_time_of_day(self.time_of_day_hours);
             self.style_dirty = true;
         } else if let Some(ld) = actions.update_look_dev {
@@ -2150,11 +2602,31 @@ impl EngineSession {
             self.show_rocks = ld.show_rocks;
             self.show_markers = ld.show_markers;
             self.day_night_enabled = ld.day_night_enabled;
-            self.time_of_day_hours = ld.time_of_day_hours.rem_euclid(24.0);
-            if time_changed {
-                self.style.apply_time_of_day(self.time_of_day_hours);
+            if ld.day_night_enabled {
+                // Циклом управляет режим. Если он остался `Fixed` (например, после
+                // пресета света), включаем рабочий режим — иначе галочка была бы мёртвой.
+                if !self.client_time.day_night_mode.is_running() {
+                    self.client_time.day_night_mode = vfs_parser::DayNightMode::SimDay;
+                }
+                self.time_of_day_hours = self
+                    .time_of_day_hours
+                    .rem_euclid(crate::time_clock::HOURS_PER_DAY);
+            } else {
+                self.set_fixed_time_of_day(ld.time_of_day_hours);
+                if time_changed {
+                    self.style.apply_time_of_day(self.time_of_day_hours);
+                }
             }
             self.style_dirty = true;
+        }
+        if let Some(cfg) = actions.update_client_time {
+            self.apply_client_time_settings(cfg);
+        }
+        if actions.save_client_time {
+            self.save_client_time_settings();
+        }
+        if actions.reset_client_time {
+            self.reset_client_time_settings();
         }
     }
 
@@ -3632,6 +4104,7 @@ impl EngineSession {
         self.world = new_world;
         self.diagnostics = new_diag;
         self.selected_province = prev_sel;
+        self.selected_army = None;
         self.province_dirty = true;
         self.borders_dirty = true;
         self.map_dirty = false;
@@ -4811,5 +5284,127 @@ mod tests {
         assert!(mesh.vertices.iter().all(|v| {
             v.pos[0].is_finite() && v.pos[1].is_finite() && v.pos[2].is_finite()
         }));
+    }
+
+    #[test]
+    fn client_time_settings_defaults_load_and_apply_live() {
+        let root = workspace_root();
+        let mut session = EngineSession::load_from_project_dir(&root)
+            .expect("workspace project.toml should load cleanly");
+
+        // Загрузка всегда даёт валидные значения; предупреждение допустимо только
+        // при реально битом файле, а дефолты обязаны быть в безопасных диапазонах.
+        assert_eq!(session.client_time, session.client_time.sanitized());
+        if !session.time_settings_path().exists() {
+            assert!(
+                session.time_settings_status.is_none(),
+                "отсутствие файла не должно давать предупреждение: {:?}",
+                session.time_settings_status
+            );
+            assert_eq!(session.client_time, vfs_parser::ClientTimeSettings::default());
+        }
+
+        let custom = vfs_parser::ClientTimeSettings {
+            days_per_second: [1.0, 2.0, 4.0, 8.0, 16.0],
+            max_dt_sec: 0.2,
+            max_steps_per_frame: 7,
+            day_night_mode: vfs_parser::DayNightMode::SimDay,
+            sim_days_per_cycle: 5.0,
+            max_visual_cycles_per_sec: 3.0,
+            fixed_time_of_day: 6.0,
+        };
+        session.apply_client_time_settings(custom);
+        assert_eq!(session.client_time, custom);
+        assert!(session.day_night_enabled, "живой режим включает цикл");
+
+        // `Fixed` в настройках должен реально двигать свет ползунком времени.
+        let fixed = vfs_parser::ClientTimeSettings {
+            day_night_mode: vfs_parser::DayNightMode::Fixed,
+            fixed_time_of_day: 21.5,
+            ..custom
+        };
+        session.apply_client_time_settings(fixed);
+        assert!(!session.day_night_enabled, "Fixed не крутит цикл");
+        assert!(
+            (session.time_of_day_hours - 21.5).abs() < 1e-4,
+            "ручное время суток должно применяться, получено {}",
+            session.time_of_day_hours
+        );
+    }
+
+    #[test]
+    fn hud_calendar_and_lighting_cross_midnight_together() {
+        let mut session = EngineSession::load_from_project_dir(&workspace_root()).unwrap();
+        session.toggle_pause();
+        session.set_speed(5);
+        let day = session.world.day;
+        let mut previous = session.game_ui_snapshot().sim_minute;
+        for _ in 0..400 {
+            session.advance_simulation(Duration::from_millis(20));
+            let minute = session.game_ui_snapshot().sim_minute;
+            let light = session.time_of_day_hours * 60.0;
+            assert!((light - minute as f32).abs() < 1.01);
+            if minute < previous {
+                assert_eq!(session.world.day, day+1);
+                return;
+            }
+            assert_eq!(session.world.day, day);
+            previous = minute;
+        }
+        panic!("calendar did not cross midnight");
+    }
+
+    #[test]
+    fn speed_change_and_pause_do_not_accumulate_backlog() {
+        let root = workspace_root();
+        let mut session = EngineSession::load_from_project_dir(&root)
+            .expect("workspace project.toml should load cleanly");
+
+        session.toggle_pause();
+        assert!(!session.paused);
+        session.set_speed(5);
+        assert_eq!(session.speed, 5);
+
+        // Аккумулятор после смены скорости не превышает шаг новой скорости.
+        let step = crate::time_clock::step_duration(&session.client_time, 5);
+        assert!(
+            session.accumulator <= step,
+            "backlog {:?} must not exceed step {:?}",
+            session.accumulator,
+            step
+        );
+
+        session.toggle_pause();
+        assert!(session.paused);
+        assert!((session.day_fraction() - 10.5/24.0).abs() < 1e-5);
+        // На паузе время суток стоит.
+        let before = session.time_of_day_hours;
+        session.update_simulation();
+        assert_eq!(session.time_of_day_hours, before);
+    }
+
+    #[test]
+    fn manual_time_preset_switches_to_fixed_and_shares_one_source() {
+        let root = workspace_root();
+        let mut session = EngineSession::load_from_project_dir(&root)
+            .expect("workspace project.toml should load cleanly");
+
+        // Пресет света = режим `Fixed`: ползунок и настройки не расходятся.
+        session.set_fixed_time_of_day(19.0);
+        assert!(!session.day_night_enabled);
+        assert_eq!(session.client_time.day_night_mode, vfs_parser::DayNightMode::Fixed);
+        assert!((session.client_time.fixed_time_of_day - 19.0).abs() < 1e-4);
+        assert!((session.time_of_day_hours - 19.0).abs() < 1e-4);
+        assert!((session.day_night_clock.time_of_day_hours() - 19.0).abs() < 1e-4);
+
+        // Значение вне суток нормализуется, а не паникует.
+        session.set_fixed_time_of_day(25.5);
+        assert!((session.time_of_day_hours - 1.5).abs() < 1e-3);
+
+        // Сброс возвращает дефолты и снова включает цикл.
+        session.reset_client_time_settings();
+        assert_eq!(session.client_time, vfs_parser::ClientTimeSettings::default());
+        assert!(session.day_night_enabled);
+        assert!(session.time_settings_status.is_some());
     }
 }

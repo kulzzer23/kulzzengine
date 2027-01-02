@@ -1,5 +1,6 @@
 use crate::{
-    BuildingId, EventId, Fixed64, GoodId, MechanicId, ModifierId, PopTypeId, VarKeyId,
+    BuildingId, EventId, Fixed64, GoodId, MechanicId, ModifierId, PopTypeId, TacticId,
+    TacticRule, UnitTypeId, UnitTypeRule, VarKeyId,
 };
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
@@ -343,6 +344,10 @@ pub struct SimRules {
     pub dynamic_vars: Vec<DynamicVarRule>,
     /// События по порогам `events/*.dsl`.
     pub events: Vec<EventRule>,
+    /// Каталог типов юнитов.
+    pub unit_types: Vec<UnitTypeRule>,
+    /// Каталог боевых тактик.
+    pub tactics: Vec<TacticRule>,
 }
 
 impl SimRules {
@@ -457,6 +462,30 @@ impl SimRules {
             return Some(rule);
         }
         self.dynamic_vars.iter().find(|r| r.id == id)
+    }
+
+    /// Находит правило типа юнита по `UnitTypeId`.
+    #[inline]
+    pub fn unit_type_rule(&self, id: UnitTypeId) -> Option<&UnitTypeRule> {
+        let idx = id.0 as usize;
+        if let Some(rule) = self.unit_types.get(idx)
+            && rule.id == id
+        {
+            return Some(rule);
+        }
+        self.unit_types.iter().find(|r| r.id == id)
+    }
+
+    /// Находит правило боевой тактики по `TacticId`.
+    #[inline]
+    pub fn tactic_rule(&self, id: TacticId) -> Option<&TacticRule> {
+        let idx = id.0 as usize;
+        if let Some(rule) = self.tactics.get(idx)
+            && rule.id == id
+        {
+            return Some(rule);
+        }
+        self.tactics.iter().find(|r| r.id == id)
     }
 
     /// Детерминированный XXH3-хэш всех числовых правил для детекции рассинхрона (OOS).
@@ -683,6 +712,31 @@ impl SimRules {
                     hash_effect(&mut h, *ef);
                 }
             }
+        }
+
+        h.update(&(self.unit_types.len() as u64).to_le_bytes());
+        for u in &self.unit_types {
+            h.update(&u.id.0.to_le_bytes());
+            h.update(&[u.category as u8]);
+            h.update(&u.cost_treasury.raw().to_le_bytes());
+            h.update(&u.monthly_upkeep.raw().to_le_bytes());
+            h.update(&u.max_manpower.raw().to_le_bytes());
+            h.update(&u.attack.raw().to_le_bytes());
+            h.update(&u.defense.raw().to_le_bytes());
+            h.update(&u.morale_damage.raw().to_le_bytes());
+            h.update(&u.max_morale.raw().to_le_bytes());
+            h.update(&u.speed.raw().to_le_bytes());
+            h.update(&u.supply_weight.raw().to_le_bytes());
+            h.update(&u.siege_power.raw().to_le_bytes());
+        }
+
+        h.update(&(self.tactics.len() as u64).to_le_bytes());
+        for t in &self.tactics {
+            h.update(&t.id.0.to_le_bytes());
+            h.update(&[t.phase as u8]);
+            h.update(&t.damage.raw().to_le_bytes());
+            h.update(&t.defense.raw().to_le_bytes());
+            h.update(&t.morale.raw().to_le_bytes());
         }
 
         h.digest()

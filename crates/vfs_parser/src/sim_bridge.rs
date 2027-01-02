@@ -10,11 +10,12 @@ use crate::diagnostics::DiagnosticReport;
 use crate::dsl::parse_fixed64;
 use crate::map_data::LoadedMap;
 use core_sim::{
-    ALL_COUNCIL_SEATS, BuildingId, BuildingRule, CouncilSeatRule, DEFAULT_MODIFIER_DURATION_DAYS,
-    DynamicVarRule, EconError, EconLedger, EffectRule, EventId, EventOptionRule, EventRule,
-    Fixed64, GaugeThresholdRule, GoodId, GoodRule, MechanicActionRule, MechanicId,
-    MechanicKindRule, MechanicRule, ModifierBundle, ModifierId, ModifierRule, PopCohortInit,
-    PopStore, PopTypeId, PopTypeRule, SimDefines, SimRules, SituationPhaseRule, VarKeyId,
+    ALL_COUNCIL_SEATS, BuildingId, BuildingRule, CombatPhase, CouncilSeatRule,
+    DEFAULT_MODIFIER_DURATION_DAYS, DynamicVarRule, EconError, EconLedger, EffectRule, EventId,
+    EventOptionRule, EventRule, Fixed64, Fort, GaugeThresholdRule, GoodId, GoodRule,
+    MechanicActionRule, MechanicId, MechanicKindRule, MechanicRule, ModifierBundle, ModifierId,
+    ModifierRule, PopCohortInit, PopStore, PopTypeId, PopTypeRule, SimDefines, SimRules,
+    SituationPhaseRule, TacticId, TacticRule, UnitCategory, UnitTypeId, UnitTypeRule, VarKeyId,
     WorldState,
 };
 
@@ -372,6 +373,45 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
         });
     }
 
+    let mut unit_types = Vec::with_capacity(catalog.units.len());
+    for (idx, u) in catalog.units.iter().enumerate() {
+        let category = match u.category.as_str() {
+            "flank" => UnitCategory::Flank,
+            "support" => UnitCategory::Support,
+            _ => UnitCategory::Frontline,
+        };
+        unit_types.push(UnitTypeRule {
+            id: UnitTypeId(idx as u16),
+            category,
+            cost_treasury: u.cost_treasury,
+            monthly_upkeep: u.monthly_upkeep,
+            max_manpower: u.max_manpower,
+            attack: u.attack,
+            defense: u.defense,
+            morale_damage: u.morale_damage,
+            max_morale: u.max_morale,
+            speed: u.speed,
+            supply_weight: u.supply_weight,
+            siege_power: u.siege_power,
+        });
+    }
+
+    let mut tactics = Vec::with_capacity(catalog.tactics.len());
+    for (idx, t) in catalog.tactics.iter().enumerate() {
+        let phase = match t.phase.as_str() {
+            "shock" => CombatPhase::Shock,
+            "pursuit" => CombatPhase::Pursuit,
+            _ => CombatPhase::Skirmish,
+        };
+        tactics.push(TacticRule {
+            id: TacticId(idx as u16),
+            phase,
+            damage: t.attack_mult,
+            defense: t.defense_mult,
+            morale: t.morale_mult,
+        });
+    }
+
     SimRules {
         catalog_rev: catalog.revision.0,
         defines,
@@ -382,6 +422,8 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
         buildings,
         dynamic_vars,
         events,
+        unit_types,
+        tactics,
     }
 }
 
@@ -837,6 +879,44 @@ pub fn configure_world_from_catalog(
             if let Some(slot) = world.mechanics.good_slot_mut(cid, g_idx) {
                 *slot = INITIAL_GOOD_STOCKPILE;
             }
+        }
+    }
+
+    world.military.sea.clear();
+    for (idx, def) in map.definitions.iter().enumerate() {
+        if def.is_sea {
+            world.military.sea.insert(idx as u32);
+        }
+    }
+    world.military.forts.clear();
+    for f in &catalog.forts {
+        let dense_opt = if let Some(pid) = f.province_id {
+            map.definitions.iter().position(|d| d.id == pid)
+        } else if let Some(tag) = &f.owner_tag {
+            catalog
+                .country_index
+                .get(tag)
+                .and_then(|&c_idx| catalog.countries.get(c_idx as usize))
+                .and_then(|c| {
+                    map.definitions
+                        .iter()
+                        .position(|d| !d.is_sea && d.owner_id == c.map_owner_id)
+                })
+        } else {
+            None
+        };
+        if let Some(dense_idx) = dense_opt {
+            let lvl = f.fort_level.max(1);
+            world.military.set_fort(
+                dense_idx as u32,
+                Fort {
+                    fort_level: lvl,
+                    wall_integrity: Fixed64::from_int(i64::from(lvl) * 10),
+                    fort_supply: Fixed64::from_int(i64::from(lvl) * 10),
+                    garrison: Fixed64::from_int(i64::from(lvl) * 500),
+                    occupier: None,
+                },
+            );
         }
     }
     Ok(())

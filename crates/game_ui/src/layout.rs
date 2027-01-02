@@ -419,6 +419,8 @@ impl GameUiEngine {
         let mut batches = Vec::new();
         let mut main_prims = Vec::new();
 
+        self.draw_map_military_overlays(&mut main_prims, snap);
+
         self.draw_top_bar(&mut main_prims, &bounds, snap);
         self.draw_alerts(&mut main_prims, &bounds, snap);
         self.draw_left_rail(&mut main_prims, &bounds);
@@ -432,7 +434,7 @@ impl GameUiEngine {
         }
 
         if let (Some(pr), Some(sel)) = (bounds.province_card, &snap.selected_province) {
-            self.draw_province_card(&mut main_prims, &mut batches, pr, sel, snap.country_id);
+            self.draw_province_card(&mut main_prims, &mut batches, pr, sel, snap);
         }
 
         if self.country_picker_open {
@@ -1077,7 +1079,9 @@ impl GameUiEngine {
             s.px(44.0),
         );
         out.push(UiPrimitive::sdf_panel(med, ColorRgba::from_rgba8(24, 34, 39, 255), ColorRgba::from_rgba8(16, 22, 26, 255), bronze, s.stroke_px(1.0)).with_style(s.px(2.0), true, 0.0));
-        self.text.emit_text(out, &format_game_date(snap.day), UiRect::new(med.x + s.px(10.0), med.y + s.px(14.0), s.px(130.0), 0.0), (FontRole::Ui, s.text_px(12.0)), ivory, false);
+        let clock = format!("{:02}:{:02}", snap.sim_minute / 60, snap.sim_minute % 60);
+        self.text.emit_text(out, &clock, UiRect::new(med.x + s.px(10.0), med.y + s.px(2.0), s.px(126.0), 0.0), (FontRole::Ui, s.text_px(18.0)), ColorRgba::from_rgba8(238, 204, 139, 255), false);
+        self.text.emit_text(out, &format_game_date(snap.day), UiRect::new(med.x + s.px(10.0), med.y + s.px(25.0), s.px(130.0), 0.0), (FontRole::Ui, s.text_px(11.0)), ivory, false);
 
         let pause_r = UiRect::new(med.x + s.px(142.0), med.y + s.px(9.0), s.px(24.0), s.px(26.0));
         self.emit_button(out, "btn_pause", pause_r, ("||", 11.0), (true, snap.paused), (Some(UiAction::SetPaused(true)), Some(TooltipTarget::Simple("Пауза".to_string(), "Пробел (Space)".to_string()))));
@@ -1725,14 +1729,115 @@ impl GameUiEngine {
         }
     }
 
+    fn draw_map_military_overlays(&mut self, out: &mut Vec<UiPrimitive>, snap: &UiSnapshot) {
+        let s = self.scale;
+        let gold = ColorRgba::from_rgba8(236, 198, 112, 255);
+        let ivory = self.style_color("ivory", ColorRgba::IVORY);
+        let crimson = ColorRgba::from_rgba8(214, 72, 72, 255);
+
+        // Маршрут выбранной армии.
+        for pair in snap.selected_army_path_screen.windows(2) {
+            let [x0, y0] = pair[0];
+            let [x1, y1] = pair[1];
+            let steps = 5usize;
+            for step in 1..=steps {
+                let t = step as f32 / steps as f32;
+                let px = x0 + (x1 - x0) * t;
+                let py = y0 + (y1 - y0) * t;
+                let dot = UiRect::new(px - s.px(3.0), py - s.px(3.0), s.px(6.0), s.px(6.0));
+                out.push(
+                    UiPrimitive::sdf_panel(dot, gold, gold, ColorRgba::TRANSPARENT, 0.0)
+                        .with_style(s.px(3.0), false, 0.0),
+                );
+            }
+        }
+
+        // Маркеры армий на карте.
+        for army in &snap.armies {
+            let Some([sx, sy]) = army.screen_pos else {
+                continue;
+            };
+            let is_selected = snap.selected_army_id == Some(army.id);
+            let w = s.px(68.0);
+            let h = s.px(22.0);
+            let r = UiRect::new(sx - w * 0.5, sy - h * 0.5, w, h);
+            let bg = ColorRgba::from_rgba8(
+                army.owner_color[0] / 2 + 12,
+                army.owner_color[1] / 2 + 12,
+                army.owner_color[2] / 2 + 12,
+                235,
+            );
+            let border = if is_selected { gold } else { ivory };
+            out.push(
+                UiPrimitive::sdf_panel(r, bg, bg, border, s.stroke_px(if is_selected { 2.0 } else { 1.0 }))
+                    .with_style(s.px(4.0), false, 0.0),
+            );
+            let tag = if army.in_combat {
+                "!"
+            } else if army.retreating {
+                "<"
+            } else if army.is_moving {
+                ">"
+            } else {
+                ""
+            };
+            let label = format!("{}{}", format_clean(army.total_manpower_raw), tag);
+            self.text.emit_text(
+                out,
+                &label,
+                UiRect::new(r.x + s.px(4.0), r.y + s.px(3.0), r.w - s.px(8.0), 0.0),
+                (FontRole::Ui, s.text_px(10.5)),
+                ivory,
+                false,
+            );
+            if army.owner == snap.country_id {
+                self.input.hit_regions.push(HitRegion {
+                    id: format!("map_army_{}", army.id),
+                    rect: r,
+                    action: Some(UiAction::SelectArmy(Some(army.id))),
+                    tooltip: Some(TooltipTarget::Simple(
+                        format!("Армия #{}", army.id),
+                        "ЛКМ — выбрать, ПКМ по провинции — марш".to_string(),
+                    )),
+                    scroll_container_id: None,
+                    slider_country_id: None,
+                });
+            }
+        }
+
+        // Маркеры активных боёв на карте.
+        for combat in &snap.combats {
+            let Some([sx, sy]) = combat.screen_pos else {
+                continue;
+            };
+            let w = s.px(86.0);
+            let h = s.px(20.0);
+            let r = UiRect::new(sx - w * 0.5, sy - s.px(30.0), w, h);
+            let bg = ColorRgba::from_rgba8(64, 18, 20, 240);
+            out.push(
+                UiPrimitive::sdf_panel(r, bg, bg, crimson, s.stroke_px(1.5))
+                    .with_style(s.px(4.0), false, 0.0),
+            );
+            self.text.emit_text(
+                out,
+                &format!("Бой: {}", combat.phase_ru),
+                UiRect::new(r.x + s.px(5.0), r.y + s.px(2.5), r.w - s.px(10.0), 0.0),
+                (FontRole::Ui, s.text_px(10.0)),
+                ivory,
+                false,
+            );
+        }
+    }
+
     fn draw_province_card(
         &mut self,
         out: &mut Vec<UiPrimitive>,
         batches: &mut Vec<UiDrawBatch>,
         pr: UiRect,
         sel: &crate::snapshot::UiProvince,
-        player_country_id: u16,
+        snap: &UiSnapshot,
     ) {
+        let player_country_id = snap.country_id;
         let s = self.scale;
         let (expand_margin, attachments, clip_children) =
             self.emit_styled_panel(out, "province_card.gui", "province_card", pr, false);
@@ -1770,6 +1875,124 @@ impl GameUiEngine {
         let mut y = body.y;
         self.text.emit_text(out, &format!("{} • {} • Налог: {} • Нас.: {}", sel.owner_name, sel.terrain_ru, format_clean(sel.tax_raw), format_compact_pop(sel.population)), UiRect::new(body.x, y, body.w, 0.0), (FontRole::Ui, s.text_px(11.5)), ivory, false);
         y += s.px(19.0);
+
+        // Дипломатия (Война / Мир) с владельцем чужой провинции.
+        if sel.owner != player_country_id && sel.owner != 0 {
+            let at_war = snap.active_wars.contains(&sel.owner);
+            let btn_r = UiRect::new(body.x, y, s.px(138.0), s.px(22.0));
+            let (label, act) = if at_war {
+                ("Заключить мир", UiAction::MakePeace(sel.owner))
+            } else {
+                ("Объявить войну", UiAction::DeclareWar(sel.owner))
+            };
+            self.emit_button(out, "prov_war_peace", btn_r, (label, 10.5), (true, false), (Some(act), None));
+            if at_war {
+                self.text.emit_text(out, "В состоянии войны", UiRect::new(body.x + s.px(146.0), y + s.px(4.0), body.w - s.px(146.0), 0.0), (FontRole::Ui, s.text_px(10.5)), ColorRgba::from_rgba8(224, 96, 96, 255), false);
+            }
+            y += s.px(26.0);
+        }
+
+        // Форт и оккупация.
+        if let Some(fort) = &sel.fort {
+            let occ_txt = fort
+                .occupier_name
+                .as_deref()
+                .map(|n| format!(" • Оккуп.: {n}"))
+                .unwrap_or_default();
+            self.text.emit_text(
+                out,
+                &format!(
+                    "Форт ур.{} • Стены {} • Прип. {}{}",
+                    fort.fort_level,
+                    format_clean(fort.wall_integrity_raw),
+                    format_clean(fort.fort_supply_raw),
+                    occ_txt
+                ),
+                UiRect::new(body.x, y, body.w, 0.0),
+                (FontRole::Ui, s.text_px(10.5)),
+                bronze,
+                false,
+            );
+            y += s.px(17.0);
+        }
+
+        // Активный бой в провинции.
+        if let Some(combat) = snap.combats.iter().find(|c| c.province_id == sel.id as u32) {
+            let cr = UiRect::new(body.x, y, body.w, s.px(36.0));
+            out.push(UiPrimitive::sdf_panel(cr, ColorRgba::from_rgba8(48, 16, 18, 220), ColorRgba::from_rgba8(32, 12, 14, 220), ColorRgba::from_rgba8(214, 72, 72, 255), s.stroke_px(1.0)).with_style(s.px(3.0), false, 0.0));
+            let t_a = combat.attacker_tactic.as_deref().unwrap_or("—");
+            let t_d = combat.defender_tactic.as_deref().unwrap_or("—");
+            self.text.emit_text(
+                out,
+                &format!("Бой ({}): {} ({}) vs {} ({})", combat.phase_ru, combat.attacker_name, format_clean(combat.attacker_men_raw), combat.defender_name, format_clean(combat.defender_men_raw)),
+                UiRect::new(cr.x + s.px(6.0), cr.y + s.px(3.0), cr.w - s.px(12.0), 0.0),
+                (FontRole::Ui, s.text_px(10.0)),
+                ivory,
+                false,
+            );
+            self.text.emit_text(
+                out,
+                &format!("Тактики: {} / {}", t_a, t_d),
+                UiRect::new(cr.x + s.px(6.0), cr.y + s.px(18.0), cr.w - s.px(12.0), 0.0),
+                (FontRole::Ui, s.text_px(9.5)),
+                sec,
+                false,
+            );
+            y += s.px(40.0);
+        }
+
+        // Армии в провинции.
+        let prov_armies: Vec<_> = snap.armies.iter().filter(|a| a.province_id == sel.id as u32).collect();
+        for a in prov_armies.iter().take(2) {
+            let is_sel = snap.selected_army_id == Some(a.id);
+            let txt = format!(
+                "Армия #{} ({}): {} • Мор. {}% • Прип. {}д",
+                a.id,
+                a.owner_name,
+                format_clean(a.total_manpower_raw),
+                a.avg_morale_pct,
+                format_clean(a.supply_days_raw),
+            );
+            self.text.emit_text(out, &txt, UiRect::new(body.x, y + s.px(3.0), body.w - s.px(104.0), 0.0), (FontRole::Ui, s.text_px(10.0)), ivory, false);
+            if a.owner == player_country_id {
+                let sel_lbl = if is_sel { "Выбр." } else { "Выбрать" };
+                let sel_act = if is_sel { UiAction::SelectArmy(None) } else { UiAction::SelectArmy(Some(a.id)) };
+                self.emit_button(out, &format!("prov_army_sel_{}", a.id), UiRect::new(body.x + body.w - s.px(100.0), y, s.px(54.0), s.px(19.0)), (sel_lbl, 9.5), (true, is_sel), (Some(sel_act), None));
+                self.emit_button(out, &format!("prov_army_stop_{}", a.id), UiRect::new(body.x + body.w - s.px(42.0), y, s.px(42.0), s.px(19.0)), ("Стоп", 9.5), (a.is_moving && !a.in_combat, false), (Some(UiAction::StopArmy(a.id)), None));
+            }
+            y += s.px(22.0);
+        }
+
+        // Найм полков в своей неоккупированной провинции.
+        let occupied = sel.fort.as_ref().is_some_and(|f| f.occupier_id.is_some());
+        if sel.owner == player_country_id && !occupied && !snap.unit_types.is_empty() {
+            let count = snap.unit_types.len().min(3);
+            let btn_w = ((body.w - s.px(8.0)) / count as f32).max(s.px(60.0));
+            for (idx, ut) in snap.unit_types.iter().take(3).enumerate() {
+                let bx = body.x + idx as f32 * (btn_w + s.px(4.0));
+                let can_afford = snap.treasury_raw >= ut.cost_raw;
+                let lbl = format!("+{} ({})", ut.name_ru.chars().take(7).collect::<String>(), format_clean(ut.cost_raw));
+                self.emit_button(
+                    out,
+                    &format!("prov_recruit_{}", ut.id),
+                    UiRect::new(bx, y, btn_w, s.px(20.0)),
+                    (&lbl, 9.5),
+                    (can_afford, false),
+                    (
+                        Some(UiAction::RecruitArmy {
+                            province_id: sel.id as u32,
+                            unit_type_id: ut.id,
+                            count: 1,
+                        }),
+                        Some(TooltipTarget::Simple(
+                            ut.name_ru.clone(),
+                            format!("Нанять 1 полк ({}) за {} казны", ut.category, format_clean(ut.cost_raw)),
+                        )),
+                    ),
+                );
+            }
+            y += s.px(24.0);
+        }
 
         if let (Some(rgo), Some(rgo_icon)) = (&sel.rgo_label, &sel.rgo_icon) {
             out.push(UiPrimitive::sprite(UiRect::new(body.x, y, s.px(22.0), s.px(22.0)), rgo_icon.clone(), ColorRgba::WHITE, false));

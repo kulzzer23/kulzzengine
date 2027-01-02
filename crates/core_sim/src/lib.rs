@@ -8,6 +8,7 @@
     )
 )]
 
+pub mod combat;
 pub mod command;
 pub mod distribution;
 pub mod economy;
@@ -16,9 +17,12 @@ pub mod ids;
 pub mod ledger;
 pub mod map_graph;
 pub mod mechanics;
+pub mod military;
+pub mod pathfinding;
 pub mod pops;
 pub mod rng;
 pub mod rules;
+pub mod supply;
 pub mod world;
 
 pub use command::{Command, CommandEnvelope, CommandError, CommandOutcome};
@@ -26,13 +30,18 @@ pub use distribution::{allocate_largest_remainder, allocate_largest_remainder_wi
 pub use economy::{BuildingStallReason, BuildingStore, GoodFlowEntry, GoodFlowTable, ProvinceBuilding};
 pub use fixed::Fixed64;
 pub use ids::{
-    BuildingId, CountryId, EventId, GoodId, MechanicId, ModifierId, PopTypeId, VarKeyId,
+    ArmyId, BuildingId, CombatId, CountryId, EventId, GoodId, MechanicId, ModifierId, PopTypeId,
+    TacticId, UnitTypeId, VarKeyId,
 };
 pub use ledger::{EconError, EconLedger, LedgerMismatch, MonthAudit, ReasonCode};
 pub use map_graph::{CsrGraph, ProvinceId};
 pub use mechanics::{
     ActionCooldown, ActiveMechanics, ActiveModifier, CouncilSeatState, CountryVarState, GaugeState,
     PendingEvent, PoolState, ProvinceVarState, SituationState,
+};
+pub use military::{
+    Army, Combat, CombatPhase, Fort, MilitaryState, Regiment, TacticRule, UnitCategory,
+    UnitTypeRule,
 };
 pub use pops::{PopCohortInit, PopStore};
 pub use rng::SimRng;

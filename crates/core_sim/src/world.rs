@@ -2,8 +2,8 @@ use crate::{
     ALL_COUNCIL_SEATS, ActiveMechanics, BASE_MONTHLY_POP_GROWTH_RATE, BuildingId,
     BuildingStallReason, BuildingStore, Command, CommandError, CommandOutcome, CsrGraph,
     EconLedger, EffectRule, EventId, Fixed64, GoodFlowTable, GoodId, HAPPY_POP_THRESHOLD,
-    MechanicId, MechanicKindRule, ModifierBundle, PopStore, ProvinceId, ReasonCode, SimRng,
-    SimRules, allocate_largest_remainder_with_scratch,
+    MechanicId, MechanicKindRule, MilitaryState, ModifierBundle, PopStore, ProvinceId,
+    ReasonCode, SimRng, SimRules, allocate_largest_remainder_with_scratch,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,8 @@ pub struct SubsystemHashes {
     pub rng: u64,
     pub rules: u64,
     pub mechanics: u64,
+    pub military: u64,
+    pub diplomacy: u64,
     pub combined: u64,
 }
 
@@ -40,6 +42,7 @@ pub struct WorldState {
     pub province_rgo_good: Vec<Option<GoodId>>,
     pub province_rgo_output: Vec<Fixed64>,
     pub good_flows: GoodFlowTable,
+    pub military: MilitaryState,
 }
 
 /// Локальный результат расчёта одной провинции в 3-фазном месячном тике.
@@ -95,6 +98,10 @@ impl WorldState {
             province_rgo_good: vec![None; n],
             province_rgo_output: vec![Fixed64::ZERO; n],
             good_flows: GoodFlowTable::default(),
+            military: MilitaryState {
+                combat_seed: seed,
+                ..MilitaryState::default()
+            },
         }
     }
 
@@ -139,6 +146,10 @@ impl WorldState {
             province_rgo_good: vec![None; province_count],
             province_rgo_output: vec![Fixed64::ZERO; province_count],
             good_flows: GoodFlowTable::default(),
+            military: MilitaryState {
+                combat_seed: seed,
+                ..MilitaryState::default()
+            },
         }
     }
 
@@ -225,8 +236,8 @@ impl WorldState {
     /// При возврате `Err(...)` ни одно поле `WorldState`, включая `command_seq` и `EconLedger`,
     /// не изменяется. При `NoOp` (совпадающее значение или `delta == 0`) `command_seq` не растёт.
     pub fn apply_command(&mut self, cmd: &Command) -> Result<CommandOutcome, CommandError> {
-        match *cmd {
-            Command::SetProvinceOwner {
+        match cmd {
+            &Command::SetProvinceOwner {
                 province_id,
                 new_owner,
             } => {
@@ -244,7 +255,7 @@ impl WorldState {
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
-            Command::SetProvinceTaxBase {
+            &Command::SetProvinceTaxBase {
                 province_id,
                 new_tax_base,
             } => {
@@ -262,7 +273,7 @@ impl WorldState {
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
-            Command::SetCountryTaxRate { country_id, rate } => {
+            &Command::SetCountryTaxRate { country_id, rate } => {
                 let cid = country_id as usize;
                 let Some(rate_slot) = self.country_tax_rates.get_mut(cid) else {
                     return Err(CommandError::InvalidCountry);
@@ -277,7 +288,7 @@ impl WorldState {
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
-            Command::BuildOrUpgradeBuilding {
+            &Command::BuildOrUpgradeBuilding {
                 country_id,
                 province_id,
                 building_id,
@@ -335,7 +346,7 @@ impl WorldState {
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
-            Command::DemolishBuilding {
+            &Command::DemolishBuilding {
                 country_id,
                 province_id,
                 building_id,
@@ -361,7 +372,7 @@ impl WorldState {
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
-            Command::SetProvinceRgo {
+            &Command::SetProvinceRgo {
                 province_id,
                 good_id,
                 output,
@@ -405,7 +416,7 @@ impl WorldState {
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
-            Command::AdjustCountryTreasury {
+            &Command::AdjustCountryTreasury {
                 country_id,
                 delta,
                 reason,
@@ -437,16 +448,21 @@ impl WorldState {
                 self.command_seq = self.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
-            Command::TriggerMechanicAction {
+            &Command::TriggerMechanicAction {
                 country_id,
                 mechanic_id,
                 action_idx,
             } => self.apply_trigger_mechanic_action(country_id, mechanic_id, action_idx),
-            Command::ResolveEvent {
+            &Command::ResolveEvent {
                 country_id,
                 event_id,
                 option_idx,
             } => self.apply_resolve_event(country_id, event_id, option_idx),
+            Command::DeclareWar { .. }
+            | Command::MakePeace { .. }
+            | Command::RecruitArmy { .. }
+            | Command::MoveArmy { .. }
+            | Command::StopArmy { .. } => self.military_command(cmd),
         }
     }
 
@@ -940,6 +956,8 @@ impl WorldState {
             self.mechanics.tick_day();
         }
 
+        self.military_day();
+
         self.day += 1;
         let dpm = self.rules.defines.days_per_month.max(1) as u64;
         if self.day.is_multiple_of(dpm) {
@@ -950,6 +968,7 @@ impl WorldState {
     /// Месячный расчёт налогов стран (и экономики Попов/механик, если `PopStore` активен)
     /// через 3-фазный `rayon` и аудит `EconLedger`.
     pub fn step_month(&mut self) {
+        self.military_month();
         if self.pops.is_empty() {
             self.step_month_legacy();
         } else {
@@ -1576,12 +1595,114 @@ impl WorldState {
         }
         let mechanics = mech.digest();
 
+        let mut mil = Xxh3::new();
+        mil.update(&self.military.next_army.to_le_bytes());
+        mil.update(&self.military.next_combat.to_le_bytes());
+        mil.update(&self.military.combat_seed.to_le_bytes());
+        mil.update(&(self.military.armies.len() as u64).to_le_bytes());
+        for (aid, a) in &self.military.armies {
+            mil.update(&aid.0.to_le_bytes());
+            mil.update(&a.owner.0.to_le_bytes());
+            mil.update(&a.location.to_le_bytes());
+            mil.update(&a.move_progress.raw().to_le_bytes());
+            mil.update(&a.supply_days.raw().to_le_bytes());
+            match a.in_combat {
+                Some(cid) => {
+                    mil.update(&[1]);
+                    mil.update(&cid.0.to_le_bytes());
+                }
+                None => mil.update(&[0]),
+            }
+            match a.retreating_to {
+                Some(p) => {
+                    mil.update(&[1]);
+                    mil.update(&p.to_le_bytes());
+                }
+                None => mil.update(&[0]),
+            }
+            match a.entered_from {
+                Some(p) => {
+                    mil.update(&[1]);
+                    mil.update(&p.to_le_bytes());
+                }
+                None => mil.update(&[0]),
+            }
+            mil.update(&(a.path.len() as u64).to_le_bytes());
+            for &p in &a.path {
+                mil.update(&p.to_le_bytes());
+            }
+            mil.update(&(a.regiments.len() as u64).to_le_bytes());
+            for r in &a.regiments {
+                mil.update(&r.unit_type.0.to_le_bytes());
+                mil.update(&r.manpower.raw().to_le_bytes());
+                mil.update(&r.morale.raw().to_le_bytes());
+            }
+        }
+        mil.update(&(self.military.combats.len() as u64).to_le_bytes());
+        for (cid, c) in &self.military.combats {
+            mil.update(&cid.0.to_le_bytes());
+            mil.update(&c.province_id.to_le_bytes());
+            mil.update(&c.attacker.0.to_le_bytes());
+            mil.update(&c.defender.0.to_le_bytes());
+            mil.update(&[c.phase as u8]);
+            match c.attacker_tactic {
+                Some(t) => {
+                    mil.update(&[1]);
+                    mil.update(&t.0.to_le_bytes());
+                }
+                None => mil.update(&[0]),
+            }
+            match c.defender_tactic {
+                Some(t) => {
+                    mil.update(&[1]);
+                    mil.update(&t.0.to_le_bytes());
+                }
+                None => mil.update(&[0]),
+            }
+        }
+        mil.update(&(self.military.forts.len() as u64).to_le_bytes());
+        for (pid, f) in &self.military.forts {
+            mil.update(&pid.to_le_bytes());
+            mil.update(&f.fort_level.to_le_bytes());
+            mil.update(&f.wall_integrity.raw().to_le_bytes());
+            mil.update(&f.fort_supply.raw().to_le_bytes());
+            mil.update(&f.garrison.raw().to_le_bytes());
+            match f.occupier {
+                Some(o) => {
+                    mil.update(&[1]);
+                    mil.update(&o.0.to_le_bytes());
+                }
+                None => mil.update(&[0]),
+            }
+        }
+        mil.update(&(self.military.sea.len() as u64).to_le_bytes());
+        for p in &self.military.sea {
+            mil.update(&p.to_le_bytes());
+        }
+        mil.update(&(self.military.terrain_supply.len() as u64).to_le_bytes());
+        for (pid, s) in &self.military.terrain_supply {
+            mil.update(&pid.to_le_bytes());
+            mil.update(&s.raw().to_le_bytes());
+        }
+        let military = mil.digest();
+
+        let mut dip = Xxh3::new();
+        dip.update(&self.military.access_version.to_le_bytes());
+        dip.update(&(self.military.war_pairs.len() as u64).to_le_bytes());
+        for (a, b) in &self.military.war_pairs {
+            dip.update(&a.0.to_le_bytes());
+            dip.update(&b.0.to_le_bytes());
+        }
+        let diplomacy = dip.digest();
+
         let mut comb = Xxh3::new();
         comb.update(&economy.to_le_bytes());
         comb.update(&ownership.to_le_bytes());
         comb.update(&rng.to_le_bytes());
         comb.update(&rules.to_le_bytes());
         comb.update(&mechanics.to_le_bytes());
+        comb.update(&military.to_le_bytes());
+        comb.update(&diplomacy.to_le_bytes());
         let combined = comb.digest();
 
         SubsystemHashes {
@@ -1590,6 +1711,8 @@ impl WorldState {
             rng,
             rules,
             mechanics,
+            military,
+            diplomacy,
             combined,
         }
     }

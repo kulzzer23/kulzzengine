@@ -203,6 +203,58 @@ pub struct UiBuilding {
     pub can_build: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiUnitType {
+    pub id: u16,
+    pub name_ru: String,
+    pub category: String,
+    pub cost_raw: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiArmy {
+    pub id: u32,
+    pub owner: u16,
+    pub owner_name: String,
+    pub owner_color: [u8; 3],
+    pub province_id: u32,
+    pub total_manpower_raw: i64,
+    pub avg_morale_pct: u8,
+    pub supply_days_raw: i64,
+    pub regiment_count: usize,
+    pub is_moving: bool,
+    pub in_combat: bool,
+    pub retreating: bool,
+    pub path_provinces: Vec<u32>,
+    pub screen_pos: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiCombat {
+    pub id: u32,
+    pub province_id: u32,
+    pub province_name: String,
+    pub phase_ru: String,
+    pub attacker_name: String,
+    pub attacker_color: [u8; 3],
+    pub attacker_men_raw: i64,
+    pub attacker_tactic: Option<String>,
+    pub defender_name: String,
+    pub defender_color: [u8; 3],
+    pub defender_men_raw: i64,
+    pub defender_tactic: Option<String>,
+    pub screen_pos: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiProvinceFort {
+    pub fort_level: u16,
+    pub wall_integrity_raw: i64,
+    pub fort_supply_raw: i64,
+    pub occupier_id: Option<u16>,
+    pub occupier_name: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiProvince {
     pub id: u16,
@@ -220,6 +272,7 @@ pub struct UiProvince {
     pub pops: Vec<(String, i64, [u8; 3])>,
     pub buildings: Vec<UiBuilding>,
     pub has_stalled: bool,
+    pub fort: Option<UiProvinceFort>,
     pub center_x: f32,
     pub center_z: f32,
 }
@@ -246,6 +299,7 @@ pub struct UiSnapshot {
     pub speed: u8,
     pub map_mode: u8,
     pub paper_mode: bool,
+    pub sim_minute: u16,
     pub time_of_day_hours: f32,
     pub lighting_preset: u8,
 
@@ -282,6 +336,12 @@ pub struct UiSnapshot {
     pub alerts: Vec<UiAlert>,
     pub selected_province: Option<UiProvince>,
     pub capital_pos: Option<(u16, f32, f32)>,
+    pub unit_types: Vec<UiUnitType>,
+    pub active_wars: Vec<u16>,
+    pub armies: Vec<UiArmy>,
+    pub combats: Vec<UiCombat>,
+    pub selected_army_id: Option<u32>,
+    pub selected_army_path_screen: Vec<[f32; 2]>,
 }
 
 impl UiSnapshot {
@@ -313,6 +373,11 @@ pub enum UiAction {
     SetMapMode(u8),
     TogglePaperMode,
     SetTimePreset(u8),
+    DeclareWar(u16),
+    MakePeace(u16),
+    RecruitArmy { province_id: u32, unit_type_id: u16, count: u16 },
+    SelectArmy(Option<u32>),
+    StopArmy(u32),
 }
 
 /// Форматирует `Fixed64` чисто без `.0000` (`120`, `1.8`, `0.25`).

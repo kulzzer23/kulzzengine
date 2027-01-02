@@ -39,3 +39,23 @@ pub struct VarKeyId(pub u32);
 #[repr(transparent)]
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
 pub struct EventId(pub u16);
+
+/// Идентификатор типа юнита в скомпилированном каталоге.
+#[repr(transparent)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
+pub struct UnitTypeId(pub u16);
+
+/// Идентификатор армии в симуляции.
+#[repr(transparent)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
+pub struct ArmyId(pub u32);
+
+/// Идентификатор активного боя.
+#[repr(transparent)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
+pub struct CombatId(pub u32);
+
+/// Идентификатор тактики боя в скомпилированном каталоге.
+#[repr(transparent)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default, Serialize, Deserialize)]
+pub struct TacticId(pub u16);

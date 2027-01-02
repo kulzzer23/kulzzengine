@@ -54,6 +54,8 @@ fn build_test_world() -> WorldState {
         }],
         dynamic_vars: Vec::new(),
         events: Vec::new(),
+        unit_types: Vec::new(),
+        tactics: Vec::new(),
     };
 
     let pops = PopStore::from_cohorts_grouped(

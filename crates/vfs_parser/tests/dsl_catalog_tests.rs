@@ -402,6 +402,9 @@ fn real_workspace_game_and_test_mod_compile_cleanly() {
     assert_eq!(cat_base.mechanics.len(), 5);
     assert_eq!(cat_base.events.len(), 2);
     assert_eq!(cat_base.dynamic_vars.len(), 2);
+    assert_eq!(cat_base.units.len(), 3);
+    assert_eq!(cat_base.tactics.len(), 3);
+    assert_eq!(cat_base.forts.len(), 2);
 
     let init = cat_base.to_country_init_arrays(&map_base);
     assert_eq!(init.country_count, 6);

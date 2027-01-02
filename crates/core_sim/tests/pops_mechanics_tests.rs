@@ -159,6 +159,8 @@ fn test_rules() -> SimRules {
         buildings: Vec::new(),
         dynamic_vars: Vec::new(),
         events: Vec::new(),
+        unit_types: Vec::new(),
+        tactics: Vec::new(),
     }
 }
 

@@ -1,9 +1,9 @@
-use crate::{EconError, Fixed64, ReasonCode};
+use crate::{ArmyId, CountryId, EconError, Fixed64, ProvinceId, ReasonCode, UnitTypeId};
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
 /// Типизированная детерминированная команда мутации `WorldState` (Lockstep-ready, без `String`).
-#[derive(Copy, Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Command {
     /// Меняет владельца провинции по плотному индексу `province_id` (`0..owners.len()`).
     /// Значение `new_owner = 0` допустимо и обозначает нейтральную/морскую принадлежность
@@ -52,10 +52,30 @@ pub enum Command {
         good_id: Option<u16>,
         output: Fixed64,
     },
+    /// Объявлять войну между двумя державами.
+    DeclareWar {
+        attacker: CountryId,
+        defender: CountryId,
+    },
+    /// Заключает мир между двумя державами.
+    MakePeace { a: CountryId, b: CountryId },
+    /// Нанимает армию в принадлежащей и контролируемой сухопутной провинции.
+    RecruitArmy {
+        country_id: CountryId,
+        province_id: ProvinceId,
+        composition: Vec<(UnitTypeId, u16)>,
+    },
+    /// Назначает армии маршрут до целевой провинции.
+    MoveArmy {
+        army_id: ArmyId,
+        target: ProvinceId,
+    },
+    /// Останавливает движение армии.
+    StopArmy { army_id: ArmyId },
 }
 
 /// Конверт команды для будущего Lockstep-транспорта и `FlightRecorder`.
-#[derive(Copy, Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub struct CommandEnvelope {
     pub tick: u64,
     pub issuer_peer: u16,
@@ -99,6 +119,11 @@ pub enum CommandError {
     BuildingNotFound,
     NotProvinceOwner,
     NegativeAmount,
+    InvalidUnit,
+    InvalidArmy,
+    ArmyBusy,
+    NoRoute,
+    SeaProvince,
 }
 
 impl fmt::Display for CommandError {
@@ -127,6 +152,11 @@ impl fmt::Display for CommandError {
             Self::BuildingNotFound => write!(f, "building not found in province"),
             Self::NotProvinceOwner => write!(f, "country does not own this province"),
             Self::NegativeAmount => write!(f, "amount must be non-negative"),
+            Self::InvalidUnit => write!(f, "unit type id not found or invalid"),
+            Self::InvalidArmy => write!(f, "army id not found"),
+            Self::ArmyBusy => write!(f, "army is currently in combat or retreating"),
+            Self::NoRoute => write!(f, "no valid route to target province"),
+            Self::SeaProvince => write!(f, "cannot perform action in a sea province"),
         }
     }
 }

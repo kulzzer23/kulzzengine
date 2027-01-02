@@ -203,6 +203,10 @@ pub struct InspectorSnapshot {
     pub selected: Option<ProvinceSnapshot>,
     pub last_action_status: Option<String>,
     pub look_dev: LookDevParams,
+    /// Клиентские настройки темпа симуляции и цикла дня/ночи.
+    pub client_time: vfs_parser::ClientTimeSettings,
+    /// Статус последнего сохранения/сброса настроек времени.
+    pub time_settings_status: Option<String>,
 }
 
 /// Инструмент кисти Map Painter (чистый UI-тип без зависимостей от `render_client`).
@@ -563,6 +567,12 @@ pub struct InspectorActions {
     pub demolish_building: Option<(u16, u32, u16)>,
     pub update_look_dev: Option<LookDevParams>,
     pub reset_look_dev: bool,
+    /// Живое применение настроек темпа/цикла (до нажатия «Сохранить»).
+    pub update_client_time: Option<vfs_parser::ClientTimeSettings>,
+    /// Атомарная запись настроек в `game/config/time_settings.toml`.
+    pub save_client_time: bool,
+    /// Сброс настроек времени к значениям по умолчанию.
+    pub reset_client_time: bool,
 }
 
 /// Полный набор команд пользователя за один кадр работы редактора.

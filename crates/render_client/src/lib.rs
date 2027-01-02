@@ -15,6 +15,7 @@ pub mod map_props;
 pub mod session;
 pub mod svg_cache;
 pub mod terrain_textures;
+pub mod time_clock;
 pub mod ui_gpu;
 
 use std::path::PathBuf;

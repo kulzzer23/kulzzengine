@@ -81,6 +81,7 @@ fn sample_snapshot(num_goods: usize) -> UiSnapshot {
             pops: vec![],
             buildings: vec![],
             has_stalled: false,
+            fort: None,
             center_x: 100.0,
             center_z: 100.0,
         }),

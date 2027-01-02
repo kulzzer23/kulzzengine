@@ -224,13 +224,19 @@ pub fn draw_inspector_panel_contents(
             let hrs = ld.time_of_day_hours.rem_euclid(24.0);
             let hh = hrs.floor() as u32;
             let mm = ((hrs - hh as f32) * 60.0).floor() as u32;
-            changed |= ui
+            let time_slider_changed = ui
                 .add(
                     egui::Slider::new(&mut ld.time_of_day_hours, 0.0..=23.99)
                         .text(format!("Время ({:02}:{:02})", hh, mm))
                         .fixed_decimals(1),
                 )
                 .changed();
+            if time_slider_changed {
+                // Ручное время суток = режим `Fixed`, иначе ползунок конфликтует
+                // с циклом и его значение молча перетирается каждый кадр.
+                ld.day_night_enabled = false;
+            }
+            changed |= time_slider_changed;
 
             ui.horizontal(|ui| {
                 ui.label("Пресет:");
@@ -255,6 +261,8 @@ pub fn draw_inspector_panel_contents(
                     changed = true;
                 }
             });
+
+            draw_time_cycle_section(ui, snapshot, actions);
 
             ui.horizontal_wrapped(|ui| {
                 ui.label("Режим карты:");
@@ -410,6 +418,155 @@ pub fn draw_inspector_panel_contents(
     });
 }
 
+/// Сворачиваемая секция «Время и цикл суток»: темп симуляции (скорости 1..=5),
+/// предохранители и режим дня/ночи. Изменения применяются живьём, а кнопка
+/// «Сохранить» пишет файл `game/config/time_settings.toml` атомарно.
+fn draw_time_cycle_section(
+    ui: &mut egui::Ui,
+    snapshot: &InspectorSnapshot,
+    actions: &mut InspectorActions,
+) {
+    egui::CollapsingHeader::new("Время и цикл суток")
+        .default_open(false)
+        .show(ui, |ui| {
+            let mut cfg = snapshot.client_time.sanitized();
+            let mut changed = false;
+
+            ui.label("Скорости 1..5 (игровых дней за секунду):");
+            for (i, value) in cfg.days_per_second.iter_mut().enumerate() {
+                changed |= ui
+                    .add(
+                        egui::Slider::new(value, 0.05..=8.0)
+                            .logarithmic(true)
+                            .max_decimals(2)
+                            .text(format!("Скорость {}", i + 1)),
+                    )
+                    .changed();
+            }
+
+            ui.horizontal(|ui| {
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut cfg.max_dt_sec, 0.01..=0.5)
+                            .max_decimals(3)
+                            .text("Макс. dt (сек)"),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut cfg.max_steps_per_frame)
+                            .range(1..=32)
+                            .prefix("Макс. тиков/кадр: "),
+                    )
+                    .changed();
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("День/ночь:");
+                egui::ComboBox::from_id_salt("client_time_day_night_mode")
+                    .selected_text(cfg.day_night_mode.label_ru())
+                    .show_ui(ui, |ui| {
+                        for mode in vfs_parser::DayNightMode::ALL {
+                            changed |= ui
+                                .selectable_value(
+                                    &mut cfg.day_night_mode,
+                                    mode,
+                                    mode.label_ru(),
+                                )
+                                .changed();
+                        }
+                    });
+            });
+
+            match cfg.day_night_mode {
+                vfs_parser::DayNightMode::Fixed => {
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut cfg.fixed_time_of_day, 0.0..=23.99)
+                                .fixed_decimals(1)
+                                .text("Время суток (часы)"),
+                        )
+                        .changed();
+                }
+                vfs_parser::DayNightMode::SimDay => {
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut cfg.sim_days_per_cycle, 0.25..=30.0)
+                                .logarithmic(true)
+                                .max_decimals(2)
+                                .text("Игровых дней на оборот суток"),
+                        )
+                        .changed();
+                    // Показываем, во что это превращается в реальных секундах:
+                    // без этого «дней на оборот» невозможно связать с часами.
+                    let instant = cfg.sanitized();
+                    ui.label(format!(
+                        "Мгновенно: сутки за {:.2} с на x1, {:.2} с на x5",
+                        instant.sim_day_seconds_per_cycle(1),
+                        instant.sim_day_seconds_per_cycle(5)
+                    ));
+                    let binding: Vec<u8> = (1..=5u8)
+                        .filter(|s| instant.visual_cap_is_binding(*s))
+                        .collect();
+                    if !binding.is_empty() {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(240, 195, 85),
+                            format!(
+                                "Оборот ограничен потолком на скоростях {}: \
+                                 «дней на оборот» там не влияет",
+                                binding
+                                    .iter()
+                                    .map(|s| format!("x{s}"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        );
+                    }
+                }
+                vfs_parser::DayNightMode::SimSeason => {
+                    let instant = cfg.sanitized();
+                    ui.label(format!(
+                        "Один оборот суток за игровой год ({} дней).",
+                        vfs_parser::DAYS_PER_YEAR
+                    ));
+                    ui.label(format!(
+                        "Год проходит за {:.0} с на x1, {:.0} с на x5.",
+                        instant.sim_season_seconds_per_year(1),
+                        instant.sim_season_seconds_per_year(5)
+                    ));
+                }
+            }
+
+            if cfg.day_night_mode.is_running() {
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut cfg.max_visual_cycles_per_sec, 0.05..=10.0)
+                            .logarithmic(true)
+                            .max_decimals(2)
+                            .text("Лимит оборотов/сек"),
+                    )
+                    .changed();
+            }
+
+            ui.horizontal(|ui| {
+                if ui.button("Сохранить").clicked() {
+                    actions.save_client_time = true;
+                }
+                if ui.button("Сбросить по умолчанию").clicked() {
+                    actions.reset_client_time = true;
+                }
+            });
+
+            if let Some(status) = &snapshot.time_settings_status {
+                ui.label(status);
+            }
+
+            if changed {
+                actions.update_client_time = Some(cfg);
+            }
+        });
+}
+
 /// Устаревшая обёртка для совместимости с прежним API одиночного окна инспектора.
 pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> InspectorActions {
     let mut actions = InspectorActions::default();
@@ -420,4 +577,63 @@ pub fn draw_inspector(ctx: &egui::Context, snapshot: &InspectorSnapshot) -> Insp
             draw_inspector_panel_contents(ui, snapshot, &mut actions);
         });
     actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::LookDevParams;
+
+    fn snapshot_with(cfg: vfs_parser::ClientTimeSettings) -> InspectorSnapshot {
+        InspectorSnapshot {
+            project_name: "Тест".to_string(),
+            map_size: (64, 32),
+            day: 12,
+            paused: false,
+            speed: 3,
+            simulation_checksum: 0,
+            client_assets_checksum: 0,
+            province_count: 4,
+            hovered: None,
+            selected: None,
+            last_action_status: None,
+            look_dev: LookDevParams::default(),
+            client_time: cfg,
+            time_settings_status: Some("Настройки времени сохранены".to_string()),
+        }
+    }
+
+    /// Секция «Время и цикл суток» должна рисоваться без паники во всех режимах
+    /// и показывать статус сохранения, не требуя GPU/окна.
+    #[test]
+    fn time_cycle_section_renders_in_every_day_night_mode() {
+        for mode in vfs_parser::DayNightMode::ALL {
+            let cfg = vfs_parser::ClientTimeSettings {
+                day_night_mode: mode,
+                ..Default::default()
+            };
+            let snapshot = snapshot_with(cfg);
+            let ctx = egui::Context::default();
+            let mut actions = InspectorActions::default();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                draw_inspector_panel_contents(ui, &snapshot, &mut actions);
+            });
+            // Текстуры в тесте никто не применяет, а `TexturesDelta` паникует на Drop.
+            output.textures_delta.clear();
+            assert!(
+                !actions.save_client_time && !actions.reset_client_time,
+                "без клика кнопки действий записи быть не должно ({mode:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn day_night_mode_labels_are_stable() {
+        assert_eq!(vfs_parser::DayNightMode::Fixed.label_ru(), "Фиксированное");
+        assert_eq!(vfs_parser::DayNightMode::SimDay.label_ru(), "По игровому дню");
+        assert_eq!(vfs_parser::DayNightMode::SimSeason.label_ru(), "По сезону");
+        assert!(!vfs_parser::DayNightMode::Fixed.is_running());
+        assert!(vfs_parser::DayNightMode::SimDay.is_running());
+        assert!(vfs_parser::DayNightMode::SimSeason.is_running());
+    }
 }
