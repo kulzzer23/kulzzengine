@@ -88,6 +88,9 @@ pub struct MapGpu {
     pub shadow_pipeline: wgpu::RenderPipeline,
     pub prop_pipeline: wgpu::RenderPipeline,
     pub marker_pipeline: wgpu::RenderPipeline,
+    pub army_arrow_pipeline: wgpu::RenderPipeline,
+    pub army_arrow_vertex_buffer: wgpu::Buffer,
+    pub army_arrow_vertex_count: u32,
     #[cfg(feature = "editor")]
     pub brush_pipeline: wgpu::RenderPipeline,
     #[cfg(feature = "editor")]
@@ -157,6 +160,35 @@ pub struct MapGpu {
 }
 
 impl MapGpu {
+    pub fn update_army_arrows(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: &LoadedMap,
+        centers: &[(f32, f32)],
+        world: &WorldState,
+        selected: Option<core_sim::ArmyId>,
+    ) {
+        let vertices = crate::army_arrows::build_army_arrow_mesh(
+            map,
+            &self.smoothed_heights,
+            centers,
+            &world.military.armies,
+            selected,
+        );
+        self.army_arrow_vertex_count = vertices.len().min(u32::MAX as usize) as u32;
+        if vertices.is_empty() {
+            return;
+        }
+        let bytes = bytemuck::cast_slice::<crate::army_arrows::ArmyArrowVertex, u8>(&vertices);
+        self.army_arrow_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("army_arrow_vertex_buffer_dynamic"),
+            size: bytes.len().max(16) as wgpu::BufferAddress,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&self.army_arrow_vertex_buffer, 0, bytes);
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
@@ -807,6 +839,61 @@ impl MapGpu {
             cache: None,
         });
 
+        let army_arrow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("army_arrow_shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/army_arrows.wgsl").into()),
+        });
+        let army_arrow_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<crate::army_arrows::ArmyArrowVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+        };
+        let army_arrow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("army_arrow_pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &army_arrow_shader,
+                entry_point: Some("vs_arrow"),
+                buffers: &[Some(army_arrow_layout)],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &army_arrow_shader,
+                entry_point: Some("fs_arrow"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: -4,
+                    slope_scale: -2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let army_arrow_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("army_arrow_vertex_buffer"),
+            size: 16,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         #[cfg(feature = "editor")]
         let (brush_pipeline, brush_vertex_buffer) = {
             let brush_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -879,6 +966,9 @@ impl MapGpu {
             shadow_pipeline,
             prop_pipeline,
             marker_pipeline,
+            army_arrow_pipeline,
+            army_arrow_vertex_buffer,
+            army_arrow_vertex_count: 0,
             #[cfg(feature = "editor")]
             brush_pipeline,
             #[cfg(feature = "editor")]

@@ -226,6 +226,7 @@ pub struct UiArmy {
     pub is_moving: bool,
     pub in_combat: bool,
     pub retreating: bool,
+    pub move_progress_raw: i64,
     pub path_provinces: Vec<u32>,
     pub screen_pos: Option<[f32; 2]>,
 }

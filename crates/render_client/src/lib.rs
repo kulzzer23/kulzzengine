@@ -1,6 +1,7 @@
 //! Render client library for 4X Sandbox.
 
 pub mod app;
+pub mod army_arrows;
 pub mod borders;
 pub mod camera;
 #[cfg(feature = "editor")]
@@ -12,6 +13,7 @@ pub mod map_gpu;
 #[cfg(feature = "editor")]
 pub mod map_painter;
 pub mod map_props;
+pub mod scene_anchors;
 pub mod session;
 pub mod svg_cache;
 pub mod terrain_textures;

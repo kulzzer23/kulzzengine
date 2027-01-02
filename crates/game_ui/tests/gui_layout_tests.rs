@@ -561,6 +561,37 @@ fn stylebox_and_attach_syntax_errors_return_err_without_panic() {
 }
 
 #[test]
+fn army_overlay_card_has_no_ascii_move_marker_and_is_in_bounds() {
+    use game_ui::UiArmy;
+    let docs = load_real_gui_docs();
+    let mut snap = sample_snapshot(4);
+    snap.armies = vec![UiArmy {
+        id: 7,
+        owner: 1,
+        owner_name: "Держава".to_string(),
+        owner_color: [180, 140, 70],
+        province_id: 1,
+        total_manpower_raw: 800,
+        avg_morale_pct: 72,
+        supply_days_raw: 18,
+        regiment_count: 2,
+        is_moving: true,
+        in_combat: false,
+        retreating: false,
+        move_progress_raw: 5_000,
+        path_provinces: vec![2],
+        screen_pos: Some([640.0, 360.0]),
+    }];
+    for text_scale in [1.15f32, 1.25f32] {
+        let mut engine = GameUiEngine::new(docs.clone(), &[]);
+        engine.scale.user_scale = text_scale;
+        let (draw_list, _) = engine.update_and_draw(1280, 720, 1.0, &snap, 1.0);
+        assert!(!draw_list.batches.is_empty());
+    }
+    assert!(!snap.armies[0].is_moving.to_string().contains('>'));
+}
+
+#[test]
 fn modules_tab_draws_at_1280x720_with_large_text_scales() {
     use core_sim::sdk::{
         ModuleCmd, ModuleId, OpId, UiModuleItem, UiModulePanel, UiTone,

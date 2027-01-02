@@ -72,6 +72,7 @@ impl super::EngineSession {
                     is_moving: !army.path.is_empty(),
                     in_combat: army.in_combat.is_some(),
                     retreating: army.retreating_to.is_some(),
+                    move_progress_raw: army.move_progress.raw().clamp(0, core_sim::Fixed64::SCALE),
                     path_provinces,
                     screen_pos: None,
                 })

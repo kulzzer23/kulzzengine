@@ -523,6 +523,14 @@ impl App {
             );
         }
 
+        gpu.map_gpu.update_army_arrows(
+            &gpu.device,
+            &gpu.queue,
+            &self.session.map,
+            self.session.province_centers_read(),
+            &self.session.world,
+            self.session.selected_army.map(core_sim::ArmyId),
+        );
         gpu.map_gpu.update_camera(
             &gpu.queue,
             self.camera.view_proj(),
@@ -720,6 +728,13 @@ impl App {
                         wgpu::IndexFormat::Uint32,
                     );
                     rpass.draw_indexed(0..gpu.map_gpu.border_index_count, 0, 0..1);
+                }
+
+                // 5b. 3D стрелки перемещения армий драпированы по рельефу.
+                if gpu.map_gpu.army_arrow_vertex_count > 0 {
+                    rpass.set_pipeline(&gpu.map_gpu.army_arrow_pipeline);
+                    rpass.set_vertex_buffer(0, gpu.map_gpu.army_arrow_vertex_buffer.slice(..));
+                    rpass.draw(0..gpu.map_gpu.army_arrow_vertex_count, 0..1);
                 }
 
                 // 6. Маркеры центров сухопутных провинций.

@@ -518,6 +518,11 @@ fn compute_province_centers(map: &LoadedMap) -> Vec<(f32, f32)> {
 
 #[cfg(not(feature = "editor"))]
 impl EngineSession {}
+impl EngineSession {
+    pub fn province_centers_read(&self) -> &[(f32, f32)] {
+        &self.province_centers
+    }
+}
 
 mod commands;
 #[cfg(feature = "editor")]

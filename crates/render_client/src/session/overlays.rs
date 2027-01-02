@@ -7,12 +7,41 @@ impl super::EngineSession {
         height: f32,
     ) {
         let vp = glam::Vec2::new(width, height);
+        let stack = crate::scene_anchors::stack_army_anchors(
+            &self.world.military.armies,
+            &self.map,
+            &self.province_centers,
+        );
         for army in &mut self.cached_game_ui_snapshot.armies {
             let pos = self
-                .map
-                .index_of_id(army.province_id as u16)
-                .and_then(|idx| self.province_centers.get(idx).copied())
-                .and_then(|(cx, cz)| camera.world_to_screen(glam::Vec3::new(cx, 1.0, cz), vp));
+                .world
+                .military
+                .armies
+                .get(&core_sim::ArmyId(army.id))
+                .and_then(|world_army| {
+                    let (mut world_pos, _location) =
+                        *stack.get(&core_sim::ArmyId(army.id))?;
+                    if !world_army.path.is_empty()
+                        && let Some(&(tx, tz)) =
+                            self.province_centers.get(world_army.path[0] as usize)
+                    {
+                        let progress = (world_army.move_progress.raw() as f32
+                            / core_sim::Fixed64::SCALE as f32)
+                            .clamp(0.0, 1.0);
+                        world_pos.x += (tx - world_pos.x) * progress;
+                        world_pos.z += (tz - world_pos.z) * progress;
+                        let y = crate::height::sample_visual_height_y(
+                            &self.map.heights,
+                            self.map.width,
+                            self.map.height,
+                            self.map.sea_level,
+                            world_pos.x,
+                            world_pos.z,
+                        );
+                        world_pos.y = y + 0.9;
+                    }
+                    camera.world_to_screen(world_pos, vp)
+                });
             army.screen_pos = pos.map(|p| [p.x, p.y]);
         }
         for combat in &mut self.cached_game_ui_snapshot.combats {
@@ -20,7 +49,17 @@ impl super::EngineSession {
                 .map
                 .index_of_id(combat.province_id as u16)
                 .and_then(|idx| self.province_centers.get(idx).copied())
-                .and_then(|(cx, cz)| camera.world_to_screen(glam::Vec3::new(cx, 1.0, cz), vp));
+                .and_then(|(cx, cz)| {
+                    let y = crate::height::sample_visual_height_y(
+                        &self.map.heights,
+                        self.map.width,
+                        self.map.height,
+                        self.map.sea_level,
+                        cx,
+                        cz,
+                    ) + 0.9;
+                    camera.world_to_screen(glam::Vec3::new(cx, y, cz), vp)
+                });
             combat.screen_pos = pos.map(|p| [p.x, p.y]);
         }
         self.cached_game_ui_snapshot
@@ -40,7 +79,17 @@ impl super::EngineSession {
             for &pid in &army.path_provinces {
                 if let Some(idx) = self.map.index_of_id(pid as u16)
                     && let Some(&(cx, cz)) = self.province_centers.get(idx)
-                    && let Some(sp) = camera.world_to_screen(glam::Vec3::new(cx, 1.0, cz), vp)
+                    && let Some(sp) = {
+                        let y = crate::height::sample_visual_height_y(
+                            &self.map.heights,
+                            self.map.width,
+                            self.map.height,
+                            self.map.sea_level,
+                            cx,
+                            cz,
+                        ) + 0.9;
+                        camera.world_to_screen(glam::Vec3::new(cx, y, cz), vp)
+                    }
                 {
                     pts.push([sp.x, sp.y]);
                 }
