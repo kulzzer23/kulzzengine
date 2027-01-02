@@ -233,6 +233,9 @@ impl StrategyCamera {
         if ndc.z < 0.0 || ndc.z > 1.0 {
             return None;
         }
+        if ndc.x < -1.0 || ndc.x > 1.0 || ndc.y < -1.0 || ndc.y > 1.0 {
+            return None;
+        }
         let sx = (ndc.x + 1.0) * 0.5 * viewport_size.x;
         let sy = (1.0 - ndc.y) * 0.5 * viewport_size.y;
         Some(Vec2::new(sx, sy))

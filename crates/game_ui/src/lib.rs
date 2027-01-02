@@ -12,15 +12,15 @@ pub mod text;
 pub use draw_list::{PrimitiveKind, UiDrawBatch, UiDrawList, UiPrimitive, UiRect};
 pub use dsl::{GuiDocument, GuiDocumentSet, GuiNode, GuiParseError, WidgetKind, parse_gui_document};
 pub use input::{HitRegion, TooltipTarget, UiInputState};
-pub use layout::{EventOptionGeometry, GameUiEngine, LayoutBoundsReport, compute_attachment_rect};
+pub use layout::{EventOptionGeometry, GameUiEngine, LayoutBoundsReport, avoid_army_card_overlaps, compute_attachment_rect};
 pub use scale::UiScale;
 pub use snapshot::{
     UiAction, UiAlert, UiAlertKind, UiAlertSeverity, UiArmy, UiBuilding, UiCombat, UiCouncil,
     UiCouncilSeat, UiCountryChoice, UiDecree, UiDrawerTab, UiEffectLine, UiGauge, UiGood,
     UiJournalEntry, UiModifier, UiPendingEvent, UiPendingOption, UiPool, UiPopStratum,
     UiProvince, UiProvinceFort, UiSituation, UiSituationPhase, UiSnapshot, UiThreshold,
-    UiUnitType, format_clean, format_compact_pop, format_game_date, format_signed_clean,
-    format_signed_percent,
+    UiUnitType, format_army_manpower, format_clean, format_compact_pop, format_game_date, format_signed_clean,
+    format_signed_percent, group_armies_for_overlay,
 };
 pub use style::{
     AttachmentAnchor, AttachmentSpec, AxisStretchMode, ColorRgba, Edges, FontRole, LayoutProps,

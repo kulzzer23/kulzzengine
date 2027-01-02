@@ -15,6 +15,36 @@ impl super::EngineSession {
         self.advance_simulation(dt);
     }
 
+    pub fn update_army_render_progress(&mut self, dt: Duration) {
+        if self.paused {
+            return;
+        }
+        let blend = 1.0 - (-8.0 * dt.as_secs_f32().clamp(0.0, 0.05)).exp();
+        let ids: Vec<core_sim::ArmyId> = self.world.military.armies.keys().copied().collect();
+        for id in ids {
+            if let Some(army) = self.world.military.armies.get(&id)
+                && !army.path.is_empty()
+            {
+                let target = (army.move_progress.raw() as f32
+                    / core_sim::Fixed64::SCALE as f32)
+                    .clamp(0.0, 1.0);
+                let current = self.army_render_progress.get(&id).copied().unwrap_or(target);
+                self.army_render_progress.insert(id, current + (target - current) * blend);
+            } else {
+                self.army_render_progress.remove(&id);
+            }
+        }
+    }
+
+    pub fn army_render_progress(&self, id: core_sim::ArmyId) -> f32 {
+        self.army_render_progress.get(&id).copied().unwrap_or_else(|| {
+            self.world.military.armies.get(&id)
+                .map(|army| (army.move_progress.raw() as f32
+                    / core_sim::Fixed64::SCALE as f32).clamp(0.0, 1.0))
+                .unwrap_or(0.0)
+        })
+    }
+
     pub(super) fn advance_simulation(&mut self, dt: Duration) {
         if self.paused {
             return;

@@ -4,6 +4,7 @@ mod drawer;
 mod event_modal;
 mod hud;
 mod military_overlays;
+pub use military_overlays::avoid_army_card_overlaps;
 mod modules_tab;
 mod province_card;
 mod tooltips;

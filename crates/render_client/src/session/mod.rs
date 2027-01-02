@@ -8,7 +8,6 @@ use crate::{
 use core_sim::{CsrGraph, Fixed64, WorldState};
 #[cfg(feature = "editor")]
 use editor_ui::{CountryChoice, PlayerCountrySnapshot, PlayerLogEntry, ProvinceGridRow};
-#[cfg(feature = "editor")]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -91,6 +90,7 @@ pub struct EngineSession {
     game_ui_journal: Vec<game_ui::UiJournalEntry>,
     cached_game_ui_snapshot: game_ui::UiSnapshot,
     cached_game_ui_key: GameUiCacheKey,
+    army_render_progress: BTreeMap<core_sim::ArmyId, f32>,
     #[cfg(feature = "editor")]
     pub active_mods: Vec<String>,
     #[cfg(feature = "editor")]
@@ -308,6 +308,7 @@ impl EngineSession {
             }],
             cached_game_ui_snapshot: game_ui::UiSnapshot::default(),
             cached_game_ui_key: GameUiCacheKey::default(),
+            army_render_progress: BTreeMap::new(),
             #[cfg(feature = "editor")]
             active_mods: Vec::new(),
             #[cfg(feature = "editor")]
@@ -518,6 +519,14 @@ fn compute_province_centers(map: &LoadedMap) -> Vec<(f32, f32)> {
 
 #[cfg(not(feature = "editor"))]
 impl EngineSession {}
+impl EngineSession {
+    pub fn province_centers_read(&self) -> &[(f32, f32)] {
+        &self.province_centers
+    }
+    pub fn army_render_progress_read(&self) -> &BTreeMap<core_sim::ArmyId, f32> {
+        &self.army_render_progress
+    }
+}
 
 mod commands;
 #[cfg(feature = "editor")]
