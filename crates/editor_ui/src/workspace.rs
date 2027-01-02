@@ -10,6 +10,8 @@ use crate::player_state::PlayerHudState;
 use crate::types::{EditorActions, EditorFrameData, EditorOutput, UiMode};
 use egui_dock::{DockArea, DockState, TabViewer};
 use vfs_parser::{EntityKind, Severity, validate_entity_id};
+use core_sim::sdk::{ConfigValue, FieldKind, ModuleHost};
+use std::collections::BTreeMap;
 
 /// Вкладки центральной рабочей области `egui_dock`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,6 +19,7 @@ pub enum EditorTab {
     Map,
     EntityEditor,
     DataGrid,
+    Modules,
 }
 
 /// Долгоживущее состояние UI рабочей среды редактора (хранится в `App` за фичей `editor`).
@@ -36,6 +39,7 @@ pub struct EditorWorkspace {
     panels_hidden_backup: Option<(bool, bool, bool)>,
     pub ui_mode: UiMode,
     player_hud: PlayerHudState,
+    module_values: BTreeMap<(String, String), ConfigValue>,
 }
 
 impl Default for EditorWorkspace {
@@ -50,6 +54,7 @@ impl EditorWorkspace {
             EditorTab::Map,
             EditorTab::EntityEditor,
             EditorTab::DataGrid,
+            EditorTab::Modules,
         ]);
         Self {
             dock_state,
@@ -67,6 +72,7 @@ impl EditorWorkspace {
             panels_hidden_backup: None,
             ui_mode: UiMode::Editor,
             player_hud: PlayerHudState::new(),
+            module_values: BTreeMap::new(),
         }
     }
 
@@ -207,6 +213,7 @@ impl EditorWorkspace {
                     actions: &mut actions,
                     viewport_rect: &mut viewport_rect,
                     jump_to_map: false,
+                    module_values: &mut self.module_values,
                 };
                 DockArea::new(&mut self.dock_state)
                     .show_close_buttons(false)
@@ -654,6 +661,7 @@ struct WorkspaceTabViewer<'a, 'b> {
     actions: &'a mut EditorActions,
     viewport_rect: &'a mut Option<egui::Rect>,
     jump_to_map: bool,
+    module_values: &'a mut BTreeMap<(String, String), ConfigValue>,
 }
 
 impl TabViewer for WorkspaceTabViewer<'_, '_> {
@@ -664,6 +672,7 @@ impl TabViewer for WorkspaceTabViewer<'_, '_> {
             EditorTab::Map => egui::Id::unique("editor_tab_map"),
             EditorTab::EntityEditor => egui::Id::unique("editor_tab_entity_editor"),
             EditorTab::DataGrid => egui::Id::unique("editor_tab_data_grid"),
+            EditorTab::Modules => egui::Id::unique("editor_tab_modules"),
         }
     }
 
@@ -672,6 +681,7 @@ impl TabViewer for WorkspaceTabViewer<'_, '_> {
             EditorTab::Map => "Карта".into(),
             EditorTab::EntityEditor => "Редактор сущностей".into(),
             EditorTab::DataGrid => "Таблица провинций".into(),
+            EditorTab::Modules => "Модули".into(),
         }
     }
 
@@ -682,7 +692,7 @@ impl TabViewer for WorkspaceTabViewer<'_, '_> {
     fn scroll_bars(&self, tab: &Self::Tab) -> [bool; 2] {
         match tab {
             EditorTab::Map | EditorTab::DataGrid => [false, false],
-            EditorTab::EntityEditor => [false, false],
+            EditorTab::EntityEditor | EditorTab::Modules => [false, false],
         }
     }
 
@@ -729,6 +739,69 @@ impl TabViewer for WorkspaceTabViewer<'_, '_> {
                 if let Some(focus) = out.focus_province {
                     self.actions.focus_province = Some(focus);
                     self.jump_to_map = true;
+                }
+            }
+            EditorTab::Modules => {
+                let mut host = ModuleHost::default();
+                if core_sim::modules::register_all_modules(&mut host).is_ok() {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for manifest in host.manifests() {
+                            ui.heading(manifest.name_ru);
+                            let slug = manifest.slug;
+                            if let Some(schema) = host.config_schema_by_slug(slug) {
+                                let catalog_values = self.data.catalog.module_configs.iter()
+                                    .find(|config| config.slug == slug)
+                                    .map(|config| config.values.as_slice())
+                                    .unwrap_or(&[]);
+                                for (idx, spec) in schema.iter().enumerate() {
+                                    let key = (slug.to_string(), spec.name.to_string());
+                                    let initial = catalog_values.get(idx).cloned()
+                                        .unwrap_or_else(|| match spec.kind {
+                                            FieldKind::Bool { default } => ConfigValue::Bool(default),
+                                            FieldKind::Int { default, .. } => ConfigValue::Int(default),
+                                            FieldKind::Fixed { default, .. } => ConfigValue::Fixed(default),
+                                            FieldKind::Text { default } => ConfigValue::Text(default.to_string()),
+                                            FieldKind::Enum { default, .. } => ConfigValue::Enum(default.to_string()),
+                                        });
+                                    let value = self.module_values.entry(key).or_insert(initial);
+                                    ui.horizontal(|ui| {
+                                        ui.label(spec.label_ru);
+                                        match (&spec.kind, value) {
+                                            (FieldKind::Bool { .. }, ConfigValue::Bool(v)) => {
+                                                ui.checkbox(v, "");
+                                            }
+                                            (FieldKind::Int { min, max, .. }, ConfigValue::Int(v)) => {
+                                                let mut next = *v;
+                                                ui.add(egui::DragValue::new(&mut next).range(*min..=*max));
+                                                *v = next;
+                                            }
+                                            (FieldKind::Fixed { min, max, .. }, ConfigValue::Fixed(v)) => {
+                                                let mut text = v.raw().to_string();
+                                                ui.text_edit_singleline(&mut text);
+                                                if let Ok(raw) = text.parse::<i64>() {
+                                                    let raw = raw.clamp(min.raw(), max.raw());
+                                                    *v = core_sim::Fixed64::from_raw(raw);
+                                                }
+                                            }
+                                            (FieldKind::Text { .. }, ConfigValue::Text(v)) => {
+                                                ui.text_edit_singleline(v);
+                                            }
+                                            (FieldKind::Enum { variants, .. }, ConfigValue::Enum(v)) => {
+                                                egui::ComboBox::from_id_salt((slug, spec.name))
+                                                    .selected_text(v.as_str())
+                                                    .show_ui(ui, |ui| {
+                                                        for variant in *variants {
+                                                            ui.selectable_value(v, variant.to_string(), *variant);
+                                                        }
+                                                    });
+                                            }
+                                            _ => {}
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                    });
                 }
             }
         }

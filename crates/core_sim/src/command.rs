@@ -72,6 +72,8 @@ pub enum Command {
     },
     /// Останавливает движение армии.
     StopArmy { army_id: ArmyId },
+    /// Универсальная бинарная команда для зарегистрированного SimModule.
+    Module(crate::sdk::ModuleCmd),
 }
 
 /// Конверт команды для будущего Lockstep-транспорта и `FlightRecorder`.

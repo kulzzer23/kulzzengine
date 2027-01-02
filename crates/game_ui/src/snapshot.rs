@@ -8,6 +8,7 @@ pub enum UiDrawerTab {
     Economy,
     Population,
     Journal,
+    Modules,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +343,7 @@ pub struct UiSnapshot {
     pub combats: Vec<UiCombat>,
     pub selected_army_id: Option<u32>,
     pub selected_army_path_screen: Vec<[f32; 2]>,
+    pub module_panels: Vec<core_sim::sdk::UiModulePanel>,
 }
 
 impl UiSnapshot {
@@ -378,6 +380,7 @@ pub enum UiAction {
     RecruitArmy { province_id: u32, unit_type_id: u16, count: u16 },
     SelectArmy(Option<u32>),
     StopArmy(u32),
+    ModuleCmd(core_sim::sdk::ModuleCmd),
 }
 
 /// Форматирует `Fixed64` чисто без `.0000` (`120`, `1.8`, `0.25`).

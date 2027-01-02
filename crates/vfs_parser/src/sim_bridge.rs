@@ -869,6 +869,12 @@ pub fn configure_world_from_catalog(
 
     let pops = build_initial_pops(map, catalog)?;
     world.configure_simulation(rules, pops);
+    for module_config in &catalog.module_configs {
+        let _ = world.modules.apply_module_config(
+            &module_config.slug,
+            &module_config.values,
+        );
+    }
 
     let (rgo_good, rgo_output) = build_province_rgos(map, catalog);
     world.set_province_rgos(rgo_good, rgo_output);
