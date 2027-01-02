@@ -441,7 +441,8 @@ fn council_loyalty_modifier_and_set_var_effects_apply() {
         world.mechanics.country_modifiers[1].stability_drift,
         Fixed64::from_raw(100)
     );
-    assert!(world.mechanics.enqueue_event(1, EventId(2), world.day));
+    let day = world.core.day;
+    assert!(world.mechanics.enqueue_event(1, EventId(2), day));
     assert_eq!(
         world.apply_command(&Command::ResolveEvent {
             country_id: 1,
@@ -468,7 +469,8 @@ fn council_loyalty_modifier_and_set_var_effects_apply() {
         .expect("situation state");
     assert_eq!(world.mechanics.situations[s_idx].value, Fixed64::ZERO);
 
-    assert!(world.mechanics.enqueue_event(1, EventId(0), world.day));
+    let day = world.core.day;
+    assert!(world.mechanics.enqueue_event(1, EventId(0), day));
     assert_eq!(
         world.apply_command(&Command::ResolveEvent {
             country_id: 1,

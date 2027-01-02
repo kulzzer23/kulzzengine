@@ -371,6 +371,24 @@ pub(super) fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryC
         units: h_unit.digest(),
         tactics: h_tac.digest(),
         forts: h_fort.digest(),
+        modules: {
+            let mut h = Xxh3::new();
+            for config in &catalog.module_configs {
+                hash_str(&mut h, &config.slug);
+                hash_str(&mut h, &config.source_path);
+                h.update(&(config.values.len() as u64).to_le_bytes());
+                for value in &config.values {
+                    match value {
+                        core_sim::sdk::ConfigValue::Bool(v) => { h.update(&[1]); h.update(&[u8::from(*v)]); }
+                        core_sim::sdk::ConfigValue::Int(v) => { h.update(&[2]); h.update(&v.to_le_bytes()); }
+                        core_sim::sdk::ConfigValue::Fixed(v) => { h.update(&[3]); h.update(&v.raw().to_le_bytes()); }
+                        core_sim::sdk::ConfigValue::Text(v) => { h.update(&[4]); hash_str(&mut h, v); }
+                        core_sim::sdk::ConfigValue::Enum(v) => { h.update(&[5]); hash_str(&mut h, v); }
+                    }
+                }
+            }
+            h.digest()
+        },
     }
 }
 
@@ -388,5 +406,6 @@ pub(super) fn compute_catalog_revision(c: &CategoryChecksums) -> CatalogRevision
     h.update(&c.units.to_le_bytes());
     h.update(&c.tactics.to_le_bytes());
     h.update(&c.forts.to_le_bytes());
+    h.update(&c.modules.to_le_bytes());
     CatalogRevision(h.digest())
 }

@@ -18,6 +18,7 @@ row {
             button { id = "tab_economy" width = 48 height = 48 icon = "gfx/ui/icons/treasury.png" on_click = "toggle_tab:economy" }
             button { id = "tab_population" width = 48 height = 48 icon = "gfx/ui/icons/population.png" on_click = "toggle_tab:population" }
             button { id = "tab_journal" width = 48 height = 48 icon = "gfx/ui/icons/book.png" on_click = "toggle_tab:journal" }
+            button { id = "tab_modules" width = 48 height = 48 icon = "gfx/ui/icons/seal.png" on_click = "toggle_tab:modules" }
         }
     }
     panel {

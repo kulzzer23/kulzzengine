@@ -143,7 +143,7 @@ impl WorldState {
     }
 
     fn retreat(&mut self, loser: ArmyId) {
-        let Some(a) = self.military.armies.get(&loser) else {
+        let Some(a) = self.core.military.armies.get(&loser) else {
             return;
         };
         let owner = a.owner;
@@ -156,18 +156,18 @@ impl WorldState {
             .copied()
             .filter(|&p| {
                 self.controller(p) == Some(owner)
-                    && !self.military.sea.contains(&p)
+                    && !self.core.military.sea.contains(&p)
                     && !self
                         .military
                         .armies
                         .values()
-                        .any(|e| e.location == p && self.military.at_war(owner, e.owner))
+                        .any(|e| e.location == p && self.core.military.at_war(owner, e.owner))
             })
             .min();
         if let Some(p) = dest
             && has_men
         {
-            if let Some(a_mut) = self.military.armies.get_mut(&loser) {
+            if let Some(a_mut) = self.core.military.armies.get_mut(&loser) {
                 a_mut.location = p;
                 a_mut.path.clear();
                 a_mut.move_progress = Fixed64::ZERO;
@@ -176,19 +176,25 @@ impl WorldState {
                 a_mut.retreating_to = Some(p);
             }
         } else {
-            self.military.armies.remove(&loser);
+            self.core.signal_queue.push(crate::sdk::GameSignal::ArmyDisbanded {
+                army_id: loser,
+                owner,
+                home_prov: loc,
+            });
+            self.core.military.armies.remove(&loser);
         }
     }
 
     /// Дневной тик боёв, восстановления морали и отступлений.
     pub(crate) fn combat_day(&mut self) {
         // 1. Восстановление морали вне боя и сброс флага отступления.
-        for a in self.military.armies.values_mut() {
+        let rules = self.core.rules.clone();
+        for a in self.core.military.armies.values_mut() {
             let was_retreating = a.retreating_to.take().is_some();
             if !was_retreating && a.in_combat.is_none() && a.supply_days > Fixed64::ZERO {
                 for r in &mut a.regiments {
                     if r.manpower > Fixed64::ZERO
-                        && let Some(rule) = self.rules.unit_type_rule(r.unit_type)
+                        && let Some(rule) = rules.unit_type_rule(r.unit_type)
                     {
                         r.morale = Fixed64(
                             r.morale
@@ -203,7 +209,7 @@ impl WorldState {
 
         // 2. Автозапуск боёв при встрече враждебных армий в одной провинции.
         let mut places = BTreeMap::<ProvinceId, Vec<ArmyId>>::new();
-        for (&id, a) in &self.military.armies {
+        for (&id, a) in &self.core.military.armies {
             if a.in_combat.is_none()
                 && a.retreating_to.is_none()
                 && a.regiments
@@ -216,7 +222,7 @@ impl WorldState {
 
         for (&loc, group) in &places {
             for (i, &id) in group.iter().enumerate() {
-                let Some(a) = self.military.armies.get(&id) else {
+                let Some(a) = self.core.military.armies.get(&id) else {
                     continue;
                 };
                 if a.in_combat.is_some() {
@@ -224,17 +230,17 @@ impl WorldState {
                 }
                 let a_owner = a.owner;
                 if let Some(&enemy) = group[i + 1..].iter().find(|other| {
-                    self.military
+                    self.core.military
                         .armies
                         .get(other)
-                        .is_some_and(|b| b.in_combat.is_none() && self.military.at_war(a_owner, b.owner))
+                        .is_some_and(|b| b.in_combat.is_none() && self.core.military.at_war(a_owner, b.owner))
                 }) {
-                    let cid = CombatId(self.military.next_combat);
-                    let Some(next) = self.military.next_combat.checked_add(1) else {
+                    let cid = CombatId(self.core.military.next_combat);
+                    let Some(next) = self.core.military.next_combat.checked_add(1) else {
                         continue;
                     };
-                    self.military.next_combat = next;
-                    self.military.combats.insert(
+                    self.core.military.next_combat = next;
+                    self.core.military.combats.insert(
                         cid,
                         Combat {
                             province_id: loc,
@@ -246,7 +252,7 @@ impl WorldState {
                         },
                     );
                     for k in [id, enemy] {
-                        if let Some(arm) = self.military.armies.get_mut(&k) {
+                        if let Some(arm) = self.core.military.armies.get_mut(&k) {
                             arm.in_combat = Some(cid);
                             arm.path.clear();
                             arm.move_progress = Fixed64::ZERO;
@@ -257,22 +263,22 @@ impl WorldState {
         }
 
         // 3. Ежедневный расчёт активных боёв.
-        for cid in self.military.combats.keys().copied().collect::<Vec<_>>() {
-            let Some(fight) = self.military.combats.get(&cid).cloned() else {
+        for cid in self.core.military.combats.keys().copied().collect::<Vec<_>>() {
+            let Some(fight) = self.core.military.combats.get(&cid).cloned() else {
                 continue;
             };
             let ids = [fight.attacker, fight.defender];
-            let Some(a0) = self.military.armies.get(&ids[0]) else {
-                self.military.combats.remove(&cid);
+            let Some(a0) = self.core.military.armies.get(&ids[0]) else {
+                self.core.military.combats.remove(&cid);
                 continue;
             };
-            let Some(a1) = self.military.armies.get(&ids[1]) else {
-                self.military.combats.remove(&cid);
+            let Some(a1) = self.core.military.armies.get(&ids[1]) else {
+                self.core.military.combats.remove(&cid);
                 continue;
             };
 
             let phase = fight.phase;
-            let base_seed = self.military.combat_seed ^ self.day ^ (u64::from(cid.0) << 32);
+            let base_seed = self.core.military.combat_seed ^ self.core.day ^ (u64::from(cid.0) << 32);
             let roll0 = splitmix64(base_seed);
             let roll1 = splitmix64(base_seed ^ 0xA5A5_5A5A_1234_5678);
 
@@ -287,7 +293,7 @@ impl WorldState {
                 let loss = (stats[1 - j].0.saturating_mul(10_000) / (10_000 + stats[j].2) / hits)
                     .clamp(1, i64::MAX as i128) as i64;
                 let shock = (stats[1 - j].1 / hits).clamp(1, i64::MAX as i128) as i64;
-                if let Some(a) = self.military.armies.get_mut(&ids[j]) {
+                if let Some(a) = self.core.military.armies.get_mut(&ids[j]) {
                     for idx in lines[j].frontline() {
                         let r = &mut a.regiments[idx];
                         r.manpower = Fixed64(r.manpower.raw().saturating_sub(loss).max(0));
@@ -297,26 +303,38 @@ impl WorldState {
             }
 
             let broken = [
-                self.military
+                self.core.military
                     .armies
                     .get(&ids[0])
                     .is_none_or(|a| !self.form(a).has_active_front()),
-                self.military
+                self.core.military
                     .armies
                     .get(&ids[1])
                     .is_none_or(|a| !self.form(a).has_active_front()),
             ];
 
             if broken[0] || broken[1] {
-                self.military.combats.remove(&cid);
+                self.core.military.combats.remove(&cid);
+                let winner_idx = if broken[0] { 1 } else { 0 };
+                let loser_idx = 1 - winner_idx;
+                if let (Some(winner), Some(loser)) = (
+                    self.core.military.armies.get(&ids[winner_idx]),
+                    self.core.military.armies.get(&ids[loser_idx]),
+                ) {
+                    self.core.signal_queue.push(crate::sdk::GameSignal::BattleFinished {
+                        prov: fight.province_id,
+                        winner: winner.owner,
+                        loser: loser.owner,
+                    });
+                }
                 for j in 0..2 {
                     if broken[j] {
                         self.retreat(ids[j]);
-                    } else if let Some(a) = self.military.armies.get_mut(&ids[j]) {
+                    } else if let Some(a) = self.core.military.armies.get_mut(&ids[j]) {
                         a.in_combat = None;
                     }
                 }
-            } else if let Some(c) = self.military.combats.get_mut(&cid) {
+            } else if let Some(c) = self.core.military.combats.get_mut(&cid) {
                 c.attacker_tactic = stats[0].3;
                 c.defender_tactic = stats[1].3;
                 c.phase = match phase {
@@ -330,11 +348,11 @@ impl WorldState {
 
     /// Дневной расчёт осад и захвата провинций.
     pub(crate) fn siege_day(&mut self) {
-        if self.military.armies.is_empty() {
+        if self.core.military.armies.is_empty() {
             return;
         }
-        for id in self.military.armies.keys().copied().collect::<Vec<_>>() {
-            let Some(a) = self.military.armies.get(&id) else {
+        for id in self.core.military.armies.keys().copied().collect::<Vec<_>>() {
+            let Some(a) = self.core.military.armies.get(&id) else {
                 continue;
             };
             let p = a.location;
@@ -343,7 +361,7 @@ impl WorldState {
                 || a.retreating_to.is_some()
                 || !self
                     .controller(p)
-                    .is_some_and(|c| self.military.at_war(owner, c))
+                    .is_some_and(|c| self.core.military.at_war(owner, c))
             {
                 continue;
             }
@@ -355,26 +373,44 @@ impl WorldState {
                 .map(|u| i128::from(u.siege_power.raw().max(0)))
                 .sum::<i128>();
 
-            let new_occupier = (self.owners.get(p as usize) != Some(&owner.0)).then_some(owner);
-            if let Some(f) = self.military.forts.get_mut(&p) {
+            let new_occupier = (self.core.owners.get(p as usize) != Some(&owner.0)).then_some(owner);
+            let prior_controller = self.controller(p);
+            if let Some(f) = self.core.military.forts.get_mut(&p) {
                 if f.fort_level > 0 {
                     let damage = (power / i128::from(f.fort_level)).min(i128::from(i64::MAX)) as i64;
                     f.wall_integrity = Fixed64(f.wall_integrity.raw().saturating_sub(damage).max(0));
                     f.fort_supply = Fixed64(f.fort_supply.raw().saturating_sub(10_000).max(0));
                     if f.wall_integrity == Fixed64::ZERO || f.fort_supply == Fixed64::ZERO {
+                        let from = prior_controller.unwrap_or(owner);
                         f.occupier = new_occupier;
-                        self.military.invalidate();
+                        if from != owner {
+                            self.core.signal_queue.push(crate::sdk::GameSignal::ProvinceCaptured {
+                                prov: p,
+                                by: owner,
+                                from,
+                            });
+                        }
+                        self.core.military.invalidate();
                     }
                 } else {
                     if new_occupier.is_none() {
-                        self.military.forts.remove(&p);
+                        self.core.military.forts.remove(&p);
                     } else {
+                        let from = prior_controller.unwrap_or(owner);
                         f.occupier = new_occupier;
+                        if from != owner {
+                            self.core.signal_queue.push(crate::sdk::GameSignal::ProvinceCaptured {
+                                prov: p,
+                                by: owner,
+                                from,
+                            });
+                        }
                     }
-                    self.military.invalidate();
+                    self.core.military.invalidate();
                 }
             } else if let Some(occ) = new_occupier {
-                self.military.forts.insert(
+                let from = prior_controller.unwrap_or(occ);
+                self.core.military.forts.insert(
                     p,
                     Fort {
                         fort_level: 0,
@@ -384,7 +420,14 @@ impl WorldState {
                         occupier: Some(occ),
                     },
                 );
-                self.military.invalidate();
+                if from != occ {
+                    self.core.signal_queue.push(crate::sdk::GameSignal::ProvinceCaptured {
+                        prov: p,
+                        by: occ,
+                        from,
+                    });
+                }
+                self.core.military.invalidate();
             }
         }
     }

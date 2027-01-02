@@ -36,6 +36,18 @@ impl super::EngineSession {
         let mut switch_to_editor = false;
         for act in actions {
             match act {
+                game_ui::UiAction::ModuleCmd(cmd) => match self.world.apply_command(&Command::Module(cmd)) {
+                    Ok(CommandOutcome::Applied) => {
+                        self.province_dirty = true;
+                        self.push_game_ui_journal("Модульная команда применена".to_string());
+                    }
+                    Ok(CommandOutcome::NoOp) => {
+                        self.push_game_ui_journal("Модульная команда не изменяет состояние".to_string());
+                    }
+                    Err(err) => {
+                        self.push_game_ui_journal(format!("Модульная команда отклонена: {err}"));
+                    }
+                },
                 game_ui::UiAction::TogglePause => self.toggle_pause(),
                 game_ui::UiAction::SetPaused(p) => {
                     if self.paused != p {

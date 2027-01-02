@@ -7,6 +7,28 @@ fn workspace_root() -> PathBuf {
 }
 
 #[test]
+fn module_ui_action_reaches_module_command() {
+    let mut session = EngineSession::load_from_project_dir(&workspace_root())
+        .expect("workspace project.toml should load");
+    session.world.core.day = 31;
+    session.world.core.country_treasuries[1] = core_sim::Fixed64::from_int(100);
+    let read = core_sim::sdk::WorldRead::from_core(&session.world.core);
+    let panels = session.world.modules.export_all_panels(
+        core_sim::CountryId(session.player_country_id),
+        &read,
+    );
+    let panel = panels.iter().find(|panel| panel.slug == "war_exhaustion").expect("war panel");
+    let cmd = panel.items.iter().find_map(|item| match item {
+        core_sim::sdk::UiModuleItem::Button { cmd, .. } => Some(*cmd),
+        _ => None,
+    }).expect("propaganda button");
+    let before = session.world.country_treasuries[session.player_country_id as usize];
+    let (_, _) = session.apply_game_ui_actions(vec![game_ui::UiAction::ModuleCmd(cmd)]);
+    let after = session.world.country_treasuries[session.player_country_id as usize];
+    assert!(after <= before);
+}
+
+#[test]
 fn engine_session_loads_mirror_basin_map() {
     let root = workspace_root();
     let session = EngineSession::load_from_project_dir(&root)

@@ -628,6 +628,7 @@ impl GameUiEngine {
                 Some(UiDrawerTab::Economy) => format!("cmd:open_tab:economy:al{i}"),
                 Some(UiDrawerTab::Population) => format!("cmd:open_tab:population:al{i}"),
                 Some(UiDrawerTab::Journal) => format!("cmd:open_tab:journal:al{i}"),
+                Some(UiDrawerTab::Modules) => format!("cmd:open_tab:modules:al{i}"),
                 None => format!("alert_{i}"),
             };
             let act = alert
@@ -679,6 +680,12 @@ impl GameUiEngine {
                 "journal",
                 "gfx/ui/icons/book.png",
                 "Журнал и земли",
+            ),
+            (
+                UiDrawerTab::Modules,
+                "modules",
+                "gfx/ui/icons/seal.png",
+                "Модули",
             ),
         ];
         let btn_sz = s.px(48.0);

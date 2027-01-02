@@ -4,6 +4,7 @@ mod drawer;
 mod event_modal;
 mod hud;
 mod military_overlays;
+mod modules_tab;
 mod province_card;
 mod tooltips;
 mod widgets;
@@ -479,6 +480,7 @@ fn parse_internal_cmd(id: &str) -> Option<InternalUiCmd> {
             "economy" => UiDrawerTab::Economy,
             "population" => UiDrawerTab::Population,
             "journal" => UiDrawerTab::Journal,
+            "modules" => UiDrawerTab::Modules,
             _ => return None,
         };
         return Some(InternalUiCmd::ToggleTab(tab));
@@ -491,6 +493,7 @@ fn parse_internal_cmd(id: &str) -> Option<InternalUiCmd> {
             "economy" | "economy_more" => UiDrawerTab::Economy,
             "population" => UiDrawerTab::Population,
             "journal" => UiDrawerTab::Journal,
+            "modules" => UiDrawerTab::Modules,
             _ => return None,
         };
         return Some(InternalUiCmd::OpenTab(tab));

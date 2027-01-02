@@ -240,6 +240,13 @@ $btnFetch.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
 Style-Button $btnFetch
 $topBtns.Controls.Add($btnFetch)
 
+$btnRelease = New-Object System.Windows.Forms.Button
+$btnRelease.Text = "Релиз"
+$btnRelease.Size = New-Object System.Drawing.Size(76, 30)
+$btnRelease.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
+Style-Button $btnRelease $accentGrn
+$topBtns.Controls.Add($btnRelease)
+
 # Status bar
 $statusStrip = New-Object System.Windows.Forms.StatusStrip
 $statusStrip.BackColor = $bgPanel
@@ -780,6 +787,272 @@ function Show-TextPrompt {
     return $null
 }
 
+function Show-ReleaseDialog {
+    param(
+        [string]$DefaultVersion,
+        [string]$ArchiveInfo
+    )
+
+    $dialog = New-Object System.Windows.Forms.Form
+    $dialog.Text = "Создать GitHub Release"
+    $dialog.ClientSize = New-Object System.Drawing.Size(520, 390)
+    $dialog.StartPosition = "CenterParent"
+    $dialog.FormBorderStyle = "FixedDialog"
+    $dialog.MinimizeBox = $false
+    $dialog.MaximizeBox = $false
+    $dialog.BackColor = $bgWindow
+    $dialog.ForeColor = $fgText
+    $dialog.Font = $uiFont
+
+    $versionLabel = New-Object System.Windows.Forms.Label
+    $versionLabel.Text = "Версия (например, 1.2.3):"
+    $versionLabel.AutoSize = $true
+    $versionLabel.Location = New-Object System.Drawing.Point(14, 14)
+    $dialog.Controls.Add($versionLabel)
+
+    $versionInput = New-Object System.Windows.Forms.TextBox
+    $versionInput.Text = $DefaultVersion
+    $versionInput.Location = New-Object System.Drawing.Point(14, 38)
+    $versionInput.Size = New-Object System.Drawing.Size(492, 26)
+    $versionInput.BackColor = $bgInput
+    $versionInput.ForeColor = $fgText
+    $dialog.Controls.Add($versionInput)
+
+    $notesLabel = New-Object System.Windows.Forms.Label
+    $notesLabel.Text = "Описание релиза:"
+    $notesLabel.AutoSize = $true
+    $notesLabel.Location = New-Object System.Drawing.Point(14, 78)
+    $dialog.Controls.Add($notesLabel)
+
+    $notesInput = New-Object System.Windows.Forms.TextBox
+    $notesInput.Location = New-Object System.Drawing.Point(14, 102)
+    $notesInput.Size = New-Object System.Drawing.Size(492, 184)
+    $notesInput.Multiline = $true
+    $notesInput.AcceptsReturn = $true
+    $notesInput.ScrollBars = "Vertical"
+    $notesInput.Anchor = "Top,Bottom,Left,Right"
+    $notesInput.BackColor = $bgInput
+    $notesInput.ForeColor = $fgText
+    $dialog.Controls.Add($notesInput)
+
+    $archiveLabel = New-Object System.Windows.Forms.Label
+    $archiveLabel.Text = "Будет загружен dist\KulzzEngine-win64.zip ($ArchiveInfo)"
+    $archiveLabel.AutoSize = $true
+    $archiveLabel.Location = New-Object System.Drawing.Point(14, 298)
+    $archiveLabel.ForeColor = $fgMuted
+    $dialog.Controls.Add($archiveLabel)
+
+    $publish = New-Object System.Windows.Forms.Button
+    $publish.Text = "Опубликовать"
+    $publish.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $publish.Size = New-Object System.Drawing.Size(116, 30)
+    $publish.Location = New-Object System.Drawing.Point(264, 344)
+    Style-Button $publish $accentGrn
+    $dialog.Controls.Add($publish)
+
+    $cancel = New-Object System.Windows.Forms.Button
+    $cancel.Text = "Отмена"
+    $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $cancel.Size = New-Object System.Drawing.Size(96, 30)
+    $cancel.Location = New-Object System.Drawing.Point(390, 344)
+    Style-Button $cancel
+    $dialog.Controls.Add($cancel)
+
+    $dialog.AcceptButton = $publish
+    $dialog.CancelButton = $cancel
+    $dialog.Add_Shown({ $versionInput.Focus(); $versionInput.SelectAll() })
+
+    if ($dialog.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {
+        return [pscustomobject]@{
+            Version = $versionInput.Text.Trim()
+            Notes   = $notesInput.Text.Trim()
+        }
+    }
+    return $null
+}
+
+function Get-GitHubRepository {
+    $remoteRes = Invoke-GitRaw @("remote", "get-url", "origin")
+    if ($remoteRes.ExitCode -ne 0) {
+        throw "Не удалось определить URL origin: $($remoteRes.StdErr.Trim())"
+    }
+
+    $remoteUrl = $remoteRes.StdOut.Trim()
+    if ($remoteUrl -notmatch '^(?:https://|ssh://(?:[^@/]+@)?|git@)github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$') {
+        throw "origin должен указывать на репозиторий github.com; получено: $remoteUrl"
+    }
+    return [pscustomobject]@{
+        Owner = $Matches[1]
+        Name  = $Matches[2]
+    }
+}
+
+function Get-GitHubToken {
+    param([string]$Owner, [string]$Repository)
+
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "git"
+    $psi.Arguments = "credential fill"
+    $psi.WorkingDirectory = $script:RepoRoot
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    $psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0"
+    $psi.EnvironmentVariables["GCM_INTERACTIVE"] = "never"
+
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    try {
+        [void]$proc.Start()
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $proc.StandardInput.WriteLine("protocol=https")
+        $proc.StandardInput.WriteLine("host=github.com")
+        $proc.StandardInput.WriteLine("path=$Owner/$Repository.git")
+        $proc.StandardInput.WriteLine()
+        $proc.StandardInput.Close()
+        $proc.WaitForExit()
+        $credentialOutput = $outTask.GetAwaiter().GetResult()
+        [void]$errTask.GetAwaiter().GetResult()
+    } catch {
+        throw "Не удалось получить учетные данные GitHub из Git Credential Manager: $($_.Exception.Message)"
+    } finally {
+        $proc.Dispose()
+    }
+
+    $credentials = @{}
+    foreach ($line in ($credentialOutput -split "`r?`n")) {
+        $separator = $line.IndexOf("=")
+        if ($separator -gt 0) {
+            $credentials[$line.Substring(0, $separator)] = $line.Substring($separator + 1)
+        }
+    }
+    if (-not $credentials.ContainsKey("password") -or [string]::IsNullOrWhiteSpace($credentials["password"])) {
+        throw "Не найдены учетные данные GitHub. Сначала выполните вход через Git Credential Manager."
+    }
+    return $credentials["password"]
+}
+
+function Do-CreateRelease {
+    $zipPath = Join-Path $script:RepoRoot "dist\KulzzEngine-win64.zip"
+    if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+        throw "Не найден архив сборки: $zipPath. Сначала выполните build_release.bat."
+    }
+    $zipFile = Get-Item -LiteralPath $zipPath
+    if ($zipFile.Length -eq 0) {
+        throw "Архив сборки пуст: $zipPath"
+    }
+    $archiveInfo = "{0:N1} МБ, обновлен {1}" -f ($zipFile.Length / 1MB), $zipFile.LastWriteTime.ToString("dd.MM.yyyy HH:mm")
+
+    $defaultVersion = ""
+    $manifestPath = Join-Path $script:RepoRoot "crates\render_client\Cargo.toml"
+    if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+        $versionMatch = [regex]::Match(
+            [System.IO.File]::ReadAllText($manifestPath),
+            '(?m)^version\s*=\s*"([^"]+)"'
+        )
+        if ($versionMatch.Success) {
+            $defaultVersion = $versionMatch.Groups[1].Value
+        }
+    }
+
+    $releaseInput = Show-ReleaseDialog $defaultVersion $archiveInfo
+    if ($null -eq $releaseInput) {
+        return
+    }
+    if ($releaseInput.Version -notmatch '^[vV]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+        [System.Windows.Forms.MessageBox]::Show(
+            "Введите версию в формате 1.2.3, можно с префиксом v и суффиксом prerelease.",
+            "Некорректная версия",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        ) | Out-Null
+        return
+    }
+    if ([string]::IsNullOrWhiteSpace($releaseInput.Notes)) {
+        [System.Windows.Forms.MessageBox]::Show(
+            "Введите описание релиза.",
+            "Не заполнено описание",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        ) | Out-Null
+        return
+    }
+
+    $tag = "v" + ($releaseInput.Version -replace '^[vV]', '')
+    $answer = [System.Windows.Forms.MessageBox]::Show(
+        "Опубликовать GitHub Release '$tag' с архивом dist\KulzzEngine-win64.zip?",
+        "Подтверждение публикации",
+        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+        [System.Windows.Forms.MessageBoxIcon]::Question
+    )
+    if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) {
+        return
+    }
+
+    $repo = Get-GitHubRepository
+    $headRes = Invoke-GitRaw @("rev-parse", "HEAD")
+    if ($headRes.ExitCode -ne 0) {
+        throw "Не удалось определить текущий коммит: $($headRes.StdErr.Trim())"
+    }
+    $token = Get-GitHubToken $repo.Owner $repo.Name
+    $isPrerelease = ($releaseInput.Version -replace '\+.*$', '') -match '-'
+    $headers = @{
+        Authorization          = "Bearer $token"
+        Accept                 = "application/vnd.github+json"
+        "X-GitHub-Api-Version" = "2022-11-28"
+        "User-Agent"           = "KulzzEngine-Git-GUI"
+    }
+    $releaseBody = @{
+        tag_name         = $tag
+        name             = $tag
+        body             = $releaseInput.Notes
+        target_commitish = $headRes.StdOut.Trim()
+        draft            = $false
+        prerelease       = $isPrerelease
+    }
+    $jsonBody = [System.Text.Encoding]::UTF8.GetBytes(($releaseBody | ConvertTo-Json -Depth 4))
+    $apiUrl = "https://api.github.com/repos/$($repo.Owner)/$($repo.Name)/releases"
+
+    Set-Busy "Создание GitHub Release $tag..."
+    $btnRelease.Enabled = $false
+    try {
+        try {
+            $release = Invoke-RestMethod -Method Post -Uri $apiUrl -Headers $headers `
+                -ContentType "application/json; charset=utf-8" -Body $jsonBody -ErrorAction Stop
+        } catch {
+            $details = $_.ErrorDetails.Message
+            if ([string]::IsNullOrWhiteSpace($details)) { $details = $_.Exception.Message }
+            throw "Не удалось создать GitHub Release: $details"
+        }
+
+        $uploadUrl = ($release.upload_url -split '\{', 2)[0]
+        $assetName = [uri]::EscapeDataString($zipFile.Name)
+        try {
+            [void](Invoke-WebRequest -Method Post -Uri "$uploadUrl`?name=$assetName" -Headers $headers `
+                -ContentType "application/zip" -InFile $zipPath -UseBasicParsing -ErrorAction Stop)
+        } catch {
+            $details = $_.ErrorDetails.Message
+            if ([string]::IsNullOrWhiteSpace($details)) { $details = $_.Exception.Message }
+            throw "Релиз $tag создан, но ZIP не удалось загрузить. Релиз: $($release.html_url). Ошибка: $details"
+        }
+
+        $outputBox.Clear()
+        Append-ColoredLine "GitHub Release опубликован: $($release.html_url)" $accentGrn
+        Append-ColoredLine "Тег: $tag" $accentCyan
+        Append-ColoredLine "Архив: dist\KulzzEngine-win64.zip ($archiveInfo)" $fgText
+        $statusLabel.Text = "Релиз $tag опубликован"
+        $statusLabel.ForeColor = $accentGrn
+    } finally {
+        $btnRelease.Enabled = $true
+        Clear-Busy
+    }
+}
+
 function Show-Branches {
     $branchRes = Invoke-GitRaw @("branch", "--format=%(refname:short)")
     if ($branchRes.ExitCode -ne 0) {
@@ -1029,6 +1302,7 @@ $btnFetch.Add_Click({
         Invoke-RepoAction "Загрузка сведений с remote..." @("fetch", "--all", "--prune") -Refresh
     }
 })
+$btnRelease.Add_Click({ Run-Safe { Do-CreateRelease } })
 
 $menuDiff.Add_Click({
     Run-Safe {

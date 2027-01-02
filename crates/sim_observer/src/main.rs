@@ -3,6 +3,7 @@ mod terrain_gen;
 
 use clap::Parser;
 use core_sim::{CsrGraph, Fixed64, MechanicKindRule, WorldState};
+use core_sim::sdk::ModuleHost;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -72,6 +73,55 @@ struct ValidateSummary {
     catalog_rev: u64,
     rules_hash: u64,
     checksums: VfsChecksums,
+}
+
+fn simulation_checksum_with_modules(vfs_checksum: u64) -> u64 {
+    let mut modules = ModuleHost::default();
+    if crate::register_modules_for_observer(&mut modules).is_ok() {
+        vfs_checksum ^ modules.combined_hash()
+    } else {
+        vfs_checksum
+    }
+}
+
+fn register_modules_for_observer(host: &mut ModuleHost) -> Result<(), core_sim::sdk::ModuleInitError> {
+    core_sim::modules::register_all_modules(host)
+}
+
+fn validate_live_modules(
+    map: &vfs_parser::LoadedMap,
+    catalog: &vfs_parser::CompiledCatalog,
+    rules: core_sim::SimRules,
+) -> Vec<(String, core_sim::sdk::ModuleDiag)> {
+    let edges: Vec<(u32, u32, Fixed64, u32)> = map
+        .adjacency_edges
+        .iter()
+        .map(|edge| (edge.a, edge.b, Fixed64::from_raw(edge.cost_raw), edge.flags))
+        .collect();
+    let province_count = map.definitions.len();
+    let graph = CsrGraph::from_edges(province_count, &edges);
+    let mut owners = Vec::with_capacity(province_count);
+    let mut taxes = Vec::with_capacity(province_count);
+    let mut max_owner: u16 = 0;
+    for def in &map.definitions {
+        owners.push(def.owner_id);
+        taxes.push(Fixed64::from_raw(def.base_tax));
+        if def.owner_id > max_owner {
+            max_owner = def.owner_id;
+        }
+    }
+    let country_count = usize::from(max_owner) + 1;
+    let mut world = WorldState::from_map_data(province_count, country_count, owners, taxes, graph, 42);
+    if vfs_parser::configure_world_from_catalog(&mut world, map, catalog, rules).is_err() {
+        return Vec::new();
+    }
+    let read = core_sim::sdk::WorldRead::from_core(&world.core);
+    world.modules.validate_all(&read).into_iter().map(|(id, diag)| {
+        let slug = world.modules.manifests().find(|manifest| manifest.id == id)
+            .map(|manifest| manifest.slug.to_string())
+            .unwrap_or_else(|| format!("module#{}", id.0));
+        (slug, diag)
+    }).collect()
 }
 
 fn fmt_fixed(raw: i64) -> String {
@@ -157,7 +207,9 @@ fn run_smoke_sim(cli: &Cli, months: u64) -> ExitCode {
         .map(|t| t.raw() as i128)
         .sum();
     let hashes = world.hashes();
-    let checksums = vfs.checksums(&mut report);
+    let mut checksums = vfs.checksums(&mut report);
+    checksums.simulation =
+        simulation_checksum_with_modules(checksums.simulation);
 
     println!(
         "sim_observer smoke-sim: months={} days={} cohorts={} pop={}->{} total_treasury={}->{} goods={} rules_hash={:#018x} combined_hash={:#018x} client_assets_checksum={:#018x}",
@@ -313,6 +365,13 @@ fn main() -> ExitCode {
                 let catalog = compile_catalog_from_vfs(&root, loaded_map.as_ref(), &mut report);
                 let rules = build_sim_rules(&catalog, &mut report);
                 let rules_hash = rules.compute_hash();
+                if let Some(map) = loaded_map.as_ref() {
+                    for (slug, diag) in validate_live_modules(map, &catalog, rules.clone()) {
+                        if !diag.ok || !diag.messages.is_empty() {
+                            println!("module_diag: slug={} ok={} messages={}", slug, diag.ok, diag.messages.join("; "));
+                        }
+                    }
+                }
                 let (provinces, land_provinces, sea_provinces, edges) = match loaded_map {
                     Some(m) => (
                         m.definitions.len(),
@@ -322,7 +381,9 @@ fn main() -> ExitCode {
                     ),
                     None => (0, 0, 0, 0),
                 };
-                let checksums = root.checksums(&mut report);
+                let mut checksums = root.checksums(&mut report);
+                checksums.simulation =
+                    simulation_checksum_with_modules(checksums.simulation);
                 ValidateSummary {
                     files: root.len(),
                     provinces,

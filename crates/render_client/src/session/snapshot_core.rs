@@ -297,6 +297,9 @@ impl super::EngineSession {
             .collect();
 
         let (active_wars, armies, combats) = self.snapshot_military(cid_u16);
+        let module_read = core_sim::sdk::WorldRead::from_core(&self.world.core);
+        let module_panels =
+            self.world.modules.export_all_panels(core_sim::CountryId(cid_u16), &module_read);
 
         game_ui::UiSnapshot {
             revision,
@@ -344,6 +347,7 @@ impl super::EngineSession {
             combats,
             selected_army_id: self.selected_army,
             selected_army_path_screen: Vec::new(),
+            module_panels,
         }
     }
     fn build_selected_province(&self, pid: u16) -> Option<game_ui::UiProvince> {

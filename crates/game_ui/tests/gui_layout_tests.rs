@@ -561,6 +561,66 @@ fn stylebox_and_attach_syntax_errors_return_err_without_panic() {
 }
 
 #[test]
+fn modules_tab_draws_at_1280x720_with_large_text_scales() {
+    use core_sim::sdk::{
+        ModuleCmd, ModuleId, OpId, UiModuleItem, UiModulePanel, UiTone,
+    };
+    use core_sim::CountryId;
+    let docs = load_real_gui_docs();
+    let mut snap = sample_snapshot(4);
+    snap.module_panels = vec![UiModulePanel {
+        module_id: ModuleId(1),
+        slug: "example",
+        title_ru: "Пример модуля",
+        subtitle_ru: "Держава 1: Мир".to_string(),
+        items: vec![
+            UiModuleItem::Text { text: "Описание модуля".to_string() },
+            UiModuleItem::Stat {
+                label: "Усталость".to_string(),
+                value: "0.2500".to_string(),
+                delta: "мир".to_string(),
+                tone: UiTone::Warning,
+            },
+            UiModuleItem::Progress {
+                label: "Усталость".to_string(),
+                value: 2500,
+                max: 10000,
+                tone: UiTone::Warning,
+            },
+            UiModuleItem::Button {
+                label: "Активировать".to_string(),
+                cmd: ModuleCmd {
+                    module: ModuleId(1),
+                    op: OpId(1),
+                    schema_ver: 1,
+                    actor: CountryId(1),
+                    len: 0,
+                    payload: [0; 64],
+                },
+                enabled: true,
+                cost_text: "Стоимость: 25".to_string(),
+                tooltip_lines: vec!["Снижает усталость".to_string()],
+            },
+            UiModuleItem::Divider,
+        ],
+    }];
+    for text_scale in [1.15f32, 1.25f32] {
+        let mut engine = GameUiEngine::new(docs.clone(), &[]);
+        engine.scale.user_scale = text_scale;
+        engine.active_tab = Some(UiDrawerTab::Modules);
+        engine.drawer_anim_t = 1.0;
+        let (draw_list, _) = engine.update_and_draw(1280, 720, 1.0, &snap, 1.0);
+        assert!(!draw_list.batches.is_empty(), "module tab must draw at scale {text_scale}");
+        let bounds = engine.compute_bounds(1280, 720, 1.0, &snap);
+        if let Some(drawer) = bounds.drawer {
+            assert!(drawer.x >= 0.0 && drawer.y >= 0.0);
+            assert!(drawer.x + drawer.w <= 1280.0);
+            assert!(drawer.y + drawer.h <= 720.0);
+        }
+    }
+}
+
+#[test]
 fn attachment_positions_across_resolutions_and_ui_scale() {
     let spec = AttachmentSpec {
         anchor: AttachmentAnchor::TopRight,

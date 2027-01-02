@@ -18,10 +18,12 @@ pub mod ledger;
 pub mod map_graph;
 pub mod mechanics;
 pub mod military;
+pub mod modules;
 pub mod pathfinding;
 pub mod pops;
 pub mod rng;
 pub mod rules;
+pub mod sdk;
 pub mod supply;
 pub mod world;
 
@@ -52,4 +54,4 @@ pub use rules::{
     MechanicRule, ModifierBundle, ModifierRule, PopTypeRule, SimDefines, SimRules,
     SituationPhaseRule,
 };
-pub use world::{SubsystemHashes, WorldState};
+pub use world::{SubsystemHashes, WorldCore, WorldState};

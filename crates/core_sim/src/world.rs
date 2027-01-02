@@ -20,11 +20,12 @@ pub struct SubsystemHashes {
     pub mechanics: u64,
     pub military: u64,
     pub diplomacy: u64,
+    pub modules: u64,
     pub combined: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorldState {
+pub struct WorldCore {
     pub day: u64,
     pub rng: SimRng,
     pub graph: CsrGraph,
@@ -43,6 +44,27 @@ pub struct WorldState {
     pub province_rgo_output: Vec<Fixed64>,
     pub good_flows: GoodFlowTable,
     pub military: MilitaryState,
+    pub signal_queue: Vec<crate::sdk::GameSignal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldState {
+    pub core: WorldCore,
+    pub modules: crate::sdk::ModuleHost,
+}
+
+impl core::ops::Deref for WorldState {
+    type Target = WorldCore;
+
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+
+impl core::ops::DerefMut for WorldState {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.core
+    }
 }
 
 /// Локальный результат расчёта одной провинции в 3-фазном месячном тике.
@@ -80,7 +102,7 @@ impl WorldState {
         let country_tax_rates = vec![Fixed64::ONE; COUNTRY_COUNT];
         let ledger = EconLedger::from_treasuries(&country_treasuries);
 
-        Self {
+        let core = WorldCore {
             day: 0,
             rng: SimRng::from_seed(seed),
             graph,
@@ -102,7 +124,11 @@ impl WorldState {
                 combat_seed: seed,
                 ..MilitaryState::default()
             },
-        }
+            signal_queue: Vec::new(),
+        };
+        let mut modules = crate::sdk::ModuleHost::default();
+        let _ = crate::modules::register_all_modules(&mut modules);
+        Self { core, modules }
     }
 
     /// Constructs a `WorldState` from external map data (`CsrGraph`, owners, base taxes)
@@ -128,7 +154,7 @@ impl WorldState {
         let country_tax_rates = vec![Fixed64::ONE; safe_countries];
         let ledger = EconLedger::from_treasuries(&country_treasuries);
 
-        Self {
+        let core = WorldCore {
             day: 0,
             rng: SimRng::from_seed(seed),
             graph,
@@ -150,7 +176,11 @@ impl WorldState {
                 combat_seed: seed,
                 ..MilitaryState::default()
             },
-        }
+            signal_queue: Vec::new(),
+        };
+        let mut modules = crate::sdk::ModuleHost::default();
+        let _ = crate::modules::register_all_modules(&mut modules);
+        Self { core, modules }
     }
 
     /// Устанавливает RGO-ресурсы и их месячную выработку для всех провинций.
@@ -180,7 +210,8 @@ impl WorldState {
         self.rules = rules;
         self.pops = pops;
         let happy_flags = self.compute_happy_pop_flags();
-        mechanics.recompute_modifiers(&self.rules, &happy_flags);
+        let rules = self.rules.clone();
+        mechanics.recompute_modifiers(&rules, &happy_flags);
         self.mechanics = mechanics;
         self.good_flows.reset_month(country_count, good_count);
     }
@@ -242,17 +273,17 @@ impl WorldState {
                 new_owner,
             } => {
                 let idx = province_id as usize;
-                let Some(owner_slot) = self.owners.get_mut(idx) else {
+                let Some(owner_slot) = self.core.owners.get_mut(idx) else {
                     return Err(CommandError::InvalidProvince);
                 };
-                if (new_owner as usize) >= self.country_treasuries.len() {
+                if (new_owner as usize) >= self.core.country_treasuries.len() {
                     return Err(CommandError::InvalidCountry);
                 }
                 if *owner_slot == new_owner {
                     return Ok(CommandOutcome::NoOp);
                 }
                 *owner_slot = new_owner;
-                self.command_seq = self.command_seq.wrapping_add(1);
+                self.core.command_seq = self.core.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
             &Command::SetProvinceTaxBase {
@@ -263,19 +294,19 @@ impl WorldState {
                     return Err(CommandError::NegativeTaxBase);
                 }
                 let idx = province_id as usize;
-                let Some(tax_slot) = self.tax_income.get_mut(idx) else {
+                let Some(tax_slot) = self.core.tax_income.get_mut(idx) else {
                     return Err(CommandError::InvalidProvince);
                 };
                 if *tax_slot == new_tax_base {
                     return Ok(CommandOutcome::NoOp);
                 }
                 *tax_slot = new_tax_base;
-                self.command_seq = self.command_seq.wrapping_add(1);
+                self.core.command_seq = self.core.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
             &Command::SetCountryTaxRate { country_id, rate } => {
                 let cid = country_id as usize;
-                let Some(rate_slot) = self.country_tax_rates.get_mut(cid) else {
+                let Some(rate_slot) = self.core.country_tax_rates.get_mut(cid) else {
                     return Err(CommandError::InvalidCountry);
                 };
                 if rate.raw() < 0 || rate.raw() > Fixed64::SCALE {
@@ -285,7 +316,7 @@ impl WorldState {
                     return Ok(CommandOutcome::NoOp);
                 }
                 *rate_slot = rate;
-                self.command_seq = self.command_seq.wrapping_add(1);
+                self.core.command_seq = self.core.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
             &Command::BuildOrUpgradeBuilding {
@@ -295,40 +326,40 @@ impl WorldState {
             } => {
                 let cid = country_id as usize;
                 let pid = province_id as usize;
-                if cid == 0 || cid >= self.country_treasuries.len() {
+                if cid == 0 || cid >= self.core.country_treasuries.len() {
                     return Err(CommandError::InvalidCountry);
                 }
-                let Some(&owner) = self.owners.get(pid) else {
+                let Some(&owner) = self.core.owners.get(pid) else {
                     return Err(CommandError::InvalidProvince);
                 };
                 if owner != country_id {
                     return Err(CommandError::NotProvinceOwner);
                 }
                 let bid = BuildingId(building_id);
-                let Some(rule) = self.rules.building_rule(bid) else {
+                let Some(rule) = self.core.rules.building_rule(bid) else {
                     return Err(CommandError::InvalidBuilding);
                 };
-                let cur_level = self.buildings.level_of(province_id, bid);
+                let cur_level = self.core.buildings.level_of(province_id, bid);
                 if cur_level >= rule.max_level {
                     return Err(CommandError::BuildingMaxLevel);
                 }
                 let treasury_cost = rule.build_cost_treasury;
-                if self.country_treasuries[cid].raw() < treasury_cost.raw() {
+                if self.core.country_treasuries[cid].raw() < treasury_cost.raw() {
                     return Err(CommandError::InsufficientFunds);
                 }
                 for &(gid, cost) in &rule.build_cost_goods {
-                    let Some(g_idx) = self.rules.good_index(gid) else {
+                    let Some(g_idx) = self.core.rules.good_index(gid) else {
                         return Err(CommandError::InvalidGood);
                     };
-                    if self.mechanics.good_amount(cid, g_idx).raw() < cost.raw() {
+                    if self.core.mechanics.good_amount(cid, g_idx).raw() < cost.raw() {
                         return Err(CommandError::InsufficientGoods);
                     }
                 }
                 // Все проверки пройдены — атомарное применение.
                 if treasury_cost.raw() > 0 {
-                    self.ledger
+                    self.core.ledger
                         .apply_sink(
-                            &mut self.country_treasuries,
+                            &mut self.core.country_treasuries,
                             cid,
                             treasury_cost,
                             ReasonCode::BuildingConstruction,
@@ -336,14 +367,14 @@ impl WorldState {
                         .map_err(CommandError::Econ)?;
                 }
                 for &(gid, cost) in &rule.build_cost_goods {
-                    if let Some(g_idx) = self.rules.good_index(gid)
-                        && let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx)
+                    if let Some(g_idx) = self.core.rules.good_index(gid)
+                        && let Some(slot) = self.core.mechanics.good_slot_mut(cid, g_idx)
                     {
                         *slot = Fixed64::from_raw(slot.raw().saturating_sub(cost.raw()).max(0));
                     }
                 }
-                self.buildings.set_level(province_id, bid, cur_level + 1);
-                self.command_seq = self.command_seq.wrapping_add(1);
+                self.core.buildings.set_level(province_id, bid, cur_level + 1);
+                self.core.command_seq = self.core.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
             &Command::DemolishBuilding {
@@ -353,23 +384,23 @@ impl WorldState {
             } => {
                 let cid = country_id as usize;
                 let pid = province_id as usize;
-                if cid == 0 || cid >= self.country_treasuries.len() {
+                if cid == 0 || cid >= self.core.country_treasuries.len() {
                     return Err(CommandError::InvalidCountry);
                 }
-                let Some(&owner) = self.owners.get(pid) else {
+                let Some(&owner) = self.core.owners.get(pid) else {
                     return Err(CommandError::InvalidProvince);
                 };
                 if owner != country_id {
                     return Err(CommandError::NotProvinceOwner);
                 }
                 let bid = BuildingId(building_id);
-                if self.rules.building_rule(bid).is_none() {
+                if self.core.rules.building_rule(bid).is_none() {
                     return Err(CommandError::InvalidBuilding);
                 }
-                if !self.buildings.remove_one(province_id, bid) {
+                if !self.core.buildings.remove_one(province_id, bid) {
                     return Err(CommandError::BuildingNotFound);
                 }
-                self.command_seq = self.command_seq.wrapping_add(1);
+                self.core.command_seq = self.core.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
             &Command::SetProvinceRgo {
@@ -378,7 +409,7 @@ impl WorldState {
                 output,
             } => {
                 let pid = province_id as usize;
-                if pid >= self.owners.len() {
+                if pid >= self.core.owners.len() {
                     return Err(CommandError::InvalidProvince);
                 }
                 if output.raw() < 0 {
@@ -387,33 +418,33 @@ impl WorldState {
                 let mapped_good = match good_id {
                     Some(raw_id) => {
                         let gid = GoodId(raw_id);
-                        if self.rules.good_index(gid).is_none() {
+                        if self.core.rules.good_index(gid).is_none() {
                             return Err(CommandError::InvalidGood);
                         }
                         Some(gid)
                     }
                     None => None,
                 };
-                if self.province_rgo_good.len() != self.owners.len() {
-                    self.province_rgo_good.resize(self.owners.len(), None);
+                if self.core.province_rgo_good.len() != self.core.owners.len() {
+                    self.core.province_rgo_good.resize(self.core.owners.len(), None);
                 }
-                if self.province_rgo_output.len() != self.owners.len() {
-                    self.province_rgo_output
-                        .resize(self.owners.len(), Fixed64::ZERO);
+                if self.core.province_rgo_output.len() != self.core.owners.len() {
+                    self.core.province_rgo_output
+                        .resize(self.core.owners.len(), Fixed64::ZERO);
                 }
                 let eff_output = if mapped_good.is_some() {
                     output
                 } else {
                     Fixed64::ZERO
                 };
-                if self.province_rgo_good[pid] == mapped_good
-                    && self.province_rgo_output[pid] == eff_output
+                if self.core.province_rgo_good[pid] == mapped_good
+                    && self.core.province_rgo_output[pid] == eff_output
                 {
                     return Ok(CommandOutcome::NoOp);
                 }
-                self.province_rgo_good[pid] = mapped_good;
-                self.province_rgo_output[pid] = eff_output;
-                self.command_seq = self.command_seq.wrapping_add(1);
+                self.core.province_rgo_good[pid] = mapped_good;
+                self.core.province_rgo_output[pid] = eff_output;
+                self.core.command_seq = self.core.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
             &Command::AdjustCountryTreasury {
@@ -422,30 +453,30 @@ impl WorldState {
                 reason,
             } => {
                 let cid = country_id as usize;
-                if cid >= self.country_treasuries.len() {
+                if cid >= self.core.country_treasuries.len() {
                     return Err(CommandError::InvalidCountry);
                 }
                 if delta.raw() == 0 {
                     return Ok(CommandOutcome::NoOp);
                 }
                 if delta.raw() > 0 {
-                    self.ledger
-                        .apply_source(&mut self.country_treasuries, cid, delta, reason)
+                    self.core.ledger
+                        .apply_source(&mut self.core.country_treasuries, cid, delta, reason)
                         .map_err(CommandError::Econ)?;
                 } else {
                     let Some(abs_raw) = delta.raw().checked_neg() else {
                         return Err(CommandError::Overflow);
                     };
-                    self.ledger
+                    self.core.ledger
                         .apply_sink(
-                            &mut self.country_treasuries,
+                            &mut self.core.country_treasuries,
                             cid,
                             Fixed64::from_raw(abs_raw),
                             reason,
                         )
                         .map_err(CommandError::Econ)?;
                 }
-                self.command_seq = self.command_seq.wrapping_add(1);
+                self.core.command_seq = self.core.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
             &Command::TriggerMechanicAction {
@@ -458,12 +489,32 @@ impl WorldState {
                 event_id,
                 option_idx,
             } => self.apply_resolve_event(country_id, event_id, option_idx),
+            Command::Module(module_cmd) => self.apply_module_command(module_cmd),
             Command::DeclareWar { .. }
             | Command::MakePeace { .. }
             | Command::RecruitArmy { .. }
             | Command::MoveArmy { .. }
-            | Command::StopArmy { .. } => self.military_command(cmd),
+            | Command::StopArmy { .. } => {
+                let result = self.military_command(cmd);
+                if result == Ok(CommandOutcome::Applied) {
+                    self.pump_signals();
+                }
+                result
+            }
         }
+    }
+
+    fn apply_module_command(
+        &mut self,
+        module_cmd: &crate::sdk::ModuleCmd,
+    ) -> Result<CommandOutcome, CommandError> {
+        let mut ctx = crate::sdk::WorldCtx::from_core(&mut self.core);
+        let result = self.modules.handle_cmd(module_cmd, &mut ctx);
+        if result == Ok(CommandOutcome::Applied) {
+            self.core.command_seq = self.core.command_seq.wrapping_add(1);
+        }
+        self.pump_signals();
+        result
     }
 
     fn apply_trigger_mechanic_action(
@@ -552,9 +603,9 @@ impl WorldState {
         let effects = action.effects.clone();
 
         if treasury_cost.raw() > 0 {
-            self.ledger
+            self.core.ledger
                 .apply_sink(
-                    &mut self.country_treasuries,
+                    &mut self.core.country_treasuries,
                     cid,
                     treasury_cost,
                     ReasonCode::ScriptEffect,
@@ -585,8 +636,9 @@ impl WorldState {
         self.apply_effects(country_id, &effects)?;
 
         let happy_flags = self.compute_happy_pop_flags();
-        self.mechanics
-            .recompute_modifiers(&self.rules, &happy_flags);
+        let rules = self.core.rules.clone();
+        self.core.mechanics
+            .recompute_modifiers(&rules, &happy_flags);
         self.command_seq = self.command_seq.wrapping_add(1);
         Ok(CommandOutcome::Applied)
     }
@@ -621,8 +673,9 @@ impl WorldState {
         self.apply_effects(country_id, &effects)?;
         self.mechanics.remove_pending_event(country_id, eid);
         let happy_flags = self.compute_happy_pop_flags();
+        let rules = self.rules.clone();
         self.mechanics
-            .recompute_modifiers(&self.rules, &happy_flags);
+            .recompute_modifiers(&rules, &happy_flags);
         self.command_seq = self.command_seq.wrapping_add(1);
         Ok(CommandOutcome::Applied)
     }
@@ -838,7 +891,8 @@ impl WorldState {
     }
 
     fn apply_mechanic_delta(&mut self, country_id: u16, target: MechanicId, delta: Fixed64) {
-        let Some(rule) = self.rules.mechanic_rule(target) else {
+        let rules = self.core.rules.clone();
+        let Some(rule) = rules.mechanic_rule(target) else {
             return;
         };
         match &rule.kind {
@@ -848,36 +902,36 @@ impl WorldState {
                 thresholds,
                 ..
             } => {
-                let Some(g_idx) = self.mechanics.gauge_index(country_id, target) else {
+                let Some(g_idx) = self.core.mechanics.gauge_index(country_id, target) else {
                     return;
                 };
                 let lo = min.raw() as i128;
                 let hi = (max.raw() as i128).max(lo);
-                let cur = self.mechanics.gauges[g_idx].value.raw() as i128;
+                let cur = self.core.mechanics.gauges[g_idx].value.raw() as i128;
                 let next_val = Fixed64::from_raw((cur + delta.raw() as i128).clamp(lo, hi) as i64);
                 let old_idx = self.mechanics.gauges[g_idx].active_threshold;
                 let new_idx = ActiveMechanics::find_threshold(thresholds, next_val);
                 let event_id = new_idx
                     .and_then(|idx| thresholds.get(idx as usize))
                     .and_then(|t| t.on_enter_event);
-                self.mechanics.gauges[g_idx].value = next_val;
-                self.mechanics.gauges[g_idx].active_threshold = new_idx;
+                self.core.mechanics.gauges[g_idx].value = next_val;
+                self.core.mechanics.gauges[g_idx].active_threshold = new_idx;
                 if new_idx != old_idx
                     && let Some(event_id) = event_id
                 {
-                    self.mechanics
-                        .enqueue_event(country_id, event_id, self.day);
+                    self.core.mechanics
+                        .enqueue_event(country_id, event_id, self.core.day);
                 }
             }
             MechanicKindRule::Pool { min, max, .. } => {
-                let Some(p_idx) = self.mechanics.pool_index(country_id, target) else {
+                let Some(p_idx) = self.core.mechanics.pool_index(country_id, target) else {
                     return;
                 };
                 let lo = min.raw() as i128;
                 let hi = (max.raw() as i128).max(lo);
-                let cur = self.mechanics.pools[p_idx].value.raw() as i128;
+                let cur = self.core.mechanics.pools[p_idx].value.raw() as i128;
                 let next_val = Fixed64::from_raw((cur + delta.raw() as i128).clamp(lo, hi) as i64);
-                self.mechanics.pools[p_idx].value = next_val;
+                self.core.mechanics.pools[p_idx].value = next_val;
             }
             MechanicKindRule::Situation {
                 min,
@@ -887,12 +941,12 @@ impl WorldState {
                 auto_complete_at,
                 ..
             } => {
-                let Some(s_idx) = self.mechanics.situation_index(country_id, target) else {
+                let Some(s_idx) = self.core.mechanics.situation_index(country_id, target) else {
                     return;
                 };
-                let active = self.mechanics.situations[s_idx].active;
-                let old_idx = self.mechanics.situations[s_idx].active_phase_idx;
-                let cur = self.mechanics.situations[s_idx].value.raw() as i128;
+                let active = self.core.mechanics.situations[s_idx].active;
+                let old_idx = self.core.mechanics.situations[s_idx].active_phase_idx;
+                let cur = self.core.mechanics.situations[s_idx].value.raw() as i128;
                 let lo = min.raw() as i128;
                 let hi = (max.raw() as i128).max(lo);
                 let next_val = Fixed64::from_raw((cur + delta.raw() as i128).clamp(lo, hi) as i64);
@@ -900,19 +954,19 @@ impl WorldState {
                 let event_id = new_idx
                     .and_then(|idx| phases.get(idx as usize))
                     .and_then(|p| p.on_enter_event);
-                self.mechanics.situations[s_idx].value = next_val;
-                self.mechanics.situations[s_idx].active_phase_idx = new_idx;
+                self.core.mechanics.situations[s_idx].value = next_val;
+                self.core.mechanics.situations[s_idx].active_phase_idx = new_idx;
                 if active
                     && new_idx != old_idx
                     && let Some(event_id) = event_id
                 {
-                    self.mechanics
-                        .enqueue_event(country_id, event_id, self.day);
+                    self.core.mechanics
+                        .enqueue_event(country_id, event_id, self.core.day);
                 }
                 if active && *auto_complete {
                     let threshold = auto_complete_at.unwrap_or(*max);
                     if next_val.raw() >= threshold.raw() {
-                        self.mechanics.situations[s_idx].active = false;
+                        self.core.mechanics.situations[s_idx].active = false;
                     }
                 }
             }
@@ -921,6 +975,16 @@ impl WorldState {
     }
 
     /// Advances the simulation by one day using Read -> Parallel Compute -> Deterministic Reduce.
+    pub fn pump_signals(&mut self) {
+        const MAX_SIGNAL_BUDGET: usize = 128;
+        let mut processed = 0usize;
+        while processed < MAX_SIGNAL_BUDGET && !self.core.signal_queue.is_empty() {
+            let signal = self.core.signal_queue.remove(0);
+            self.modules.tick(&mut self.core, &signal);
+            processed += 1;
+        }
+    }
+
     pub fn step_day(&mut self) {
         let n = self.graph.province_count();
         let day_bonus = Fixed64::from_raw(((self.rng.next_u64() % 100) as i64) * 10);
@@ -957,6 +1021,8 @@ impl WorldState {
         }
 
         self.military_day();
+        self.core.signal_queue.push(crate::sdk::GameSignal::DayTick { day: self.day });
+        self.pump_signals();
 
         self.day += 1;
         let dpm = self.rules.defines.days_per_month.max(1) as u64;
@@ -973,6 +1039,30 @@ impl WorldState {
             self.step_month_legacy();
         } else {
             self.step_month_with_pops();
+        }
+        self.core.signal_queue.push(crate::sdk::GameSignal::MonthTick { day: self.day });
+        self.pump_signals();
+        let read = crate::sdk::WorldRead::from_core(&self.core);
+        let mut stability_by_country = Vec::with_capacity(self.core.country_treasuries.len());
+        for cid in 0..self.core.country_treasuries.len() {
+            let country = crate::CountryId(cid as u16);
+            let sink = self.modules.contribute_modifiers(country, &read);
+            let stability = sink.entries.iter()
+                .filter_map(|(&( _module, slot), value)| (slot == crate::sdk::ModifierSlot::StabilityDrift).then_some(*value))
+                .fold(Fixed64::ZERO, |sum, value| Fixed64::from_raw(
+                    (sum.raw() as i128 + value.raw() as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64
+                ));
+            stability_by_country.push(stability);
+        }
+        for (cid, stability) in stability_by_country.into_iter().enumerate() {
+            if stability != Fixed64::ZERO
+                && let Some(bundle) = self.core.mechanics.country_modifiers.get_mut(cid)
+            {
+                bundle.stability_drift = Fixed64::from_raw(
+                    (bundle.stability_drift.raw() as i128 + stability.raw() as i128)
+                        .clamp(i64::MIN as i128, i64::MAX as i128) as i64
+                );
+            }
         }
     }
 
@@ -1005,21 +1095,23 @@ impl WorldState {
                 .copied()
                 .unwrap_or(Fixed64::ONE);
             let amount = base_amount * rate;
-            let _ = self.ledger.apply_source(
-                &mut self.country_treasuries,
+            let _ = self.core.ledger.apply_source(
+                &mut self.core.country_treasuries,
                 cid,
                 amount,
                 ReasonCode::TaxIncome,
             );
         }
 
-        let _ = self.ledger.verify_and_close_month(&self.country_treasuries);
+        let _ = self.core.ledger.verify_and_close_month(&self.core.country_treasuries);
 
         // Тик механик также нужен для синтетических карт без PopStore.
-        self.mechanics.tick_month(&self.rules, self.day);
+        let rules = self.rules.clone();
+        self.core.mechanics.tick_month(&rules, self.core.day);
         let happy_flags = self.compute_happy_pop_flags();
-        self.mechanics
-            .recompute_modifiers(&self.rules, &happy_flags);
+        let rules = self.rules.clone();
+        self.core.mechanics
+            .recompute_modifiers(&rules, &happy_flags);
     }
 
     /// Полный месячный тик с CSR-хранилищем `PopStore`, `ModifierBundle`, двойным аудитом `EconLedger`
@@ -1027,17 +1119,18 @@ impl WorldState {
     fn step_month_with_pops(&mut self) {
         // 1. Актуализируем модификаторы стран до налогового сбора.
         let happy_flags_pre = self.compute_happy_pop_flags();
+        let rules = self.rules.clone();
         self.mechanics
-            .recompute_modifiers(&self.rules, &happy_flags_pre);
+            .recompute_modifiers(&rules, &happy_flags_pre);
 
-        let province_count = self.owners.len();
-        let country_count = self.country_treasuries.len();
-        let owners = &self.owners;
-        let tax_income = &self.tax_income;
-        let tax_rates = &self.country_tax_rates;
-        let pops = &self.pops;
-        let rules = &self.rules;
-        let country_modifiers = &self.mechanics.country_modifiers;
+        let province_count = self.core.owners.len();
+        let country_count = self.core.country_treasuries.len();
+        let owners = self.core.owners.clone();
+        let tax_income = self.core.tax_income.clone();
+        let tax_rates = self.core.country_tax_rates.clone();
+        let pops = self.core.pops.clone();
+        let rules = self.core.rules.clone();
+        let country_modifiers = self.core.mechanics.country_modifiers.clone();
         let base_growth_raw = BASE_MONTHLY_POP_GROWTH_RATE.raw() as i128;
         let scale_i128 = Fixed64::SCALE as i128;
 
@@ -1151,20 +1244,20 @@ impl WorldState {
         let mut inhabited_by_country = vec![0i64; country_count];
 
         for delta in deltas.into_iter().flatten() {
-            let cid = self.owners[delta.province_idx] as usize;
+            let cid = self.core.owners[delta.province_idx] as usize;
             if cid < country_count {
                 inhabited_by_country[cid] = inhabited_by_country[cid].saturating_add(1);
             }
 
             for local_i in 0..delta.incomes.len() {
                 let c_idx = delta.cohort_start + local_i;
-                self.pops.size[c_idx] = delta.new_sizes[local_i];
-                self.pops.growth_accum[c_idx] = delta.new_growth_accum[local_i];
+                self.core.pops.size[c_idx] = delta.new_sizes[local_i];
+                self.core.pops.growth_accum[c_idx] = delta.new_growth_accum[local_i];
 
                 let income = delta.incomes[local_i];
                 if income.raw() > 0 {
-                    let _ = self.pops.wealth_ledger.apply_source(
-                        &mut self.pops.wealth,
+                    let _ = self.core.pops.wealth_ledger.apply_source(
+                        &mut self.core.pops.wealth,
                         c_idx,
                         income,
                         ReasonCode::TaxIncome,
@@ -1173,22 +1266,22 @@ impl WorldState {
 
                 let tax = delta.taxes[local_i];
                 if tax.raw() > 0 && cid < country_count {
-                    let can_debit = self.pops.wealth[c_idx].raw().checked_sub(tax.raw()).is_some();
-                    let can_credit = self.country_treasuries[cid]
+                    let can_debit = self.core.pops.wealth[c_idx].raw().checked_sub(tax.raw()).is_some();
+                    let can_credit = self.core.country_treasuries[cid]
                         .raw()
                         .checked_add(tax.raw())
                         .is_some();
                     if can_debit && can_credit {
-                        let sink_res = self.pops.wealth_ledger.apply_sink(
-                            &mut self.pops.wealth,
+                        let sink_res = self.core.pops.wealth_ledger.apply_sink(
+                            &mut self.core.pops.wealth,
                             c_idx,
                             tax,
                             ReasonCode::TaxIncome,
                         );
                         if sink_res.is_ok() {
                             sum_pop_tax_out += tax.raw() as i128;
-                            let src_res = self.ledger.apply_source(
-                                &mut self.country_treasuries,
+                            let src_res = self.core.ledger.apply_source(
+                                &mut self.core.country_treasuries,
                                 cid,
                                 tax,
                                 ReasonCode::TaxIncome,
@@ -1202,60 +1295,60 @@ impl WorldState {
             }
         }
 
-        self.pops.last_cross_ledger_mismatch = if sum_pop_tax_out == sum_treasury_tax_in {
+        self.core.pops.last_cross_ledger_mismatch = if sum_pop_tax_out == sum_treasury_tax_in {
             None
         } else {
             Some(sum_pop_tax_out - sum_treasury_tax_in)
         };
 
         // 4. Источники и баланс товаров: RGO → Здания → Потребление Попов.
-        let good_count = self.mechanics.good_count;
-        self.good_flows.reset_month(country_count, good_count);
+        let good_count = self.core.mechanics.good_count;
+        self.core.good_flows.reset_month(country_count, good_count);
         if good_count > 0 {
             // Шаг A — Добыча RGO на провинциях владельца (> 0).
             let rgo_len = self
-                .owners
+                .core.owners
                 .len()
-                .min(self.province_rgo_good.len())
-                .min(self.province_rgo_output.len());
+                .min(self.core.province_rgo_good.len())
+                .min(self.core.province_rgo_output.len());
             for p_idx in 0..rgo_len {
-                let owner = self.owners[p_idx];
+                let owner = self.core.owners[p_idx];
                 if owner == 0 || (owner as usize) >= country_count {
                     continue;
                 }
-                let Some(gid) = self.province_rgo_good[p_idx] else {
+                let Some(gid) = self.core.province_rgo_good[p_idx] else {
                     continue;
                 };
-                let out = self.province_rgo_output[p_idx];
+                let out = self.core.province_rgo_output[p_idx];
                 if out.raw() <= 0 {
                     continue;
                 }
-                let Some(g_idx) = self.rules.good_index(gid) else {
+                let Some(g_idx) = rules.good_index(gid) else {
                     continue;
                 };
                 let cid = owner as usize;
-                if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                if let Some(slot) = self.core.mechanics.good_slot_mut(cid, g_idx) {
                     *slot = Fixed64::from_raw(slot.raw().saturating_add(out.raw()));
                 }
-                if let Some(flow) = self.good_flows.entry_mut(cid, g_idx) {
+                if let Some(flow) = self.core.good_flows.entry_mut(cid, g_idx) {
                     flow.from_rgo =
                         Fixed64::from_raw(flow.from_rgo.raw().saturating_add(out.raw()));
                 }
             }
 
             // Шаг B — Работа зданий (строго по порядку `(province_id, building_id)`).
-            for b_idx in 0..self.buildings.items.len() {
-                let b_prov = self.buildings.items[b_idx].province_id as usize;
-                let b_id = self.buildings.items[b_idx].building_id;
-                let level = self.buildings.items[b_idx].level;
+            for b_idx in 0..self.core.buildings.items.len() {
+                let b_prov = self.core.buildings.items[b_idx].province_id as usize;
+                let b_id = self.core.buildings.items[b_idx].building_id;
+                let level = self.core.buildings.items[b_idx].level;
                 if level == 0 {
-                    self.buildings.items[b_idx].active_last_month = false;
-                    self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
+                    self.core.buildings.items[b_idx].active_last_month = false;
+                    self.core.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
                     continue;
                 }
-                let Some(&owner) = self.owners.get(b_prov) else {
-                    self.buildings.items[b_idx].active_last_month = false;
-                    self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
+                let Some(&owner) = self.core.owners.get(b_prov) else {
+                    self.core.buildings.items[b_idx].active_last_month = false;
+                    self.core.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
                     continue;
                 };
                 if owner == 0 || (owner as usize) >= country_count {
@@ -1263,7 +1356,7 @@ impl WorldState {
                     self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
                     continue;
                 }
-                let Some(rule) = self.rules.building_rule(b_id) else {
+                let Some(rule) = rules.building_rule(b_id) else {
                     self.buildings.items[b_idx].active_last_month = false;
                     self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
                     continue;
@@ -1275,9 +1368,9 @@ impl WorldState {
                 let upkeep_raw = ((rule.upkeep_treasury.raw() as i128) * lvl)
                     .clamp(0, i64::MAX as i128) as i64;
                 let upkeep = Fixed64::from_raw(upkeep_raw);
-                if upkeep.raw() > 0 && self.country_treasuries[cid].raw() < upkeep.raw() {
-                    self.buildings.items[b_idx].active_last_month = false;
-                    self.buildings.items[b_idx].stall_reason =
+                if upkeep.raw() > 0 && self.core.country_treasuries[cid].raw() < upkeep.raw() {
+                    self.core.buildings.items[b_idx].active_last_month = false;
+                    self.core.buildings.items[b_idx].stall_reason =
                         BuildingStallReason::NoTreasuryUpkeep;
                     continue;
                 }
@@ -1289,10 +1382,9 @@ impl WorldState {
                     if req <= 0 {
                         continue;
                     }
-                    let avail = self
-                        .rules
+                    let avail = rules
                         .good_index(gid)
-                        .map(|g_idx| self.mechanics.good_amount(cid, g_idx).raw())
+                        .map(|g_idx| self.core.mechanics.good_amount(cid, g_idx).raw())
                         .unwrap_or(0);
                     if avail < req {
                         missing_good = Some(gid.0);
@@ -1300,26 +1392,25 @@ impl WorldState {
                     }
                 }
                 if let Some(gid) = missing_good {
-                    self.buildings.items[b_idx].active_last_month = false;
-                    self.buildings.items[b_idx].stall_reason =
+                    self.core.buildings.items[b_idx].active_last_month = false;
+                    self.core.buildings.items[b_idx].stall_reason =
                         BuildingStallReason::MissingInput { good_id: gid };
                     continue;
                 }
 
                 // Списание содержания через EconLedger.
                 if upkeep.raw() > 0
-                    && self
-                        .ledger
+                    && self.core.ledger
                         .apply_sink(
-                            &mut self.country_treasuries,
+                            &mut self.core.country_treasuries,
                             cid,
                             upkeep,
                             ReasonCode::BuildingUpkeep,
                         )
                         .is_err()
                 {
-                    self.buildings.items[b_idx].active_last_month = false;
-                    self.buildings.items[b_idx].stall_reason =
+                    self.core.buildings.items[b_idx].active_last_month = false;
+                    self.core.buildings.items[b_idx].stall_reason =
                         BuildingStallReason::NoTreasuryUpkeep;
                     continue;
                 }
@@ -1330,11 +1421,11 @@ impl WorldState {
                     if req <= 0 {
                         continue;
                     }
-                    if let Some(g_idx) = self.rules.good_index(gid) {
-                        if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                    if let Some(g_idx) = rules.good_index(gid) {
+                        if let Some(slot) = self.core.mechanics.good_slot_mut(cid, g_idx) {
                             *slot = Fixed64::from_raw(slot.raw().saturating_sub(req).max(0));
                         }
-                        if let Some(flow) = self.good_flows.entry_mut(cid, g_idx) {
+                        if let Some(flow) = self.core.good_flows.entry_mut(cid, g_idx) {
                             flow.to_buildings =
                                 Fixed64::from_raw(flow.to_buildings.raw().saturating_add(req));
                         }
@@ -1347,26 +1438,26 @@ impl WorldState {
                     if out <= 0 {
                         continue;
                     }
-                    if let Some(g_idx) = self.rules.good_index(gid) {
-                        if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                    if let Some(g_idx) = rules.good_index(gid) {
+                        if let Some(slot) = self.core.mechanics.good_slot_mut(cid, g_idx) {
                             *slot = Fixed64::from_raw(slot.raw().saturating_add(out));
                         }
-                        if let Some(flow) = self.good_flows.entry_mut(cid, g_idx) {
+                        if let Some(flow) = self.core.good_flows.entry_mut(cid, g_idx) {
                             flow.from_buildings =
                                 Fixed64::from_raw(flow.from_buildings.raw().saturating_add(out));
                         }
                     }
                 }
 
-                self.buildings.items[b_idx].active_last_month = true;
-                self.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
+                self.core.buildings.items[b_idx].active_last_month = true;
+                self.core.buildings.items[b_idx].stall_reason = BuildingStallReason::None;
             }
 
             // Шаг C — Потребление Попов (`demand = size * rate / 10_000` в `i128`).
             // Масштаб 1/10_000 населения даёт понятный месячный оборот для стартового населения ~245k.
             let _ = &inhabited_by_country;
-            for p_idx in 0..self.owners.len() {
-                let owner = self.owners[p_idx];
+            for p_idx in 0..self.core.owners.len() {
+                let owner = self.core.owners[p_idx];
                 if owner == 0 || (owner as usize) >= country_count {
                     continue;
                 }
@@ -1377,8 +1468,8 @@ impl WorldState {
                     if sz == 0 {
                         continue;
                     }
-                    let pt_id = self.pops.type_id[c_idx];
-                    let Some(pt_rule) = self.rules.pop_type_rule(pt_id) else {
+                    let pt_id = self.core.pops.type_id[c_idx];
+                    let Some(pt_rule) = rules.pop_type_rule(pt_id) else {
                         continue;
                     };
                     if pt_rule.needs.is_empty() {
@@ -1393,16 +1484,16 @@ impl WorldState {
                             continue;
                         }
                         total_demand += demand_raw as i128;
-                        if let Some(g_idx) = self.rules.good_index(gid) {
-                            let avail = self.mechanics.good_amount(cid, g_idx).raw().max(0);
+                        if let Some(g_idx) = rules.good_index(gid) {
+                            let avail = self.core.mechanics.good_amount(cid, g_idx).raw().max(0);
                             let consumed = avail.min(demand_raw);
                             if consumed > 0 {
-                                if let Some(slot) = self.mechanics.good_slot_mut(cid, g_idx) {
+                                if let Some(slot) = self.core.mechanics.good_slot_mut(cid, g_idx) {
                                     *slot = Fixed64::from_raw(
                                         slot.raw().saturating_sub(consumed).max(0),
                                     );
                                 }
-                                if let Some(flow) = self.good_flows.entry_mut(cid, g_idx) {
+                                if let Some(flow) = self.core.good_flows.entry_mut(cid, g_idx) {
                                     flow.to_pops = Fixed64::from_raw(
                                         flow.to_pops.raw().saturating_add(consumed),
                                     );
@@ -1412,7 +1503,7 @@ impl WorldState {
                         }
                     }
                     if total_demand > 0 {
-                        let cur_hap = self.pops.happiness[c_idx].raw();
+                        let cur_hap = self.core.pops.happiness[c_idx].raw();
                         let delta_hap = if total_filled * 10 >= total_demand * 8 {
                             100 // +0.0100 при удовлетворении >= 80%
                         } else if total_filled * 10 >= total_demand * 4 {
@@ -1420,7 +1511,7 @@ impl WorldState {
                         } else {
                             -100 // -0.0100 при дефиците (< 40%)
                         };
-                        self.pops.happiness[c_idx] =
+                        self.core.pops.happiness[c_idx] =
                             Fixed64::from_raw(cur_hap.saturating_add(delta_hap).clamp(0, Fixed64::SCALE));
                     }
                 }
@@ -1431,16 +1522,18 @@ impl WorldState {
 
         // 5. Аудит обоих журналов.
         let _ = self
-            .pops
+            .core.pops
             .wealth_ledger
-            .verify_and_close_month(&self.pops.wealth);
-        let _ = self.ledger.verify_and_close_month(&self.country_treasuries);
+            .verify_and_close_month(&self.core.pops.wealth);
+        let _ = self.core.ledger.verify_and_close_month(&self.core.country_treasuries);
 
         // 6. Тик механик (Gauge/Pool/Situation) и пересчёт модификаторов под новые пороги.
-        self.mechanics.tick_month(&self.rules, self.day);
+        let rules = self.rules.clone();
+        self.core.mechanics.tick_month(&rules, self.core.day);
         let happy_flags_post = self.compute_happy_pop_flags();
-        self.mechanics
-            .recompute_modifiers(&self.rules, &happy_flags_post);
+        let rules = self.rules.clone();
+        self.core.mechanics
+            .recompute_modifiers(&rules, &happy_flags_post);
     }
 
     pub fn hashes(&self) -> SubsystemHashes {
@@ -1703,6 +1796,8 @@ impl WorldState {
         comb.update(&mechanics.to_le_bytes());
         comb.update(&military.to_le_bytes());
         comb.update(&diplomacy.to_le_bytes());
+        let modules = self.modules.combined_hash();
+        comb.update(&modules.to_le_bytes());
         let combined = comb.digest();
 
         SubsystemHashes {
@@ -1713,6 +1808,7 @@ impl WorldState {
             mechanics,
             military,
             diplomacy,
+            modules,
             combined,
         }
     }

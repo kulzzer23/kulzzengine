@@ -18,10 +18,11 @@ pub enum ReasonCode {
     ScriptEffect = 9,
     BuildingConstruction = 10,
     BuildingUpkeep = 11,
+    ModuleEffect = 12,
 }
 
 impl ReasonCode {
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 13;
 
     #[inline]
     pub const fn as_index(self) -> usize {
@@ -35,6 +36,7 @@ pub enum EconError {
     NegativeAmount,
     InvalidAccount,
     Overflow,
+    InsufficientFunds,
     ZeroTotalWeight,
     EmptyWeights,
 }
@@ -45,6 +47,7 @@ impl fmt::Display for EconError {
             Self::NegativeAmount => write!(f, "amount or weight must be non-negative"),
             Self::InvalidAccount => write!(f, "account index out of bounds"),
             Self::Overflow => write!(f, "Fixed64 i64 overflow"),
+            Self::InsufficientFunds => write!(f, "insufficient treasury funds"),
             Self::ZeroTotalWeight => write!(f, "total weight is zero for non-zero distribution"),
             Self::EmptyWeights => write!(f, "weights slice is empty for non-zero distribution"),
         }

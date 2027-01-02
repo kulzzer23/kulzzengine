@@ -21,6 +21,7 @@ impl CatalogChanged {
     pub const UNITS: u32 = 1 << 9;
     pub const TACTICS: u32 = 1 << 10;
     pub const FORTS: u32 = 1 << 11;
+    pub const MODULES: u32 = 1 << 12;
 
     pub fn diff(prev: &CategoryChecksums, next: &CategoryChecksums) -> u32 {
         let mut mask = Self::NONE;
@@ -60,6 +61,9 @@ impl CatalogChanged {
         if prev.forts != next.forts {
             mask |= Self::FORTS;
         }
+        if prev.modules != next.modules {
+            mask |= Self::MODULES;
+        }
         mask
     }
 }
@@ -79,11 +83,19 @@ pub struct CategoryChecksums {
     pub units: u64,
     pub tactics: u64,
     pub forts: u64,
+    pub modules: u64,
 }
 
 /// Итоговая ревизия скомпилированного каталога (Канал B).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CatalogRevision(pub u64);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModuleConfigDef {
+    pub slug: String,
+    pub source_path: String,
+    pub values: Vec<core_sim::sdk::ConfigValue>,
+}
 
 /// Глобальные параметры симуляции (`defines { ... }`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -419,6 +431,7 @@ pub struct CompiledCatalog {
     pub units: Vec<UnitDef>,
     pub tactics: Vec<TacticDef>,
     pub forts: Vec<FortDef>,
+    pub module_configs: Vec<ModuleConfigDef>,
     pub country_index: BTreeMap<String, u16>,
     pub good_index: BTreeMap<String, u16>,
     pub pop_type_index: BTreeMap<String, u16>,

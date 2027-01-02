@@ -10,6 +10,7 @@ mod loader_effects;
 mod loader_entities;
 mod loader_mechanics;
 mod military;
+mod modules;
 mod validate;
 
 // Public API — exact original re-exports
@@ -18,5 +19,6 @@ pub use defs::{
     CompiledCatalog, CouncilSeatDef, CountryDef, DeclarativeEffect, DefinesDef, DynamicVarDef,
     EnabledFor, EventDef, EventOptionDef, FortDef, GaugeThresholdDef, GoodDef, MechanicActionDef,
     MechanicArchetype, MechanicDef, ModifierDef, PopTypeDef, SituationPhaseDef, TacticDef, UnitDef,
+    ModuleConfigDef,
 };
 pub use loader::{compile_catalog_from_vfs, compile_catalog_from_vfs_with_overlay};

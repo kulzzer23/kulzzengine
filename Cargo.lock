@@ -1198,6 +1198,7 @@ dependencies = [
 name = "game_ui"
 version = "0.1.0"
 dependencies = [
+ "core_sim",
  "cosmic-text",
  "taffy",
 ]

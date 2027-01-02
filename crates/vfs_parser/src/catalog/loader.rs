@@ -57,6 +57,9 @@ pub fn compile_catalog_from_vfs_with_overlay(
         if !entry.rel_path.ends_with(".dsl") {
             continue;
         }
+        if entry.rel_path.starts_with("common/modules/") {
+            continue;
+        }
         resolved_files.insert(
             entry.rel_path.clone(),
             (
@@ -89,6 +92,10 @@ pub fn compile_catalog_from_vfs_with_overlay(
         };
         let is_common = norm_rel.starts_with("common/") && norm_rel.ends_with(".dsl");
         let is_event = norm_rel.starts_with("events/") && norm_rel.ends_with(".dsl");
+        let is_module = norm_rel.starts_with("common/modules/") && norm_rel.ends_with(".dsl");
+        if is_module {
+            continue;
+        }
         if !is_common && !is_event {
             continue;
         }
@@ -332,6 +339,7 @@ pub fn compile_catalog_from_vfs_with_overlay(
             .map(|(def, _)| def)
             .collect(),
         events: events_map.into_values().map(|(def, _)| def).collect(),
+        module_configs: super::modules::compile_module_configs(vfs, overlay, report),
         ..CompiledCatalog::default()
     };
 

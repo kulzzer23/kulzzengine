@@ -25,6 +25,7 @@ impl GameUiEngine {
             UiDrawerTab::Economy => "Экономика и ресурсы",
             UiDrawerTab::Population => "Население державы",
             UiDrawerTab::Journal => "Журнал и провинции",
+            UiDrawerTab::Modules => "Модули",
         };
         let hdr = UiRect::new(
             dr.x + s.px(14.0),
@@ -906,6 +907,13 @@ impl GameUiEngine {
                     );
                     y += ph + s.px(6.0);
                 }
+            }
+            UiDrawerTab::Modules => {
+                let _ = self.draw_modules_tab(
+                    &mut inner_prims,
+                    UiRect::new(x, y, w, body.h),
+                    snap,
+                );
             }
             UiDrawerTab::Journal => {
                 self.text.emit_text(
