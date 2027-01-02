@@ -219,6 +219,27 @@ $btnDiffAll.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
 Style-Button $btnDiffAll
 $topBtns.Controls.Add($btnDiffAll)
 
+$btnBranches = New-Object System.Windows.Forms.Button
+$btnBranches.Text = "Ветки"
+$btnBranches.Size = New-Object System.Drawing.Size(72, 30)
+$btnBranches.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
+Style-Button $btnBranches
+$topBtns.Controls.Add($btnBranches)
+
+$btnStash = New-Object System.Windows.Forms.Button
+$btnStash.Text = "Stash"
+$btnStash.Size = New-Object System.Drawing.Size(72, 30)
+$btnStash.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
+Style-Button $btnStash
+$topBtns.Controls.Add($btnStash)
+
+$btnFetch = New-Object System.Windows.Forms.Button
+$btnFetch.Text = "Fetch"
+$btnFetch.Size = New-Object System.Drawing.Size(72, 30)
+$btnFetch.Margin = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
+Style-Button $btnFetch
+$topBtns.Controls.Add($btnFetch)
+
 # Status bar
 $statusStrip = New-Object System.Windows.Forms.StatusStrip
 $statusStrip.BackColor = $bgPanel
@@ -368,6 +389,16 @@ $fileList.BorderStyle = "None"
 $fileList.Font = $monoFont
 $split.Panel1.Controls.Add($fileList)
 $fileList.BringToFront()
+
+$fileMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$menuDiff = $fileMenu.Items.Add("Показать diff")
+$menuStage = $fileMenu.Items.Add("Добавить в staged")
+$menuUnstage = $fileMenu.Items.Add("Убрать из staged")
+$menuDiscard = $fileMenu.Items.Add("Отменить рабочие изменения...")
+[void]$fileMenu.Items.Add("-")
+$menuCopyPath = $fileMenu.Items.Add("Копировать путь")
+$menuReveal = $fileMenu.Items.Add("Показать в Проводнике")
+$fileList.ContextMenuStrip = $fileMenu
 
 # Right pane
 $outputBox = New-Object System.Windows.Forms.RichTextBox
@@ -665,6 +696,266 @@ function Do-CustomCommand {
     }
 }
 
+function Get-SelectedFile {
+    $idx = $fileList.SelectedIndex
+    if ($idx -lt 0 -or $idx -ge $script:CurrentFiles.Count) {
+        return $null
+    }
+    return $script:CurrentFiles[$idx]
+}
+
+function Invoke-RepoAction {
+    param(
+        [string]$Message,
+        [string[]]$GitArgs,
+        [switch]$Refresh
+    )
+    Set-Busy $Message
+    try {
+        $res = Invoke-GitRaw $GitArgs
+        $script:LastGitExitCode = $res.ExitCode
+        Show-Result $res
+        if ($Refresh) {
+            Refresh-Repo
+        }
+    } finally {
+        Clear-Busy
+    }
+}
+
+function Show-TextPrompt {
+    param(
+        [string]$Title,
+        [string]$Prompt,
+        [string]$DefaultValue = ""
+    )
+    $dialog = New-Object System.Windows.Forms.Form
+    $dialog.Text = $Title
+    $dialog.ClientSize = New-Object System.Drawing.Size(440, 116)
+    $dialog.StartPosition = "CenterParent"
+    $dialog.FormBorderStyle = "FixedDialog"
+    $dialog.MinimizeBox = $false
+    $dialog.MaximizeBox = $false
+    $dialog.BackColor = $bgWindow
+    $dialog.ForeColor = $fgText
+    $dialog.Font = $uiFont
+
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = $Prompt
+    $label.AutoSize = $true
+    $label.Location = New-Object System.Drawing.Point(12, 12)
+    $dialog.Controls.Add($label)
+
+    $txtInput = New-Object System.Windows.Forms.TextBox
+    $txtInput.Text = $DefaultValue
+    $txtInput.Location = New-Object System.Drawing.Point(12, 38)
+    $txtInput.Size = New-Object System.Drawing.Size(416, 26)
+    $txtInput.Anchor = "Top,Left,Right"
+    $txtInput.BackColor = $bgInput
+    $txtInput.ForeColor = $fgText
+    $dialog.Controls.Add($txtInput)
+
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = "Продолжить"
+    $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $ok.Size = New-Object System.Drawing.Size(112, 28)
+    $ok.Location = New-Object System.Drawing.Point(196, 78)
+    Style-Button $ok $accentBlue
+    $dialog.Controls.Add($ok)
+
+    $cancel = New-Object System.Windows.Forms.Button
+    $cancel.Text = "Отмена"
+    $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $cancel.Size = New-Object System.Drawing.Size(96, 28)
+    $cancel.Location = New-Object System.Drawing.Point(316, 78)
+    Style-Button $cancel
+    $dialog.Controls.Add($cancel)
+    $dialog.AcceptButton = $ok
+    $dialog.CancelButton = $cancel
+    $dialog.Add_Shown({ $txtInput.Focus(); $txtInput.SelectAll() })
+
+    if ($dialog.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {
+        return $txtInput.Text.Trim()
+    }
+    return $null
+}
+
+function Show-Branches {
+    $branchRes = Invoke-GitRaw @("branch", "--format=%(refname:short)")
+    if ($branchRes.ExitCode -ne 0) {
+        Show-Result $branchRes
+        return
+    }
+    $currentRes = Invoke-GitRaw @("branch", "--show-current")
+    $currentBranch = $currentRes.StdOut.Trim()
+    $dialog = New-Object System.Windows.Forms.Form
+    $dialog.Text = "Локальные ветки"
+    $dialog.ClientSize = New-Object System.Drawing.Size(500, 390)
+    $dialog.StartPosition = "CenterParent"
+    $dialog.MinimumSize = New-Object System.Drawing.Size(420, 320)
+    $dialog.BackColor = $bgWindow
+    $dialog.ForeColor = $fgText
+    $dialog.Font = $uiFont
+
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = "Текущая ветка: $currentBranch"
+    $label.Dock = "Top"
+    $label.Height = 30
+    $label.Padding = New-Object System.Windows.Forms.Padding(10, 7, 0, 0)
+    $label.ForeColor = $accentCyan
+    $dialog.Controls.Add($label)
+
+    $branches = New-Object System.Windows.Forms.ListBox
+    $branches.Dock = "Fill"
+    $branches.IntegralHeight = $false
+    $branches.BackColor = $bgInput
+    $branches.ForeColor = $fgText
+    $branches.Font = $monoFont
+    foreach ($name in ($branchRes.StdOut -split "`r?`n")) {
+        $name = $name.Trim()
+        if (-not [string]::IsNullOrWhiteSpace($name)) {
+            [void]$branches.Items.Add($name)
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($currentBranch)) {
+        $branches.SelectedItem = $currentBranch
+    }
+    $dialog.Controls.Add($branches)
+    $branches.BringToFront()
+
+    $buttons = New-Object System.Windows.Forms.FlowLayoutPanel
+    $buttons.Dock = "Bottom"
+    $buttons.Height = 44
+    $buttons.FlowDirection = "RightToLeft"
+    $buttons.WrapContents = $false
+    $buttons.Padding = New-Object System.Windows.Forms.Padding(6)
+    $dialog.Controls.Add($buttons)
+    $buttons.BringToFront()
+
+    $close = New-Object System.Windows.Forms.Button
+    $close.Text = "Закрыть"
+    $close.Size = New-Object System.Drawing.Size(84, 28)
+    Style-Button $close
+    $close.Add_Click({ $dialog.Close() })
+    $buttons.Controls.Add($close)
+
+    $merge = New-Object System.Windows.Forms.Button
+    $merge.Text = "Слить в текущую"
+    $merge.Size = New-Object System.Drawing.Size(120, 28)
+    Style-Button $merge $accentWarn
+    $merge.Add_Click({
+        $target = [string]$branches.SelectedItem
+        if ([string]::IsNullOrWhiteSpace($target) -or $target -eq $currentBranch) {
+            return
+        }
+        $status = Invoke-GitRaw @("status", "--porcelain")
+        if ($status.ExitCode -ne 0) {
+            Show-Result $status
+            return
+        }
+        if (-not [string]::IsNullOrWhiteSpace($status.StdOut)) {
+            [System.Windows.Forms.MessageBox]::Show(
+                "Перед слиянием закоммитьте изменения или сохраните их в stash.",
+                "Рабочее дерево не чистое",
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Warning
+            ) | Out-Null
+            return
+        }
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            "Влить ветку '$target' в '$currentBranch'?",
+            "Подтверждение слияния",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Question
+        )
+        if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+            Invoke-RepoAction "Слияние веток..." @("merge", "--no-edit", $target) -Refresh
+            if ($script:LastGitExitCode -eq 0) {
+                $dialog.Close()
+            }
+        }
+    })
+    $buttons.Controls.Add($merge)
+
+    $switch = New-Object System.Windows.Forms.Button
+    $switch.Text = "Переключиться"
+    $switch.Size = New-Object System.Drawing.Size(110, 28)
+    Style-Button $switch $accentBlue
+    $switch.Add_Click({
+        $target = [string]$branches.SelectedItem
+        if ([string]::IsNullOrWhiteSpace($target) -or $target -eq $currentBranch) {
+            return
+        }
+        $res = Invoke-GitRaw @("switch", $target)
+        Show-Result $res
+        if ($res.ExitCode -eq 0) {
+            Refresh-Repo
+            $dialog.Close()
+        }
+    })
+    $buttons.Controls.Add($switch)
+
+    $create = New-Object System.Windows.Forms.Button
+    $create.Text = "Новая ветка"
+    $create.Size = New-Object System.Drawing.Size(100, 28)
+    Style-Button $create $accentGrn
+    $create.Add_Click({
+        $name = Show-TextPrompt "Новая ветка" "Название ветки:"
+        if ([string]::IsNullOrWhiteSpace($name)) {
+            return
+        }
+        $res = Invoke-GitRaw @("switch", "-c", $name)
+        Show-Result $res
+        if ($res.ExitCode -eq 0) {
+            Refresh-Repo
+            $dialog.Close()
+        }
+    })
+    $buttons.Controls.Add($create)
+
+    [void]$dialog.ShowDialog($form)
+}
+
+function Show-StashMenu {
+    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    $save = $menu.Items.Add("Сохранить изменения в stash...")
+    $show = $menu.Items.Add("Показать список stash")
+    [void]$menu.Items.Add("-")
+    $apply = $menu.Items.Add("Применить последний stash")
+    $pop = $menu.Items.Add("Применить и удалить последний stash...")
+
+    $save.Add_Click({
+        $message = Show-TextPrompt "Сохранить stash" "Подпись (необязательно):" "WIP"
+        if ($null -eq $message) {
+            return
+        }
+        $args = @("stash", "push", "-u")
+        if (-not [string]::IsNullOrWhiteSpace($message)) {
+            $args += @("-m", $message)
+        }
+        Invoke-RepoAction "Сохранение stash..." $args -Refresh
+    })
+    $show.Add_Click({
+        $res = Invoke-GitRaw @("stash", "list", "--date=local", "--format=%gd — %cd — %s")
+        Show-Result $res
+    })
+    $apply.Add_Click({
+        Invoke-RepoAction "Применение stash..." @("stash", "apply") -Refresh
+    })
+    $pop.Add_Click({
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            "Применить stash@{0} и удалить его из списка? Если возникнут конфликты, Git сохранит изменения для ручного разрешения.",
+            "Подтверждение stash pop",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        )
+        if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+            Invoke-RepoAction "Применение stash..." @("stash", "pop") -Refresh
+        }
+    })
+    [void]$menu.Show($btnStash, (New-Object System.Drawing.Point(0, $btnStash.Height)))
+}
+
 # Event handlers
 $btnRefresh.Add_Click({
     Run-Safe {
@@ -731,6 +1022,88 @@ $btnPush.Add_Click({
 })
 $btnRunCmd.Add_Click({ Run-Safe { Do-CustomCommand } })
 $btnClear.Add_Click({ $outputBox.Clear() })
+$btnBranches.Add_Click({ Run-Safe { Show-Branches } })
+$btnStash.Add_Click({ Run-Safe { Show-StashMenu } })
+$btnFetch.Add_Click({
+    Run-Safe {
+        Invoke-RepoAction "Загрузка сведений с remote..." @("fetch", "--all", "--prune") -Refresh
+    }
+})
+
+$menuDiff.Add_Click({
+    Run-Safe {
+        Show-SelectedFileDiff
+    }
+})
+$menuStage.Add_Click({
+    Run-Safe {
+        $item = Get-SelectedFile
+        if ($null -ne $item) {
+            Invoke-RepoAction "Добавление файла в staged..." @("add", "--", $item.Path) -Refresh
+        }
+    }
+})
+$menuUnstage.Add_Click({
+    Run-Safe {
+        $item = Get-SelectedFile
+        if ($null -ne $item -and $item.Status -ne "??" -and $item.Status.Substring(0, 1) -ne " ") {
+            Invoke-RepoAction "Убрать файл из staged..." @("reset", "-q", "HEAD", "--", $item.Path) -Refresh
+        }
+    }
+})
+$menuDiscard.Add_Click({
+    Run-Safe {
+        $item = Get-SelectedFile
+        if ($null -eq $item -or $item.Status -eq "??" -or $item.Status.Substring(1, 1) -eq " ") {
+            return
+        }
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            "Отменить незастейдженные изменения в '$($item.Path)'? Файл будет восстановлен из index; действие нельзя отменить.",
+            "Подтверждение отмены",
+            [System.Windows.Forms.MessageBoxButtons]::YesNo,
+            [System.Windows.Forms.MessageBoxIcon]::Warning
+        )
+        if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+            Invoke-RepoAction "Восстановление файла из index..." @("restore", "--worktree", "--", $item.Path) -Refresh
+        }
+    }
+})
+$menuCopyPath.Add_Click({
+    $item = Get-SelectedFile
+    if ($null -ne $item) {
+        [System.Windows.Forms.Clipboard]::SetText($item.Path)
+        $statusLabel.Text = "Путь скопирован: $($item.Path)"
+        $statusLabel.ForeColor = $fgMuted
+    }
+})
+$menuReveal.Add_Click({
+    $item = Get-SelectedFile
+    if ($null -ne $item) {
+        $fullPath = Join-Path $script:RepoRoot $item.Path
+        if (Test-Path -LiteralPath $fullPath) {
+            Start-Process -FilePath "explorer.exe" -ArgumentList ("/select,`"$fullPath`"")
+        }
+    }
+})
+$fileList.Add_MouseDown({
+    param($s, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
+        $index = $fileList.IndexFromPoint($e.Location)
+        if ($index -ge 0) {
+            $fileList.SelectedIndex = $index
+            $item = Get-SelectedFile
+            $isUntracked = $null -ne $item -and $item.Status -eq "??"
+            $isStaged = $null -ne $item -and $item.Status.Substring(0, 1) -ne " " -and -not $isUntracked
+            $hasWorktreeChanges = $null -ne $item -and -not $isUntracked -and $item.Status.Substring(1, 1) -ne " "
+            $menuStage.Enabled = $null -ne $item
+            $menuUnstage.Enabled = $isStaged
+            $menuDiscard.Enabled = $hasWorktreeChanges
+            $menuDiff.Enabled = $null -ne $item
+            $menuCopyPath.Enabled = $null -ne $item
+            $menuReveal.Enabled = $null -ne $item
+        }
+    }
+})
 
 $txtCommit.Add_KeyDown({
     param($s, $e)
