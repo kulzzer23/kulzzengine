@@ -1,6 +1,6 @@
 use crate::{
-    BuildingId, EventId, Fixed64, GoodId, MechanicId, ModifierId, PopTypeId, TacticId,
-    TacticRule, UnitTypeId, UnitTypeRule, VarKeyId,
+    BuildingId, EventId, Fixed64, GoodId, MechanicId, ModifierId, PopTypeId, TacticId, TacticRule,
+    UnitTypeId, UnitTypeRule, VarKeyId,
 };
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
@@ -575,9 +575,17 @@ impl SimRules {
                     }
                     hash_actions(&mut h, actions);
                 }
-                MechanicKindRule::Pool { min, max, initial, monthly_income, actions } => {
+                MechanicKindRule::Pool {
+                    min,
+                    max,
+                    initial,
+                    monthly_income,
+                    actions,
+                } => {
                     h.update(&[3]);
-                    for v in [min, max, initial, monthly_income] { h.update(&v.raw().to_le_bytes()); }
+                    for v in [min, max, initial, monthly_income] {
+                        h.update(&v.raw().to_le_bytes());
+                    }
                     hash_actions(&mut h, actions);
                 }
                 MechanicKindRule::ButtonSet { actions } => {
@@ -631,7 +639,9 @@ impl SimRules {
                     auto_complete_at,
                 } => {
                     h.update(&[5]);
-                    for v in [min, max, initial, monthly_drift] { h.update(&v.raw().to_le_bytes()); }
+                    for v in [min, max, initial, monthly_drift] {
+                        h.update(&v.raw().to_le_bytes());
+                    }
                     h.update(&[u8::from(*auto_complete)]);
                     match auto_complete_at {
                         Some(v) => {

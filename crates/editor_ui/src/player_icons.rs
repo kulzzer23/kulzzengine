@@ -59,12 +59,7 @@ impl PlayerIconKind {
 
 /// Рисует гербовый щит державы: форма щита, геральдическое деление по `country_id`,
 /// реальный `CountryDef.color`, латунная окантовка и блик сверху.
-pub fn draw_coat_of_arms(
-    painter: &egui::Painter,
-    rect: Rect,
-    country_id: u16,
-    rgb: [u8; 3],
-) {
+pub fn draw_coat_of_arms(painter: &egui::Painter, rect: Rect, country_id: u16, rgb: [u8; 3]) {
     let w = rect.width();
     let h = rect.height();
     let l = rect.left();
@@ -83,7 +78,10 @@ pub fn draw_coat_of_arms(
     ];
 
     // Тень под щитом.
-    let shadow_pts: Vec<Pos2> = shield_pts.iter().map(|p| *p + Vec2::new(1.5, 2.5)).collect();
+    let shadow_pts: Vec<Pos2> = shield_pts
+        .iter()
+        .map(|p| *p + Vec2::new(1.5, 2.5))
+        .collect();
     painter.add(egui::Shape::convex_polygon(
         shadow_pts,
         Color32::from_black_alpha(135),
@@ -173,7 +171,10 @@ pub fn draw_coat_of_arms(
                 Pos2::new(cx, t + h * 0.36),
                 Pos2::new(l + w * 0.10, t + h * 0.62),
             ];
-            painter.add(egui::Shape::closed_line(chev, Stroke::new(w * 0.10, secondary)));
+            painter.add(egui::Shape::closed_line(
+                chev,
+                Stroke::new(w * 0.10, secondary),
+            ));
         }
     }
 
@@ -210,7 +211,11 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
     match kind {
         PlayerIconKind::Treasury => {
             // Монета с ромбом внутри.
-            painter.circle_filled(c, r * 0.92, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 45));
+            painter.circle_filled(
+                c,
+                r * 0.92,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 45),
+            );
             painter.circle_stroke(c, r * 0.92, stroke);
             let inner_r = r * 0.42;
             let pts = vec![
@@ -226,7 +231,11 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
             let c1 = Pos2::new(c.x - r * 0.30, c.y - r * 0.32);
             let c2 = Pos2::new(c.x + r * 0.32, c.y - r * 0.22);
             painter.circle_filled(c1, r * 0.28, color);
-            painter.circle_filled(c2, r * 0.23, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 190));
+            painter.circle_filled(
+                c2,
+                r * 0.23,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 190),
+            );
             let body1 = Rect::from_min_max(
                 Pos2::new(c.x - r * 0.72, c.y + r * 0.05),
                 Pos2::new(c.x + r * 0.12, c.y + r * 0.75),
@@ -235,13 +244,20 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
                 Pos2::new(c.x - r * 0.05, c.y + r * 0.12),
                 Pos2::new(c.x + r * 0.72, c.y + r * 0.75),
             );
-            painter.rect_filled(body2, CornerRadius::same(3), Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 180));
+            painter.rect_filled(
+                body2,
+                CornerRadius::same(3),
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 180),
+            );
             painter.rect_filled(body1, CornerRadius::same(3), color);
         }
         PlayerIconKind::GoodGrain => {
             // Колос пшеницы.
             painter.line_segment(
-                [Pos2::new(c.x - r * 0.45, c.y + r * 0.75), Pos2::new(c.x + r * 0.45, c.y - r * 0.75)],
+                [
+                    Pos2::new(c.x - r * 0.45, c.y + r * 0.75),
+                    Pos2::new(c.x + r * 0.45, c.y - r * 0.75),
+                ],
                 stroke,
             );
             for i in -1..=2 {
@@ -266,7 +282,10 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
                 stroke,
             ));
             painter.line_segment(
-                [Pos2::new(c.x - r * 0.70, c.y - r * 0.15), Pos2::new(c.x + r * 0.70, c.y - r * 0.15)],
+                [
+                    Pos2::new(c.x - r * 0.70, c.y - r * 0.15),
+                    Pos2::new(c.x + r * 0.70, c.y - r * 0.15),
+                ],
                 stroke,
             );
         }
@@ -283,26 +302,78 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
         PlayerIconKind::GoodCrate => {
             // Ящик с перевязью.
             let box_rect = Rect::from_center_size(c, Vec2::splat(r * 1.45));
-            painter.rect_filled(box_rect, CornerRadius::same(1), Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 45));
-            painter.rect_stroke(box_rect, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            painter.rect_filled(
+                box_rect,
+                CornerRadius::same(1),
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 45),
+            );
+            painter.rect_stroke(
+                box_rect,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
             painter.line_segment([box_rect.left_top(), box_rect.right_bottom()], stroke);
         }
         PlayerIconKind::BalanceScale => {
             // Весы.
-            painter.line_segment([Pos2::new(c.x, c.y - r * 0.8), Pos2::new(c.x, c.y + r * 0.75)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.5, c.y + r * 0.75), Pos2::new(c.x + r * 0.5, c.y + r * 0.75)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.85, c.y - r * 0.45), Pos2::new(c.x + r * 0.85, c.y - r * 0.45)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y - r * 0.8),
+                    Pos2::new(c.x, c.y + r * 0.75),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.5, c.y + r * 0.75),
+                    Pos2::new(c.x + r * 0.5, c.y + r * 0.75),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.85, c.y - r * 0.45),
+                    Pos2::new(c.x + r * 0.85, c.y - r * 0.45),
+                ],
+                stroke,
+            );
             painter.circle_stroke(Pos2::new(c.x - r * 0.68, c.y + r * 0.15), r * 0.25, stroke);
             painter.circle_stroke(Pos2::new(c.x + r * 0.68, c.y + r * 0.15), r * 0.25, stroke);
         }
         PlayerIconKind::ScrollSeal => {
             // Свиток с печатью.
             let body = Rect::from_center_size(c, Vec2::new(r * 1.35, r * 1.55));
-            painter.rect_filled(body, CornerRadius::same(2), Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 35));
-            painter.rect_stroke(body, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
-            painter.line_segment([Pos2::new(c.x - r * 0.40, c.y - r * 0.35), Pos2::new(c.x + r * 0.40, c.y - r * 0.35)], stroke);
-            painter.line_segment([Pos2::new(c.x - r * 0.40, c.y), Pos2::new(c.x + r * 0.30, c.y)], stroke);
-            painter.circle_filled(Pos2::new(c.x + r * 0.35, c.y + r * 0.45), r * 0.26, palette::RUBY);
+            painter.rect_filled(
+                body,
+                CornerRadius::same(2),
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 35),
+            );
+            painter.rect_stroke(
+                body,
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.40, c.y - r * 0.35),
+                    Pos2::new(c.x + r * 0.40, c.y - r * 0.35),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.40, c.y),
+                    Pos2::new(c.x + r * 0.30, c.y),
+                ],
+                stroke,
+            );
+            painter.circle_filled(
+                Pos2::new(c.x + r * 0.35, c.y + r * 0.45),
+                r * 0.26,
+                palette::RUBY,
+            );
         }
         PlayerIconKind::HammerTower => {
             // Башня с зубцами.
@@ -310,10 +381,17 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
                 Pos2::new(c.x - r * 0.55, c.y - r * 0.35),
                 Pos2::new(c.x + r * 0.55, c.y + r * 0.80),
             );
-            painter.rect_filled(tower, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 55));
+            painter.rect_filled(
+                tower,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 55),
+            );
             painter.rect_stroke(tower, CornerRadius::ZERO, stroke, egui::StrokeKind::Inside);
             for dx in [-0.45, 0.0, 0.45] {
-                let merlon = Rect::from_center_size(Pos2::new(c.x + r * dx, c.y - r * 0.55), Vec2::new(r * 0.28, r * 0.32));
+                let merlon = Rect::from_center_size(
+                    Pos2::new(c.x + r * dx, c.y - r * 0.55),
+                    Vec2::new(r * 0.28, r * 0.32),
+                );
                 painter.rect_filled(merlon, CornerRadius::ZERO, color);
             }
         }
@@ -330,7 +408,10 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
             ];
             painter.add(egui::Shape::closed_line(pts, stroke));
             painter.line_segment(
-                [Pos2::new(c.x - r * 0.85, c.y + r * 0.72), Pos2::new(c.x + r * 0.85, c.y + r * 0.72)],
+                [
+                    Pos2::new(c.x - r * 0.85, c.y + r * 0.72),
+                    Pos2::new(c.x + r * 0.85, c.y + r * 0.72),
+                ],
                 stroke,
             );
         }
@@ -347,7 +428,13 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
         }
         PlayerIconKind::AlertShield => {
             // Восклицательный знак в ромбе.
-            painter.line_segment([Pos2::new(c.x, c.y - r * 0.50), Pos2::new(c.x, c.y + r * 0.15)], Stroke::new(r * 0.28, color));
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y - r * 0.50),
+                    Pos2::new(c.x, c.y + r * 0.15),
+                ],
+                Stroke::new(r * 0.28, color),
+            );
             painter.circle_filled(Pos2::new(c.x, c.y + r * 0.48), r * 0.16, color);
         }
         PlayerIconKind::Sun => {
@@ -361,11 +448,21 @@ pub fn draw_icon(painter: &egui::Painter, rect: Rect, kind: PlayerIconKind, colo
         }
         PlayerIconKind::Moon => {
             painter.circle_filled(c, r * 0.68, color);
-            painter.circle_filled(c + Vec2::new(r * 0.30, -r * 0.20), r * 0.58, palette::SLATE_DEEP);
+            painter.circle_filled(
+                c + Vec2::new(r * 0.30, -r * 0.20),
+                r * 0.58,
+                palette::SLATE_DEEP,
+            );
         }
         PlayerIconKind::Pause => {
-            let b1 = Rect::from_center_size(Pos2::new(c.x - r * 0.30, c.y), Vec2::new(r * 0.32, r * 1.1));
-            let b2 = Rect::from_center_size(Pos2::new(c.x + r * 0.30, c.y), Vec2::new(r * 0.32, r * 1.1));
+            let b1 = Rect::from_center_size(
+                Pos2::new(c.x - r * 0.30, c.y),
+                Vec2::new(r * 0.32, r * 1.1),
+            );
+            let b2 = Rect::from_center_size(
+                Pos2::new(c.x + r * 0.30, c.y),
+                Vec2::new(r * 0.32, r * 1.1),
+            );
             painter.rect_filled(b1, CornerRadius::same(1), color);
             painter.rect_filled(b2, CornerRadius::same(1), color);
         }
@@ -434,7 +531,13 @@ pub fn draw_close_x(painter: &egui::Painter, rect: Rect, color: Color32) {
 }
 
 /// Векторная стрелка вверх `▲` или вниз `▼`.
-pub fn draw_trend_arrow(painter: &egui::Painter, center: Pos2, size: f32, up: bool, color: Color32) {
+pub fn draw_trend_arrow(
+    painter: &egui::Painter,
+    center: Pos2,
+    size: f32,
+    up: bool,
+    color: Color32,
+) {
     let h = size * 0.5;
     let pts = if up {
         vec![
@@ -518,9 +621,5 @@ pub fn draw_biome_banner(painter: &egui::Painter, rect: Rect, terrain: &str) {
         ],
     };
     painter.add(egui::Shape::convex_polygon(pts, silhouette, Stroke::NONE));
-    painter.rect_filled(
-        rect,
-        CornerRadius::ZERO,
-        Color32::from_black_alpha(65),
-    );
+    painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(65));
 }

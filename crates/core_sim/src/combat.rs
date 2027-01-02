@@ -176,11 +176,13 @@ impl WorldState {
                 a_mut.retreating_to = Some(p);
             }
         } else {
-            self.core.signal_queue.push(crate::sdk::GameSignal::ArmyDisbanded {
-                army_id: loser,
-                owner,
-                home_prov: loc,
-            });
+            self.core
+                .signal_queue
+                .push(crate::sdk::GameSignal::ArmyDisbanded {
+                    army_id: loser,
+                    owner,
+                    home_prov: loc,
+                });
             self.core.military.armies.remove(&loser);
         }
     }
@@ -230,10 +232,9 @@ impl WorldState {
                 }
                 let a_owner = a.owner;
                 if let Some(&enemy) = group[i + 1..].iter().find(|other| {
-                    self.core.military
-                        .armies
-                        .get(other)
-                        .is_some_and(|b| b.in_combat.is_none() && self.core.military.at_war(a_owner, b.owner))
+                    self.core.military.armies.get(other).is_some_and(|b| {
+                        b.in_combat.is_none() && self.core.military.at_war(a_owner, b.owner)
+                    })
                 }) {
                     let cid = CombatId(self.core.military.next_combat);
                     let Some(next) = self.core.military.next_combat.checked_add(1) else {
@@ -263,7 +264,14 @@ impl WorldState {
         }
 
         // 3. Ежедневный расчёт активных боёв.
-        for cid in self.core.military.combats.keys().copied().collect::<Vec<_>>() {
+        for cid in self
+            .core
+            .military
+            .combats
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+        {
             let Some(fight) = self.core.military.combats.get(&cid).cloned() else {
                 continue;
             };
@@ -278,7 +286,8 @@ impl WorldState {
             };
 
             let phase = fight.phase;
-            let base_seed = self.core.military.combat_seed ^ self.core.day ^ (u64::from(cid.0) << 32);
+            let base_seed =
+                self.core.military.combat_seed ^ self.core.day ^ (u64::from(cid.0) << 32);
             let roll0 = splitmix64(base_seed);
             let roll1 = splitmix64(base_seed ^ 0xA5A5_5A5A_1234_5678);
 
@@ -303,11 +312,13 @@ impl WorldState {
             }
 
             let broken = [
-                self.core.military
+                self.core
+                    .military
                     .armies
                     .get(&ids[0])
                     .is_none_or(|a| !self.form(a).has_active_front()),
-                self.core.military
+                self.core
+                    .military
                     .armies
                     .get(&ids[1])
                     .is_none_or(|a| !self.form(a).has_active_front()),
@@ -321,11 +332,13 @@ impl WorldState {
                     self.core.military.armies.get(&ids[winner_idx]),
                     self.core.military.armies.get(&ids[loser_idx]),
                 ) {
-                    self.core.signal_queue.push(crate::sdk::GameSignal::BattleFinished {
-                        prov: fight.province_id,
-                        winner: winner.owner,
-                        loser: loser.owner,
-                    });
+                    self.core
+                        .signal_queue
+                        .push(crate::sdk::GameSignal::BattleFinished {
+                            prov: fight.province_id,
+                            winner: winner.owner,
+                            loser: loser.owner,
+                        });
                 }
                 for j in 0..2 {
                     if broken[j] {
@@ -351,7 +364,14 @@ impl WorldState {
         if self.core.military.armies.is_empty() {
             return;
         }
-        for id in self.core.military.armies.keys().copied().collect::<Vec<_>>() {
+        for id in self
+            .core
+            .military
+            .armies
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+        {
             let Some(a) = self.core.military.armies.get(&id) else {
                 continue;
             };
@@ -373,22 +393,27 @@ impl WorldState {
                 .map(|u| i128::from(u.siege_power.raw().max(0)))
                 .sum::<i128>();
 
-            let new_occupier = (self.core.owners.get(p as usize) != Some(&owner.0)).then_some(owner);
+            let new_occupier =
+                (self.core.owners.get(p as usize) != Some(&owner.0)).then_some(owner);
             let prior_controller = self.controller(p);
             if let Some(f) = self.core.military.forts.get_mut(&p) {
                 if f.fort_level > 0 {
-                    let damage = (power / i128::from(f.fort_level)).min(i128::from(i64::MAX)) as i64;
-                    f.wall_integrity = Fixed64(f.wall_integrity.raw().saturating_sub(damage).max(0));
+                    let damage =
+                        (power / i128::from(f.fort_level)).min(i128::from(i64::MAX)) as i64;
+                    f.wall_integrity =
+                        Fixed64(f.wall_integrity.raw().saturating_sub(damage).max(0));
                     f.fort_supply = Fixed64(f.fort_supply.raw().saturating_sub(10_000).max(0));
                     if f.wall_integrity == Fixed64::ZERO || f.fort_supply == Fixed64::ZERO {
                         let from = prior_controller.unwrap_or(owner);
                         f.occupier = new_occupier;
                         if from != owner {
-                            self.core.signal_queue.push(crate::sdk::GameSignal::ProvinceCaptured {
-                                prov: p,
-                                by: owner,
-                                from,
-                            });
+                            self.core
+                                .signal_queue
+                                .push(crate::sdk::GameSignal::ProvinceCaptured {
+                                    prov: p,
+                                    by: owner,
+                                    from,
+                                });
                         }
                         self.core.military.invalidate();
                     }
@@ -399,11 +424,13 @@ impl WorldState {
                         let from = prior_controller.unwrap_or(owner);
                         f.occupier = new_occupier;
                         if from != owner {
-                            self.core.signal_queue.push(crate::sdk::GameSignal::ProvinceCaptured {
-                                prov: p,
-                                by: owner,
-                                from,
-                            });
+                            self.core
+                                .signal_queue
+                                .push(crate::sdk::GameSignal::ProvinceCaptured {
+                                    prov: p,
+                                    by: owner,
+                                    from,
+                                });
                         }
                     }
                     self.core.military.invalidate();
@@ -421,11 +448,13 @@ impl WorldState {
                     },
                 );
                 if from != occ {
-                    self.core.signal_queue.push(crate::sdk::GameSignal::ProvinceCaptured {
-                        prov: p,
-                        by: occ,
-                        from,
-                    });
+                    self.core
+                        .signal_queue
+                        .push(crate::sdk::GameSignal::ProvinceCaptured {
+                            prov: p,
+                            by: occ,
+                            from,
+                        });
                 }
                 self.core.military.invalidate();
             }

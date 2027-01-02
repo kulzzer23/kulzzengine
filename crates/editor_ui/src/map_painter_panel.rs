@@ -368,6 +368,10 @@ pub fn draw_map_painter_section(
 fn draw_color_swatch(ui: &mut egui::Ui, color: egui::Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 2.0, color);
-    ui.painter()
-        .rect_stroke(rect, 2.0, egui::Stroke::new(1.0, egui::Color32::from_gray(45)), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(
+        rect,
+        2.0,
+        egui::Stroke::new(1.0, egui::Color32::from_gray(45)),
+        egui::StrokeKind::Inside,
+    );
 }

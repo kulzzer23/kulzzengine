@@ -139,7 +139,10 @@ impl ProjectManifest {
                     Some(path.to_path_buf()),
                     line,
                     col,
-                    Some("Check TOML syntax and required sections [project], [simulation]".to_string()),
+                    Some(
+                        "Check TOML syntax and required sections [project], [simulation]"
+                            .to_string(),
+                    ),
                 );
                 return None;
             }
@@ -152,10 +155,18 @@ impl ProjectManifest {
     fn validate(&self, path: &Path, report: &mut DiagnosticReport) {
         let p = Some(path.to_path_buf());
         if self.project.id.trim().is_empty() {
-            report.push_error("PROJECT_ID_EMPTY", "project.id must not be empty", p.clone());
+            report.push_error(
+                "PROJECT_ID_EMPTY",
+                "project.id must not be empty",
+                p.clone(),
+            );
         }
         if self.project.name.trim().is_empty() {
-            report.push_error("PROJECT_NAME_EMPTY", "project.name must not be empty", p.clone());
+            report.push_error(
+                "PROJECT_NAME_EMPTY",
+                "project.name must not be empty",
+                p.clone(),
+            );
         }
         if self.project.version.trim().is_empty() {
             report.push_error(
@@ -173,7 +184,12 @@ impl ProjectManifest {
         }
 
         validate_rel_path(&self.paths.base_game, "paths.base_game", p.clone(), report);
-        validate_rel_path(&self.paths.raw_assets, "paths.raw_assets", p.clone(), report);
+        validate_rel_path(
+            &self.paths.raw_assets,
+            "paths.raw_assets",
+            p.clone(),
+            report,
+        );
         validate_rel_path(&self.paths.mods_dir, "paths.mods_dir", p.clone(), report);
         validate_rel_path(
             &self.simulation.entry_map,
@@ -243,7 +259,11 @@ impl ModManifest {
             report.push_error("MOD_NAME_EMPTY", "mod.name must not be empty", p.clone());
         }
         if manifest.version.trim().is_empty() {
-            report.push_error("MOD_VERSION_EMPTY", "mod.version must not be empty", p.clone());
+            report.push_error(
+                "MOD_VERSION_EMPTY",
+                "mod.version must not be empty",
+                p.clone(),
+            );
         }
         for rp in &manifest.replace_path {
             validate_rel_path(rp, "replace_path", p.clone(), report);
@@ -253,12 +273,7 @@ impl ModManifest {
     }
 }
 
-fn validate_rel_path(
-    raw: &str,
-    field: &str,
-    path: Option<PathBuf>,
-    report: &mut DiagnosticReport,
-) {
+fn validate_rel_path(raw: &str, field: &str, path: Option<PathBuf>, report: &mut DiagnosticReport) {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         report.push_error(

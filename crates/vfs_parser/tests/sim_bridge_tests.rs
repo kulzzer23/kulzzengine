@@ -1,9 +1,9 @@
 use core_sim::{CsrGraph, Fixed64, WorldState};
-use std::path::PathBuf;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use vfs_parser::{
-    DiagnosticReport, VfsRoot, build_sim_rules,     compile_catalog_from_vfs, compile_catalog_from_vfs_with_overlay,
-    configure_world_from_catalog, load_map_from_vfs,
+    DiagnosticReport, VfsRoot, build_sim_rules, compile_catalog_from_vfs,
+    compile_catalog_from_vfs_with_overlay, configure_world_from_catalog, load_map_from_vfs,
 };
 
 fn workspace_root() -> PathBuf {
@@ -102,8 +102,14 @@ fn war_exhaustion_module_config_is_loaded_and_applied() {
     let vfs = VfsRoot::from_project_dir(&workspace_root(), &[], &mut report)
         .expect("workspace VFS should mount");
     let catalog = compile_catalog_from_vfs(&vfs, None, &mut report);
-    assert!(!report.has_errors(), "unexpected errors: {:?}", report.items);
-    let config = catalog.module_configs.iter()
+    assert!(
+        !report.has_errors(),
+        "unexpected errors: {:?}",
+        report.items
+    );
+    let config = catalog
+        .module_configs
+        .iter()
         .find(|config| config.slug == "war_exhaustion")
         .expect("war_exhaustion module config");
     assert_eq!(config.values.len(), 7);
@@ -113,21 +119,35 @@ fn war_exhaustion_module_config_is_loaded_and_applied() {
     let rules = build_sim_rules(&catalog, &mut report);
     let graph = CsrGraph::from_edges(
         map.definitions.len(),
-        &map.adjacency_edges.iter()
+        &map.adjacency_edges
+            .iter()
             .map(|edge| (edge.a, edge.b, Fixed64::from_raw(edge.cost_raw), edge.flags))
             .collect::<Vec<_>>(),
     );
     let owners = map.definitions.iter().map(|def| def.owner_id).collect();
-    let taxes = map.definitions.iter().map(|def| Fixed64::from_raw(def.base_tax)).collect();
+    let taxes = map
+        .definitions
+        .iter()
+        .map(|def| Fixed64::from_raw(def.base_tax))
+        .collect();
     let mut world = WorldState::from_map_data(map.definitions.len(), 6, owners, taxes, graph, 42);
     configure_world_from_catalog(&mut world, &map, &catalog, rules).unwrap();
     let read = core_sim::sdk::WorldRead::from_core(&world.core);
-    let panels = world.modules.export_all_panels(core_sim::CountryId(1), &read);
-    let panel = panels.iter().find(|panel| panel.slug == "war_exhaustion").expect("panel");
-    let button_cost = panel.items.iter().find_map(|item| match item {
-        core_sim::sdk::UiModuleItem::Button { cost_text, .. } => Some(cost_text.as_str()),
-        _ => None,
-    }).unwrap_or("");
+    let panels = world
+        .modules
+        .export_all_panels(core_sim::CountryId(1), &read);
+    let panel = panels
+        .iter()
+        .find(|panel| panel.slug == "war_exhaustion")
+        .expect("panel");
+    let button_cost = panel
+        .items
+        .iter()
+        .find_map(|item| match item {
+            core_sim::sdk::UiModuleItem::Button { cost_text, .. } => Some(cost_text.as_str()),
+            _ => None,
+        })
+        .unwrap_or("");
     assert!(button_cost.contains("25"));
 }
 
@@ -143,8 +163,11 @@ fn invalid_module_config_reports_without_panic() {
     );
     let catalog = compile_catalog_from_vfs_with_overlay(&vfs, None, &overlay, &mut report);
     assert!(!catalog.module_configs.is_empty());
-    assert!(report.items.iter().any(|diagnostic|
-        diagnostic.code == "MODULE_FIELD_RANGE"
-        || diagnostic.code == "MODULE_UNKNOWN_FIELD"
-    ));
+    assert!(
+        report
+            .items
+            .iter()
+            .any(|diagnostic| diagnostic.code == "MODULE_FIELD_RANGE"
+                || diagnostic.code == "MODULE_UNKNOWN_FIELD")
+    );
 }

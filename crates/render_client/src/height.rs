@@ -32,13 +32,7 @@ pub fn sea_level_y(sea_level: u16) -> f32 {
 
 /// Билинейная выборка сырой высоты `0..=65535` (в центре пикселя `(x + 0.5, z + 0.5)`).
 #[inline]
-pub fn sample_raw_height_bilinear(
-    heights: &[u16],
-    width: u32,
-    height: u32,
-    x: f32,
-    z: f32,
-) -> f32 {
+pub fn sample_raw_height_bilinear(heights: &[u16], width: u32, height: u32, x: f32, z: f32) -> f32 {
     if width == 0 || height == 0 || heights.is_empty() {
         return 0.0;
     }
@@ -103,12 +97,7 @@ pub fn sample_world_normal(
 /// Клиентское сглаживание `heightmap` (не трогает PNG на диске и `simulation_checksum`).
 /// Убирает 1-пиксельную вертикальную ступеньку у `sea_level`, превращая рваный обрыв берега
 /// в плавный естественный склон/отмель. На высоких пиках сглаживание минимально.
-pub fn smooth_heights_for_render(
-    raw: &[u16],
-    width: u32,
-    height: u32,
-    sea_level: u16,
-) -> Vec<u16> {
+pub fn smooth_heights_for_render(raw: &[u16], width: u32, height: u32, sea_level: u16) -> Vec<u16> {
     let w = width as usize;
     let h = height as usize;
     if w < 3 || h < 3 || raw.len() != w * h {

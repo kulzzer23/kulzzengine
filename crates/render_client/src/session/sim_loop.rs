@@ -25,11 +25,15 @@ impl super::EngineSession {
             if let Some(army) = self.world.military.armies.get(&id)
                 && !army.path.is_empty()
             {
-                let target = (army.move_progress.raw() as f32
-                    / core_sim::Fixed64::SCALE as f32)
+                let target = (army.move_progress.raw() as f32 / core_sim::Fixed64::SCALE as f32)
                     .clamp(0.0, 1.0);
-                let current = self.army_render_progress.get(&id).copied().unwrap_or(target);
-                self.army_render_progress.insert(id, current + (target - current) * blend);
+                let current = self
+                    .army_render_progress
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(target);
+                self.army_render_progress
+                    .insert(id, current + (target - current) * blend);
             } else {
                 self.army_render_progress.remove(&id);
             }
@@ -37,12 +41,20 @@ impl super::EngineSession {
     }
 
     pub fn army_render_progress(&self, id: core_sim::ArmyId) -> f32 {
-        self.army_render_progress.get(&id).copied().unwrap_or_else(|| {
-            self.world.military.armies.get(&id)
-                .map(|army| (army.move_progress.raw() as f32
-                    / core_sim::Fixed64::SCALE as f32).clamp(0.0, 1.0))
-                .unwrap_or(0.0)
-        })
+        self.army_render_progress
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| {
+                self.world
+                    .military
+                    .armies
+                    .get(&id)
+                    .map(|army| {
+                        (army.move_progress.raw() as f32 / core_sim::Fixed64::SCALE as f32)
+                            .clamp(0.0, 1.0)
+                    })
+                    .unwrap_or(0.0)
+            })
     }
 
     pub(super) fn advance_simulation(&mut self, dt: Duration) {

@@ -92,7 +92,7 @@ impl super::EngineSession {
                 pops: Vec::new(),
                 buildings: Vec::new(),
                 has_stalled,
-                fort: None,
+                fort: self.snapshot_fort(idx),
                 center_x: cx,
                 center_z: cz,
             });
@@ -293,14 +293,69 @@ impl super::EngineSession {
                 name_ru: u.name_ru.clone(),
                 category: u.category.clone(),
                 cost_raw: u.cost_treasury.raw(),
+                monthly_upkeep_raw: self
+                    .world
+                    .rules
+                    .unit_type_rule(core_sim::UnitTypeId(i as u16))
+                    .map(|rule| rule.monthly_upkeep.raw())
+                    .unwrap_or(0),
+                max_manpower: self
+                    .world
+                    .rules
+                    .unit_type_rule(core_sim::UnitTypeId(i as u16))
+                    .map(|rule| rule.max_manpower.raw() / Fixed64::SCALE)
+                    .unwrap_or(0),
+                attack_raw: self
+                    .world
+                    .rules
+                    .unit_type_rule(core_sim::UnitTypeId(i as u16))
+                    .map(|rule| rule.attack.raw())
+                    .unwrap_or(0),
+                defense_raw: self
+                    .world
+                    .rules
+                    .unit_type_rule(core_sim::UnitTypeId(i as u16))
+                    .map(|rule| rule.defense.raw())
+                    .unwrap_or(0),
+                max_morale_raw: self
+                    .world
+                    .rules
+                    .unit_type_rule(core_sim::UnitTypeId(i as u16))
+                    .map(|rule| rule.max_morale.raw())
+                    .unwrap_or(0),
+                speed_raw: self
+                    .world
+                    .rules
+                    .unit_type_rule(core_sim::UnitTypeId(i as u16))
+                    .map(|rule| rule.speed.raw())
+                    .unwrap_or(0),
+                siege_power_raw: self
+                    .world
+                    .rules
+                    .unit_type_rule(core_sim::UnitTypeId(i as u16))
+                    .map(|rule| rule.siege_power.raw())
+                    .unwrap_or(0),
+                valid: self
+                    .world
+                    .rules
+                    .unit_type_rule(core_sim::UnitTypeId(i as u16))
+                    .is_some_and(|rule| {
+                        rule.cost_treasury >= Fixed64::ZERO
+                            && rule.monthly_upkeep >= Fixed64::ZERO
+                            && rule.max_manpower > Fixed64::ZERO
+                            && rule.max_morale > Fixed64::ZERO
+                            && rule.speed > Fixed64::ZERO
+                    }),
             })
             .collect();
 
-        let (active_wars, armies, combats) = self.snapshot_military(cid_u16);
-        let armies = game_ui::group_armies_for_overlay(armies);
+        let (active_wars, all_armies, combats) = self.snapshot_military(cid_u16);
+        let armies = game_ui::group_armies_for_overlay(all_armies.clone());
         let module_read = core_sim::sdk::WorldRead::from_core(&self.world.core);
-        let module_panels =
-            self.world.modules.export_all_panels(core_sim::CountryId(cid_u16), &module_read);
+        let module_panels = self
+            .world
+            .modules
+            .export_all_panels(core_sim::CountryId(cid_u16), &module_read);
 
         game_ui::UiSnapshot {
             revision,
@@ -344,6 +399,7 @@ impl super::EngineSession {
             capital_pos,
             unit_types,
             active_wars,
+            all_armies,
             armies,
             combats,
             selected_army_id: self.selected_army,
@@ -351,6 +407,26 @@ impl super::EngineSession {
             module_panels,
         }
     }
+
+    fn snapshot_fort(&self, province_id: usize) -> Option<game_ui::UiProvinceFort> {
+        let fort = self.world.military.forts.get(&(province_id as u32))?;
+        let occupier_id = fort.occupier.map(|country| country.0);
+        let occupier_name = occupier_id.map(|id| {
+            self.catalog
+                .country_by_owner_id(id)
+                .map(|country| country.name_ru.clone())
+                .unwrap_or_else(|| format!("Держава #{id}"))
+        });
+        Some(game_ui::UiProvinceFort {
+            fort_level: fort.fort_level,
+            wall_integrity_raw: fort.wall_integrity.raw(),
+            fort_supply_raw: fort.fort_supply.raw(),
+            garrison_raw: fort.garrison.raw(),
+            occupier_id,
+            occupier_name,
+        })
+    }
+
     fn build_selected_province(&self, pid: u16) -> Option<game_ui::UiProvince> {
         let idx = self.map.index_of_id(pid)?;
         let def = self.map.definitions.get(idx)?;
@@ -497,22 +573,7 @@ impl super::EngineSession {
             pops,
             buildings,
             has_stalled: false,
-            fort: self.world.military.forts.get(&(idx as u32)).map(|f| {
-                let occ_id = f.occupier.map(|c| c.0);
-                let occ_name = occ_id.map(|oid| {
-                    self.catalog
-                        .country_by_owner_id(oid)
-                        .map(|c| c.name_ru.clone())
-                        .unwrap_or_else(|| format!("Держава #{oid}"))
-                });
-                game_ui::UiProvinceFort {
-                    fort_level: f.fort_level,
-                    wall_integrity_raw: f.wall_integrity.raw(),
-                    fort_supply_raw: f.fort_supply.raw(),
-                    occupier_id: occ_id,
-                    occupier_name: occ_name,
-                }
-            }),
+            fort: self.snapshot_fort(idx),
             center_x: cx,
             center_z: cz,
         })

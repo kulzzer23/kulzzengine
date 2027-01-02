@@ -21,7 +21,10 @@ pub enum TooltipTarget {
     Good(usize),
     Gauge(usize),
     Pool(usize),
-    CouncilSeat { council: usize, seat: usize },
+    CouncilSeat {
+        council: usize,
+        seat: usize,
+    },
     Situation(usize),
     /// Подсказка по варианту события: индекс варианта в `UiPendingEvent::options`.
     PendingEvent(usize),

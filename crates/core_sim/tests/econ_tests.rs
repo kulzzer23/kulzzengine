@@ -19,8 +19,12 @@ fn largest_remainder_classic_100_by_3() {
 fn largest_remainder_tie_breaking_and_edge_cases() {
     // Ничья: 3 сырых единицы на [1, 1] -> [2, 1] (меньший индекс получает остаток)
     let mut out = Vec::new();
-    allocate_largest_remainder(Fixed64::from_raw(3), &[Fixed64::ONE, Fixed64::ONE], &mut out)
-        .unwrap();
+    allocate_largest_remainder(
+        Fixed64::from_raw(3),
+        &[Fixed64::ONE, Fixed64::ONE],
+        &mut out,
+    )
+    .unwrap();
     assert_eq!(out[0].raw(), 2);
     assert_eq!(out[1].raw(), 1);
 
@@ -83,7 +87,12 @@ fn ledger_transactions_and_atomicity() {
     let mut ledger = EconLedger::from_treasuries(&treasuries);
 
     ledger
-        .apply_source(&mut treasuries, 0, Fixed64::from_int(25), ReasonCode::TaxIncome)
+        .apply_source(
+            &mut treasuries,
+            0,
+            Fixed64::from_int(25),
+            ReasonCode::TaxIncome,
+        )
         .unwrap();
     ledger
         .apply_transfer(
@@ -120,7 +129,12 @@ fn ledger_transactions_and_atomicity() {
 
     // Атомарный отказ при отрицательной сумме и неверном индексе
     assert_eq!(
-        ledger.apply_source(&mut treasuries, 0, Fixed64::from_raw(-1), ReasonCode::Subsidy),
+        ledger.apply_source(
+            &mut treasuries,
+            0,
+            Fixed64::from_raw(-1),
+            ReasonCode::Subsidy
+        ),
         Err(EconError::NegativeAmount)
     );
     assert_eq!(
@@ -149,7 +163,11 @@ fn world_360_days_12_months_conservation_and_save_reload() {
         world.step_day();
     }
     assert!(world.ledger.last_mismatch.is_none());
-    let total_treasury: i128 = world.country_treasuries.iter().map(|t| t.raw() as i128).sum();
+    let total_treasury: i128 = world
+        .country_treasuries
+        .iter()
+        .map(|t| t.raw() as i128)
+        .sum();
     assert!(total_treasury > 0);
     assert_eq!(world.ledger.period_start_total, total_treasury);
 

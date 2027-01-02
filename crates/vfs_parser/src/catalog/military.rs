@@ -47,7 +47,12 @@ pub(super) fn parse_unit_decl(
     physical_path: Option<&Path>,
     report: &mut DiagnosticReport,
 ) -> Option<UnitDef> {
-    let Some(id) = decl.id.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+    let Some(id) = decl
+        .id
+        .as_ref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
         report.push_error_at(
             "DSL_MISSING_ID",
             format!("unit без идентификатора ({})", rel_path),
@@ -63,7 +68,10 @@ pub(super) fn parse_unit_decl(
     if !matches!(category.as_str(), "frontline" | "flank" | "support") {
         report.push_error_at(
             "DSL_INVALID_VALUE",
-            format!("unit '{}': неизвестная category '{}' (ожидается frontline|flank|support)", id, category),
+            format!(
+                "unit '{}': неизвестная category '{}' (ожидается frontline|flank|support)",
+                id, category
+            ),
             physical_path.map(|p| p.to_path_buf()),
             Some(decl.span.line),
             Some(decl.span.column),
@@ -84,7 +92,10 @@ pub(super) fn parse_unit_decl(
     if max_manpower <= Fixed64::ZERO || max_morale <= Fixed64::ZERO || speed <= Fixed64::ZERO {
         report.push_error_at(
             "DSL_INVALID_VALUE",
-            format!("unit '{}': max_manpower, max_morale и speed должны быть > 0", id),
+            format!(
+                "unit '{}': max_manpower, max_morale и speed должны быть > 0",
+                id
+            ),
             physical_path.map(|p| p.to_path_buf()),
             Some(decl.span.line),
             Some(decl.span.column),
@@ -119,7 +130,12 @@ pub(super) fn parse_tactic_decl(
     physical_path: Option<&Path>,
     report: &mut DiagnosticReport,
 ) -> Option<TacticDef> {
-    let Some(id) = decl.id.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+    let Some(id) = decl
+        .id
+        .as_ref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
         report.push_error_at(
             "DSL_MISSING_ID",
             format!("tactic без идентификатора ({})", rel_path),
@@ -135,7 +151,10 @@ pub(super) fn parse_tactic_decl(
     if !matches!(phase.as_str(), "skirmish" | "shock" | "pursuit") {
         report.push_error_at(
             "DSL_INVALID_VALUE",
-            format!("tactic '{}': неизвестная phase '{}' (ожидается skirmish|shock|pursuit)", id, phase),
+            format!(
+                "tactic '{}': неизвестная phase '{}' (ожидается skirmish|shock|pursuit)",
+                id, phase
+            ),
             physical_path.map(|p| p.to_path_buf()),
             Some(decl.span.line),
             Some(decl.span.column),
@@ -166,7 +185,12 @@ pub(super) fn parse_fort_decl(
     physical_path: Option<&Path>,
     report: &mut DiagnosticReport,
 ) -> Option<FortDef> {
-    let Some(id) = decl.id.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+    let Some(id) = decl
+        .id
+        .as_ref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
         report.push_error_at(
             "DSL_MISSING_ID",
             format!("fort без идентификатора ({})", rel_path),
@@ -179,7 +203,9 @@ pub(super) fn parse_fort_decl(
     };
     let owner_tag = get_string(&decl.fields, "owner");
     let province_id = get_int(&decl.fields, "province_id").and_then(|v| u16::try_from(v).ok());
-    let fort_level = get_int(&decl.fields, "fort_level").unwrap_or(1).clamp(1, 10) as u16;
+    let fort_level = get_int(&decl.fields, "fort_level")
+        .unwrap_or(1)
+        .clamp(1, 10) as u16;
     if owner_tag.is_none() && province_id.is_none() {
         report.push_error_at(
             "DSL_MISSING_FIELD",

@@ -141,7 +141,8 @@ impl WorldState {
     /// Текущий контроллер провинции: оккупант или законный владелец.
     #[inline]
     pub(crate) fn controller(&self, p: ProvinceId) -> Option<CountryId> {
-        self.core.military
+        self.core
+            .military
             .forts
             .get(&p)
             .and_then(|f| f.occupier)
@@ -154,7 +155,10 @@ impl WorldState {
     }
 
     /// Атомарная обработка военных и дипломатических команд.
-    pub(crate) fn military_command(&mut self, cmd: &Command) -> Result<CommandOutcome, CommandError> {
+    pub(crate) fn military_command(
+        &mut self,
+        cmd: &Command,
+    ) -> Result<CommandOutcome, CommandError> {
         use CommandError::*;
         match cmd {
             Command::DeclareWar { attacker, defender } => {
@@ -168,7 +172,9 @@ impl WorldState {
                     return Ok(CommandOutcome::NoOp);
                 }
                 self.core.military.invalidate();
-                self.core.signal_queue.push(crate::sdk::GameSignal::WarDeclared { a, b });
+                self.core
+                    .signal_queue
+                    .push(crate::sdk::GameSignal::WarDeclared { a, b });
             }
             Command::MakePeace { a, b } => {
                 let a = *a;
@@ -180,7 +186,9 @@ impl WorldState {
                 if !self.core.military.war_pairs.remove(&key) {
                     return Ok(CommandOutcome::NoOp);
                 }
-                self.core.signal_queue.push(crate::sdk::GameSignal::PeaceMade { a, b });
+                self.core
+                    .signal_queue
+                    .push(crate::sdk::GameSignal::PeaceMade { a, b });
 
                 // Правило оккупации при MakePeace: белый мир (status quo ante bellum) —
                 // снимается оккупация между сторонами мира; нулевые форты очищаются.
@@ -188,7 +196,8 @@ impl WorldState {
                 for (&p, f) in &mut self.core.military.forts {
                     if let Some(occ) = f.occupier
                         && self
-                            .core.owners
+                            .core
+                            .owners
                             .get(p as usize)
                             .is_some_and(|&owner| pair(CountryId(owner), occ) == key)
                     {
@@ -234,9 +243,7 @@ impl WorldState {
                             let pid = i as u32;
                             o == army.owner.0
                                 && !sea.contains(&pid)
-                                && forts
-                                    .get(&pid)
-                                    .is_none_or(|f| f.occupier.is_none())
+                                && forts.get(&pid).is_none_or(|f| f.occupier.is_none())
                         })
                     {
                         army.location = home as u32;
@@ -298,12 +305,18 @@ impl WorldState {
                     return Err(InvalidUnit);
                 }
                 let cost = Fixed64(i64::try_from(cost).map_err(|_| Overflow)?);
-                let next = self.core.military.next_army.checked_add(1).ok_or(Overflow)?;
+                let next = self
+                    .core
+                    .military
+                    .next_army
+                    .checked_add(1)
+                    .ok_or(Overflow)?;
                 if self.core.country_treasuries[country_id.0 as usize] < cost {
                     return Err(InsufficientFunds);
                 }
                 if cost.raw() > 0 {
-                    self.core.ledger
+                    self.core
+                        .ledger
                         .apply_sink(
                             &mut self.core.country_treasuries,
                             country_id.0 as usize,
@@ -341,7 +354,12 @@ impl WorldState {
                     if army.path.is_empty() && army.move_progress == Fixed64::ZERO {
                         return Ok(CommandOutcome::NoOp);
                     }
-                    let army_mut = self.core.military.armies.get_mut(army_id).ok_or(InvalidArmy)?;
+                    let army_mut = self
+                        .core
+                        .military
+                        .armies
+                        .get_mut(army_id)
+                        .ok_or(InvalidArmy)?;
                     army_mut.path.clear();
                     army_mut.move_progress = Fixed64::ZERO;
                     self.command_seq = self.command_seq.wrapping_add(1);
@@ -350,7 +368,12 @@ impl WorldState {
                 let path = self
                     .route(army.owner, army.location, army.entered_from, target)
                     .ok_or(NoRoute)?;
-                let army_mut = self.core.military.armies.get_mut(army_id).ok_or(InvalidArmy)?;
+                let army_mut = self
+                    .core
+                    .military
+                    .armies
+                    .get_mut(army_id)
+                    .ok_or(InvalidArmy)?;
                 army_mut.path = path;
                 army_mut.move_progress = Fixed64::ZERO;
             }
@@ -362,7 +385,12 @@ impl WorldState {
                 if army.path.is_empty() && army.move_progress == Fixed64::ZERO {
                     return Ok(CommandOutcome::NoOp);
                 }
-                let army_mut = self.core.military.armies.get_mut(army_id).ok_or(InvalidArmy)?;
+                let army_mut = self
+                    .core
+                    .military
+                    .armies
+                    .get_mut(army_id)
+                    .ok_or(InvalidArmy)?;
                 army_mut.path.clear();
                 army_mut.move_progress = Fixed64::ZERO;
             }
@@ -377,7 +405,14 @@ impl WorldState {
         if self.core.military.armies.is_empty() && self.core.military.combats.is_empty() {
             return;
         }
-        for id in self.core.military.armies.keys().copied().collect::<Vec<_>>() {
+        for id in self
+            .core
+            .military
+            .armies
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+        {
             let Some(army) = self.core.military.armies.get(&id) else {
                 continue;
             };

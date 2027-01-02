@@ -82,7 +82,10 @@ impl HotReloadWatcher {
             let mod_common = mod_root.join("common");
             if mod_common.is_dir() {
                 if let Err(err) = watcher.watch(&mod_common, RecursiveMode::Recursive) {
-                    tracing::warn!("Hot-reload watch skipped for {}: {err}", mod_common.display());
+                    tracing::warn!(
+                        "Hot-reload watch skipped for {}: {err}",
+                        mod_common.display()
+                    );
                 } else {
                     watch_roots.push((mod_root, mod_id.clone()));
                 }
@@ -121,16 +124,13 @@ impl HotReloadWatcher {
                 continue;
             }
             for path in event.paths {
-                let ext_ok = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| {
-                        e.eq_ignore_ascii_case("dsl")
-                            || e.eq_ignore_ascii_case("toml")
-                            || e.eq_ignore_ascii_case("png")
-                            || e.eq_ignore_ascii_case("gui")
-                            || e.eq_ignore_ascii_case("svg")
-                    });
+                let ext_ok = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    e.eq_ignore_ascii_case("dsl")
+                        || e.eq_ignore_ascii_case("toml")
+                        || e.eq_ignore_ascii_case("png")
+                        || e.eq_ignore_ascii_case("gui")
+                        || e.eq_ignore_ascii_case("svg")
+                });
                 if !ext_ok {
                     continue;
                 }

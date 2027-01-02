@@ -143,10 +143,7 @@ impl ActiveMechanics {
                         });
                     }
                     MechanicKindRule::Pool {
-                        min,
-                        max,
-                        initial,
-                        ..
+                        min, max, initial, ..
                     } => {
                         pools.push(PoolState {
                             country_id,
@@ -154,10 +151,7 @@ impl ActiveMechanics {
                             value: clamp_to_range(*initial, *min, *max),
                         });
                     }
-                    MechanicKindRule::Council {
-                        seats,
-                        ..
-                    } => {
+                    MechanicKindRule::Council { seats, .. } => {
                         for (seat_idx, seat) in seats.iter().enumerate() {
                             council_seats.push(CouncilSeatState {
                                 country_id,
@@ -231,8 +225,13 @@ impl ActiveMechanics {
         if good_idx >= self.good_count {
             return Fixed64::ZERO;
         }
-        let idx = country_id.saturating_mul(self.good_count).saturating_add(good_idx);
-        self.country_goods.get(idx).copied().unwrap_or(Fixed64::ZERO)
+        let idx = country_id
+            .saturating_mul(self.good_count)
+            .saturating_add(good_idx);
+        self.country_goods
+            .get(idx)
+            .copied()
+            .unwrap_or(Fixed64::ZERO)
     }
 
     /// Изменяемый доступ к ячейке запаса товара.
@@ -241,7 +240,9 @@ impl ActiveMechanics {
         if good_idx >= self.good_count {
             return None;
         }
-        let idx = country_id.checked_mul(self.good_count)?.checked_add(good_idx)?;
+        let idx = country_id
+            .checked_mul(self.good_count)?
+            .checked_add(good_idx)?;
         self.country_goods.get_mut(idx)
     }
 
@@ -341,8 +342,8 @@ impl ActiveMechanics {
     pub fn add_country_var(&mut self, country_id: u16, var_id: VarKeyId, delta: Fixed64) {
         let current = self.country_var_value(country_id, var_id);
         let next = Fixed64::from_raw(
-            (current.raw() as i128 + delta.raw() as i128)
-                .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+            (current.raw() as i128 + delta.raw() as i128).clamp(i64::MIN as i128, i64::MAX as i128)
+                as i64,
         );
         self.set_country_var(country_id, var_id, next);
     }
@@ -390,8 +391,8 @@ impl ActiveMechanics {
     pub fn add_province_var(&mut self, province_id: u32, var_id: VarKeyId, delta: Fixed64) {
         let current = self.province_var_value(province_id, var_id);
         let next = Fixed64::from_raw(
-            (current.raw() as i128 + delta.raw() as i128)
-                .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+            (current.raw() as i128 + delta.raw() as i128).clamp(i64::MIN as i128, i64::MAX as i128)
+                as i64,
         );
         self.set_province_var(province_id, var_id, next);
     }
@@ -400,9 +401,7 @@ impl ActiveMechanics {
     #[inline]
     pub fn pending_event_index(&self, country_id: u16, event_id: EventId) -> Option<usize> {
         self.pending_events
-            .binary_search_by_key(&(country_id, event_id), |p| {
-                (p.country_id, p.event_id)
-            })
+            .binary_search_by_key(&(country_id, event_id), |p| (p.country_id, p.event_id))
             .ok()
     }
 
@@ -445,10 +444,11 @@ impl ActiveMechanics {
         mechanic_id: MechanicId,
         action_idx: u16,
     ) -> i32 {
-        match self.cooldowns.binary_search_by_key(
-            &(country_id, mechanic_id, action_idx),
-            |c| (c.country_id, c.mechanic_id, c.action_idx),
-        ) {
+        match self
+            .cooldowns
+            .binary_search_by_key(&(country_id, mechanic_id, action_idx), |c| {
+                (c.country_id, c.mechanic_id, c.action_idx)
+            }) {
             Ok(idx) => self.cooldowns[idx].days_remaining,
             Err(_) => 0,
         }
@@ -465,10 +465,11 @@ impl ActiveMechanics {
         if days <= 0 {
             return;
         }
-        match self.cooldowns.binary_search_by_key(
-            &(country_id, mechanic_id, action_idx),
-            |c| (c.country_id, c.mechanic_id, c.action_idx),
-        ) {
+        match self
+            .cooldowns
+            .binary_search_by_key(&(country_id, mechanic_id, action_idx), |c| {
+                (c.country_id, c.mechanic_id, c.action_idx)
+            }) {
             Ok(idx) => {
                 self.cooldowns[idx].days_remaining = days;
             }
@@ -615,7 +616,8 @@ impl ActiveMechanics {
 
         // (e) Модификаторы от довольных типов Попов (`avg_happiness >= 0.7000`).
         let pop_type_count = rules.pop_types.len();
-        if pop_type_count > 0 && happy_pop_flags.len() >= country_count.saturating_mul(pop_type_count)
+        if pop_type_count > 0
+            && happy_pop_flags.len() >= country_count.saturating_mul(pop_type_count)
         {
             for (cid, bundle) in self
                 .country_modifiers

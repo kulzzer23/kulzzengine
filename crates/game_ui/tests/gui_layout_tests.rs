@@ -1,8 +1,8 @@
 use game_ui::{
     AttachmentAnchor, AttachmentSpec, AxisStretchMode, Edges, GameUiEngine, GuiDocumentSet,
-    UiAlert, UiAlertKind, UiAlertSeverity, UiCouncil, UiCouncilSeat, UiDecree, UiDrawerTab,
-    PrimitiveKind, UiEffectLine, UiGood, UiPendingEvent, UiPendingOption, UiPool, UiProvince,
-    UiRect, UiScale, UiSituation, UiSituationPhase, UiSnapshot, compute_attachment_rect,
+    PrimitiveKind, UiAlert, UiAlertKind, UiAlertSeverity, UiCouncil, UiCouncilSeat, UiDecree,
+    UiDrawerTab, UiEffectLine, UiGood, UiPendingEvent, UiPendingOption, UiPool, UiProvince, UiRect,
+    UiScale, UiSituation, UiSituationPhase, UiSnapshot, compute_attachment_rect,
     parse_gui_document,
 };
 use std::path::PathBuf;
@@ -32,6 +32,26 @@ fn in_bounds(r: UiRect, w: f32, h: f32) -> bool {
 }
 
 fn sample_snapshot(num_goods: usize) -> UiSnapshot {
+    let province = UiProvince {
+        id: 41,
+        name: "Провинция #41".to_string(),
+        terrain: "plains".to_string(),
+        terrain_ru: "равнины".to_string(),
+        is_sea: false,
+        owner: 1,
+        owner_name: "Kulzz kingdom".to_string(),
+        owner_color: [210, 90, 170],
+        tax_raw: 14_000,
+        population: 3_200,
+        rgo_label: None,
+        rgo_icon: None,
+        pops: vec![],
+        buildings: vec![],
+        has_stalled: false,
+        fort: None,
+        center_x: 100.0,
+        center_z: 100.0,
+    };
     let mut goods = Vec::new();
     for i in 0..num_goods {
         goods.push(UiGood {
@@ -55,6 +75,7 @@ fn sample_snapshot(num_goods: usize) -> UiSnapshot {
         country_color: [210, 90, 170],
         max_pinned_goods: 6,
         goods,
+        provinces: vec![province.clone()],
         alerts: vec![UiAlert {
             kind: UiAlertKind::ReadyDecree,
             severity: UiAlertSeverity::Info,
@@ -65,26 +86,7 @@ fn sample_snapshot(num_goods: usize) -> UiSnapshot {
             target_tab: Some(UiDrawerTab::Mechanics),
             focus_province: None,
         }],
-        selected_province: Some(UiProvince {
-            id: 41,
-            name: "Провинция #41".to_string(),
-            terrain: "plains".to_string(),
-            terrain_ru: "равнины".to_string(),
-            is_sea: false,
-            owner: 1,
-            owner_name: "Kulzz kingdom".to_string(),
-            owner_color: [210, 90, 170],
-            tax_raw: 14_000,
-            population: 3_200,
-            rgo_label: None,
-            rgo_icon: None,
-            pops: vec![],
-            buildings: vec![],
-            has_stalled: false,
-            fort: None,
-            center_x: 100.0,
-            center_z: 100.0,
-        }),
+        selected_province: Some(province),
         ..Default::default()
     }
 }
@@ -230,14 +232,35 @@ fn layout_bounds_across_four_resolutions_and_scales() {
             let wf = w as f32;
             let hf = h as f32;
 
-            assert!(in_bounds(b.top_bar, wf, hf), "top_bar out of bounds at {w}x{h} scale {us}");
-            assert!(in_bounds(b.left_rail, wf, hf), "left_rail out of bounds at {w}x{h} scale {us}");
-            assert!(in_bounds(b.outliner, wf, hf), "outliner out of bounds at {w}x{h} scale {us}");
-            assert!(in_bounds(b.map_controls, wf, hf), "map_controls out of bounds at {w}x{h} scale {us}");
-            assert!(!rects_overlap(b.top_bar, b.outliner), "top_bar overlaps outliner");
-            assert!(!rects_overlap(b.outliner, b.map_controls), "outliner overlaps map_controls");
+            assert!(
+                in_bounds(b.top_bar, wf, hf),
+                "top_bar out of bounds at {w}x{h} scale {us}"
+            );
+            assert!(
+                in_bounds(b.left_rail, wf, hf),
+                "left_rail out of bounds at {w}x{h} scale {us}"
+            );
+            assert!(
+                in_bounds(b.outliner, wf, hf),
+                "outliner out of bounds at {w}x{h} scale {us}"
+            );
+            assert!(
+                in_bounds(b.map_controls, wf, hf),
+                "map_controls out of bounds at {w}x{h} scale {us}"
+            );
+            assert!(
+                !rects_overlap(b.top_bar, b.outliner),
+                "top_bar overlaps outliner"
+            );
+            assert!(
+                !rects_overlap(b.outliner, b.map_controls),
+                "outliner overlaps map_controls"
+            );
             if let Some(dr) = b.drawer {
-                assert!(in_bounds(dr, wf, hf), "drawer out of bounds at {w}x{h} scale {us}");
+                assert!(
+                    in_bounds(dr, wf, hf),
+                    "drawer out of bounds at {w}x{h} scale {us}"
+                );
                 assert!(!rects_overlap(b.left_rail, dr), "left_rail overlaps drawer");
                 if let Some(al) = b.alerts {
                     assert!(!rects_overlap(al, dr), "alerts overlap drawer");
@@ -349,11 +372,17 @@ fn event_option_tooltip_draws_above_modal_with_effects() {
         "option 0 effects must mention treasury"
     );
     assert!(
-        ev.options[0].effects.iter().any(|e| e.text_ru.contains("лояльность")),
+        ev.options[0]
+            .effects
+            .iter()
+            .any(|e| e.text_ru.contains("лояльность")),
         "option 0 effects must mention council loyalty"
     );
     assert!(
-        !ev.options[0].effects.iter().any(|e| e.text_ru.contains("влияние")),
+        !ev.options[0]
+            .effects
+            .iter()
+            .any(|e| e.text_ru.contains("влияние")),
         "zero influence delta must be hidden"
     );
 }
@@ -507,10 +536,9 @@ fn event_modal_and_v2_mechanics_fit_1280x720() {
 
 #[test]
 fn game_ui_has_no_windowing_or_gpu_dependencies() {
-    let cargo_toml = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
-    )
-    .unwrap();
+    let cargo_toml =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .unwrap();
     for forbidden in ["resvg", "wgpu", "winit", "egui", "notify"] {
         assert!(
             !cargo_toml.contains(forbidden),
@@ -545,7 +573,10 @@ fn parses_stylebox_attachments_and_inline_svg() {
     let prov = &prov_nodes[0];
     assert_eq!(prov.visual.clip_children, Some(false));
     assert_eq!(prov.visual.attachments.len(), 1);
-    assert_eq!(prov.visual.attachments[0].anchor, AttachmentAnchor::TopRight);
+    assert_eq!(
+        prov.visual.attachments[0].anchor,
+        AttachmentAnchor::TopRight
+    );
     assert_eq!(
         prov.visual.attachments[0].source,
         "gfx/ui/svg/finial_astrolabe.svg"
@@ -554,15 +585,35 @@ fn parses_stylebox_attachments_and_inline_svg() {
 
 #[test]
 fn stylebox_and_attach_syntax_errors_return_err_without_panic() {
-    assert!(parse_gui_document("bad_sb.gui", "style s { stylebox { axis_stretch = bogus } }").is_err());
-    assert!(parse_gui_document("bad_att.gui", "panel { attach nowhere { source = \"a.svg\" } }").is_err());
-    assert!(parse_gui_document("bad_att2.gui", "panel { attach top_right { size = [16, 16] } }").is_err());
+    assert!(
+        parse_gui_document(
+            "bad_sb.gui",
+            "style s { stylebox { axis_stretch = bogus } }"
+        )
+        .is_err()
+    );
+    assert!(
+        parse_gui_document(
+            "bad_att.gui",
+            "panel { attach nowhere { source = \"a.svg\" } }"
+        )
+        .is_err()
+    );
+    assert!(
+        parse_gui_document(
+            "bad_att2.gui",
+            "panel { attach top_right { size = [16, 16] } }"
+        )
+        .is_err()
+    );
     assert!(parse_gui_document("bad_svg.gui", "svg broken = \"<svg><rect\"").is_err());
 }
 
 #[test]
 fn eu5_army_grouping_and_screen_collision() {
-    use game_ui::{UiArmy, avoid_army_card_overlaps, format_army_manpower, group_armies_for_overlay};
+    use game_ui::{
+        UiArmy, avoid_army_card_overlaps, format_army_manpower, group_armies_for_overlay,
+    };
     let mut armies = Vec::new();
     for id in 1..=7 {
         armies.push(UiArmy {
@@ -571,16 +622,20 @@ fn eu5_army_grouping_and_screen_collision() {
             owner_name: "Держава".to_string(),
             owner_color: [239, 97, 219],
             province_id: 10,
+            province_name: "Провинция".to_string(),
             total_manpower_raw: 800,
             avg_morale_pct: 70,
             supply_days_raw: 20,
+            monthly_upkeep_raw: 0,
             regiment_count: 1,
             is_moving: false,
             in_combat: false,
             retreating: false,
+            is_sieging: false,
             move_progress_raw: 0,
             path_provinces: Vec::new(),
             screen_pos: Some([640.0, 360.0]),
+            world_pos: [0.0, 0.0],
             member_ids: vec![id],
             stack_count: 1,
         });
@@ -591,22 +646,29 @@ fn eu5_army_grouping_and_screen_collision() {
         owner_name: "Враг".to_string(),
         owner_color: [208, 30, 14],
         province_id: 10,
+        province_name: "Провинция".to_string(),
         total_manpower_raw: 1000,
         avg_morale_pct: 60,
         supply_days_raw: 15,
+        monthly_upkeep_raw: 0,
         regiment_count: 1,
         is_moving: false,
         in_combat: true,
         retreating: false,
+        is_sieging: false,
         move_progress_raw: 0,
         path_provinces: Vec::new(),
         screen_pos: Some([640.0, 360.0]),
+        world_pos: [0.0, 0.0],
         member_ids: vec![8],
         stack_count: 1,
     });
     let grouped = group_armies_for_overlay(armies);
     assert_eq!(grouped.len(), 2);
-    let friendly = grouped.iter().find(|army| army.owner == 1).expect("friendly stack");
+    let friendly = grouped
+        .iter()
+        .find(|army| army.owner == 1)
+        .expect("friendly stack");
     assert_eq!(friendly.stack_count, 7);
     assert_eq!(friendly.total_manpower_raw, 5600);
 
@@ -615,10 +677,12 @@ fn eu5_army_grouping_and_screen_collision() {
         UiRect::new(620.0, 300.0, 84.0, 44.0),
     ];
     avoid_army_card_overlaps(&mut rects, 720.0);
-    assert!(rects[0].x + rects[0].w <= rects[1].x
-        || rects[0].y + rects[0].h <= rects[1].y
-        || rects[1].y + rects[1].h <= rects[0].y
-        || rects[0].x >= rects[1].x + rects[1].w);
+    assert!(
+        rects[0].x + rects[0].w <= rects[1].x
+            || rects[0].y + rects[0].h <= rects[1].y
+            || rects[1].y + rects[1].h <= rects[0].y
+            || rects[0].x >= rects[1].x + rects[1].w
+    );
 
     assert_eq!(format_army_manpower(800), "800");
     assert_eq!(format_army_manpower(8_000), "8.0к");
@@ -636,16 +700,20 @@ fn army_overlay_card_has_no_ascii_move_marker_and_is_in_bounds() {
         owner_name: "Держава".to_string(),
         owner_color: [180, 140, 70],
         province_id: 1,
+        province_name: "Провинция".to_string(),
         total_manpower_raw: 800,
         avg_morale_pct: 72,
         supply_days_raw: 18,
+        monthly_upkeep_raw: 0,
         regiment_count: 2,
         is_moving: true,
         in_combat: false,
         retreating: false,
+        is_sieging: false,
         move_progress_raw: 5_000,
         path_provinces: vec![2],
         screen_pos: Some([640.0, 360.0]),
+        world_pos: [0.0, 0.0],
         member_ids: vec![7],
         stack_count: 1,
     }];
@@ -659,11 +727,201 @@ fn army_overlay_card_has_no_ascii_move_marker_and_is_in_bounds() {
 }
 
 #[test]
+fn army_menu_scales_scrolls_and_keeps_recruitment_exclusive() {
+    use game_ui::{UiArmy, UiUnitType};
+    let docs = load_real_gui_docs();
+    let mut snap = sample_snapshot(0);
+    snap.treasury_raw = 0;
+    snap.unit_types = vec![UiUnitType {
+        id: 3,
+        name_ru: "Пехота".to_string(),
+        category: "Линия".to_string(),
+        cost_raw: 10_000,
+        monthly_upkeep_raw: 500,
+        max_manpower: 800,
+        attack_raw: 12_000,
+        defense_raw: 9_000,
+        max_morale_raw: 10_000,
+        speed_raw: 1_000,
+        siege_power_raw: 2_000,
+        valid: true,
+    }];
+    snap.all_armies = (1..=12)
+        .map(|id| UiArmy {
+            id,
+            owner: 1,
+            owner_name: "Держава".to_string(),
+            owner_color: [190, 140, 80],
+            province_id: 41,
+            province_name: "Провинция #41".to_string(),
+            total_manpower_raw: 800,
+            avg_morale_pct: 70,
+            supply_days_raw: 50_000,
+            monthly_upkeep_raw: 500,
+            regiment_count: 1,
+            is_moving: id % 2 == 0,
+            in_combat: false,
+            retreating: false,
+            is_sieging: false,
+            move_progress_raw: 0,
+            path_provinces: Vec::new(),
+            screen_pos: None,
+            world_pos: [100.0, 100.0],
+            member_ids: vec![id],
+            stack_count: 1,
+        })
+        .collect();
+
+    for text_scale in [1.0, 1.15, 1.25] {
+        let mut engine = GameUiEngine::new(docs.clone(), &[]);
+        engine.set_text_scale(text_scale);
+        engine.army_menu_open = true;
+        engine.army_menu_tab = game_ui::layout::ArmyMenuTab::Armies;
+        let (draw_list, _) = engine.update_and_draw(1280, 720, 1.0, &snap, 0.016);
+        let bounds = engine.compute_bounds(1280, 720, 1.0, &snap);
+        let menu = bounds.army_menu.expect("army menu must be open");
+        assert!(
+            in_bounds(menu, 1280.0, 720.0),
+            "menu escaped screen: {menu:?}"
+        );
+        assert!(bounds.drawer.is_none());
+        assert!(bounds.province_card.is_none());
+        assert!(!rects_overlap(menu, bounds.top_bar));
+        assert!(!rects_overlap(menu, bounds.left_rail));
+        assert!(!rects_overlap(menu, bounds.outliner));
+        assert!(!rects_overlap(menu, bounds.map_controls));
+        assert!(!draw_list.batches.is_empty());
+
+        let controls: Vec<_> = engine
+            .input
+            .hit_regions
+            .iter()
+            .filter(|region| {
+                region.id.starts_with("army_")
+                    || region.id.starts_with("cmd:army_")
+                    || region.id == "cmd:close_army_menu"
+            })
+            .collect();
+        for control in &controls {
+            assert!(
+                in_bounds(control.rect, 1280.0, 720.0),
+                "{} escaped screen: {:?}",
+                control.id,
+                control.rect
+            );
+            assert!(
+                control.rect.x >= menu.x
+                    && control.rect.y >= menu.y
+                    && control.rect.x + control.rect.w <= menu.x + menu.w
+                    && control.rect.y + control.rect.h <= menu.y + menu.h,
+                "{} escaped menu: {:?} vs {:?}",
+                control.id,
+                control.rect,
+                menu
+            );
+        }
+        for (index, first) in controls.iter().enumerate() {
+            for second in controls.iter().skip(index + 1) {
+                assert!(
+                    !rects_overlap(first.rect, second.rect),
+                    "army menu controls overlap: {} and {}",
+                    first.id,
+                    second.id
+                );
+            }
+        }
+
+        let mut regular = GameUiEngine::new(docs.clone(), &[]);
+        regular.army_menu_open = true;
+        regular.set_text_scale(text_scale);
+        regular.update_and_draw(1280, 720, 1.0, &snap, 0.016);
+        let recruit = regular
+            .input
+            .hit_regions
+            .iter()
+            .find(|region| region.id == "army_form_3")
+            .expect("unit should have a formation control");
+        assert!(
+            recruit.action.is_none(),
+            "empty treasury must disable recruitment"
+        );
+        assert!(
+            matches!(&recruit.tooltip, Some(game_ui::TooltipTarget::Simple(_, reason)) if reason.contains("казне")),
+            "disabled recruitment should explain insufficient treasury"
+        );
+
+        let mut invalid_snap = snap.clone();
+        invalid_snap.provinces.clear();
+        invalid_snap.selected_province = None;
+        let mut invalid_rally = GameUiEngine::new(docs.clone(), &[]);
+        invalid_rally.army_menu_open = true;
+        invalid_rally.set_text_scale(text_scale);
+        invalid_rally.update_and_draw(1280, 720, 1.0, &invalid_snap, 0.016);
+        let recruit = invalid_rally
+            .input
+            .hit_regions
+            .iter()
+            .find(|region| region.id == "army_form_3")
+            .expect("unit should have a formation control");
+        assert!(
+            recruit.action.is_none(),
+            "missing rally point must disable recruitment"
+        );
+        assert!(
+            matches!(&recruit.tooltip, Some(game_ui::TooltipTarget::Simple(_, reason)) if reason.contains("точки сбора")),
+            "disabled recruitment should explain invalid rally province"
+        );
+    }
+}
+
+#[test]
+fn province_card_opens_army_menu_without_recruitment_action_and_escape_closes_it() {
+    let docs = load_real_gui_docs();
+    let snap = sample_snapshot(0);
+    let mut engine = GameUiEngine::new(docs, &[]);
+    let _ = engine.update_and_draw(1280, 720, 1.0, &snap, 0.016);
+
+    assert!(
+        !engine.input.hit_regions.iter().any(|region| {
+            region
+                .action
+                .as_ref()
+                .is_some_and(|action| matches!(action, game_ui::UiAction::RecruitArmy { .. }))
+        }),
+        "province card must not offer recruitment"
+    );
+    let open = engine
+        .input
+        .hit_regions
+        .iter()
+        .find(|region| region.id == "cmd:open_army_menu")
+        .expect("province card should link to the army menu");
+    assert!(open.action.is_none());
+    engine.input.cursor_x = open.rect.x + open.rect.w * 0.5;
+    engine.input.cursor_y = open.rect.y + open.rect.h * 0.5;
+    engine.input.mouse_just_pressed = true;
+    let (draw_list, actions) = engine.update_and_draw(1280, 720, 1.0, &snap, 0.016);
+    assert!(
+        actions.is_empty(),
+        "opening the menu must not dispatch a game action"
+    );
+    assert!(!draw_list.batches.is_empty());
+    assert!(engine.is_army_menu_open());
+    assert_eq!(engine.rally_province_id, Some(41));
+    assert!(
+        engine.close_army_menu(),
+        "Escape should close an open army menu"
+    );
+    assert!(
+        !engine.close_army_menu(),
+        "closing an already closed menu should be a no-op"
+    );
+}
+
+#[test]
 fn modules_tab_draws_at_1280x720_with_large_text_scales() {
-    use core_sim::sdk::{
-        ModuleCmd, ModuleId, OpId, UiModuleItem, UiModulePanel, UiTone,
-    };
     use core_sim::CountryId;
+    use core_sim::sdk::{ModuleCmd, ModuleId, OpId, UiModuleItem, UiModulePanel, UiTone};
     let docs = load_real_gui_docs();
     let mut snap = sample_snapshot(4);
     snap.module_panels = vec![UiModulePanel {
@@ -672,7 +930,9 @@ fn modules_tab_draws_at_1280x720_with_large_text_scales() {
         title_ru: "Пример модуля",
         subtitle_ru: "Держава 1: Мир".to_string(),
         items: vec![
-            UiModuleItem::Text { text: "Описание модуля".to_string() },
+            UiModuleItem::Text {
+                text: "Описание модуля".to_string(),
+            },
             UiModuleItem::Stat {
                 label: "Усталость".to_string(),
                 value: "0.2500".to_string(),
@@ -708,7 +968,10 @@ fn modules_tab_draws_at_1280x720_with_large_text_scales() {
         engine.active_tab = Some(UiDrawerTab::Modules);
         engine.drawer_anim_t = 1.0;
         let (draw_list, _) = engine.update_and_draw(1280, 720, 1.0, &snap, 1.0);
-        assert!(!draw_list.batches.is_empty(), "module tab must draw at scale {text_scale}");
+        assert!(
+            !draw_list.batches.is_empty(),
+            "module tab must draw at scale {text_scale}"
+        );
         let bounds = engine.compute_bounds(1280, 720, 1.0, &snap);
         if let Some(drawer) = bounds.drawer {
             assert!(drawer.x >= 0.0 && drawer.y >= 0.0);
@@ -741,8 +1004,16 @@ fn attachment_positions_across_resolutions_and_ui_scale() {
             assert_eq!(att.w, expected_w);
             assert_eq!(att.h, expected_w);
             // Навершие должно выступать выше верхней кромки панели и правее правой кромки.
-            assert!(att.y < panel.y, "att.y={} should be above panel.y={}", att.y, panel.y);
-            assert!(att.x + att.w > panel.x + panel.w, "att right should protrude past panel right");
+            assert!(
+                att.y < panel.y,
+                "att.y={} should be above panel.y={}",
+                att.y,
+                panel.y
+            );
+            assert!(
+                att.x + att.w > panel.x + panel.w,
+                "att right should protrude past panel right"
+            );
         }
     }
 }

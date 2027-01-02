@@ -93,7 +93,9 @@ impl PopStore {
             type_id.push(c.type_id);
             size.push(c.size);
             wealth.push(c.wealth);
-            happiness.push(Fixed64::from_raw(c.happiness.raw().clamp(0, Fixed64::SCALE)));
+            happiness.push(Fixed64::from_raw(
+                c.happiness.raw().clamp(0, Fixed64::SCALE),
+            ));
             literacy.push(Fixed64::from_raw(c.literacy.raw().clamp(0, Fixed64::SCALE)));
         }
 

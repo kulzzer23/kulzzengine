@@ -636,7 +636,8 @@ pub fn generate_starter_map(out_dir: &Path) -> Result<String, String> {
     let sea_seed_count = seeds.len();
 
     // Seed the central archipelago / strait hub first so owner 2 always gets rich provinces.
-    let central_seeds = pick_spaced_seeds(&mut rng, &central_land_candidates, 10, 38.0 * 38.0, false);
+    let central_seeds =
+        pick_spaced_seeds(&mut rng, &central_land_candidates, 10, 38.0 * 38.0, false);
     let remaining_land = TARGET_LAND_PROVINCES.saturating_sub(central_seeds.len());
     seeds.extend(central_seeds);
 

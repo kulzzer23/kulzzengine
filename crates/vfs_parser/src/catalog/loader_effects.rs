@@ -57,9 +57,7 @@ pub(super) fn parse_effect_container(
                     );
                     continue;
                 };
-                parse_effect_entries(
-                    entries, effects, mech_id, action_id, path_buf, report,
-                );
+                parse_effect_entries(entries, effects, mech_id, action_id, path_buf, report);
             }
         }
         DslValue::Block(entries) => {
@@ -170,9 +168,7 @@ pub(super) fn parse_effect_entries(
                         path_buf.clone(),
                         Some(entry.span.line),
                         Some(entry.span.column),
-                        Some(
-                            "Добавьте modifier = \"mod_productivity\" и days = 180.".to_string(),
-                        ),
+                        Some("Добавьте modifier = \"mod_productivity\" и days = 180.".to_string()),
                     );
                 }
             }
@@ -180,8 +176,7 @@ pub(super) fn parse_effect_entries(
                 let var = get_string(params, "var")
                     .or_else(|| get_string(params, "key"))
                     .or_else(|| get_string(params, "target"));
-                let amount = get_fixed(params, "amount")
-                    .or_else(|| get_fixed(params, "delta"));
+                let amount = get_fixed(params, "amount").or_else(|| get_fixed(params, "delta"));
                 if let (Some(var), Some(amount)) = (var, amount) {
                     effects.push(DeclarativeEffect::AddVar { var, amount });
                 } else {
@@ -221,8 +216,7 @@ pub(super) fn parse_effect_entries(
             }
             "add_pool" | "add_situation" => {
                 let target = get_string(params, "target");
-                let amount = get_fixed(params, "amount")
-                    .or_else(|| get_fixed(params, "delta"));
+                let amount = get_fixed(params, "amount").or_else(|| get_fixed(params, "delta"));
                 let is_pool = entry.key == "add_pool";
                 if let (Some(target), Some(amount)) = (target, amount) {
                     if is_pool {
@@ -250,8 +244,8 @@ pub(super) fn parse_effect_entries(
                 let has_loyalty = find_field(params, "loyalty").is_some();
                 let influence = get_fixed(params, "influence");
                 let loyalty = get_fixed(params, "loyalty");
-                let values_ok = (!has_influence || influence.is_some())
-                    && (!has_loyalty || loyalty.is_some());
+                let values_ok =
+                    (!has_influence || influence.is_some()) && (!has_loyalty || loyalty.is_some());
                 if let Some(target) = target
                     && (has_influence || has_loyalty)
                     && values_ok
@@ -281,8 +275,7 @@ pub(super) fn parse_effect_entries(
             }
             "add_council_influence" | "add_council_loyalty" => {
                 let target = get_string(params, "target");
-                let amount = get_fixed(params, "amount")
-                    .or_else(|| get_fixed(params, "delta"));
+                let amount = get_fixed(params, "amount").or_else(|| get_fixed(params, "delta"));
                 if let (Some(target), Some(amount)) = (target, amount) {
                     let influence = if entry.key == "add_council_influence" {
                         amount

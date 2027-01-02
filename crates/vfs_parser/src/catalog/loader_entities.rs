@@ -7,7 +7,10 @@ use core_sim::Fixed64;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::loader::{find_field, get_bool, get_color_rgb, get_fixed, get_fixed_map, get_int, get_string, get_string_list};
+use super::loader::{
+    find_field, get_bool, get_color_rgb, get_fixed, get_fixed_map, get_int, get_string,
+    get_string_list,
+};
 use super::loader_effects::parse_effect_container;
 
 pub(super) fn parse_dynamic_var_decl(
@@ -69,8 +72,7 @@ pub(super) fn parse_dynamic_var_decl(
         }
         let (scope, default_value) = match &field.value {
             DslValue::Block(entries) => {
-                let scope =
-                    get_string(entries, "scope").unwrap_or_else(|| "country".to_string());
+                let scope = get_string(entries, "scope").unwrap_or_else(|| "country".to_string());
                 let default_value = get_fixed(entries, "default_value")
                     .or_else(|| get_fixed(entries, "default"))
                     .or_else(|| get_fixed(entries, "initial"))
@@ -107,8 +109,7 @@ pub(super) fn parse_dynamic_var_decl(
                     path_buf.clone(),
                     Some(field.span.line),
                     Some(field.span.column),
-                    Some("Используйте scrap = { scope = \"country\", default = 0.0 }."
-                        .to_string()),
+                    Some("Используйте scrap = { scope = \"country\", default = 0.0 }.".to_string()),
                 );
                 continue;
             }
@@ -213,8 +214,10 @@ pub(super) fn build_event(
                 path_buf.clone(),
                 Some(field.span.line),
                 Some(field.span.column),
-                Some("Используйте option \"accept\" { label_ru = \"...\" effect = { ... } }."
-                    .to_string()),
+                Some(
+                    "Используйте option \"accept\" { label_ru = \"...\" effect = { ... } }."
+                        .to_string(),
+                ),
             );
             continue;
         };
@@ -411,8 +414,8 @@ pub(super) fn build_building(
     let path_buf = path.map(Path::to_path_buf);
     let name_ru = get_string(fields, "name_ru").unwrap_or_else(|| id.clone());
     let category = get_string(fields, "category").unwrap_or_else(|| "extraction".to_string());
-    let build_cost_treasury = get_fixed(fields, "build_cost_treasury")
-        .unwrap_or(Fixed64::from_int(20));
+    let build_cost_treasury =
+        get_fixed(fields, "build_cost_treasury").unwrap_or(Fixed64::from_int(20));
     let build_cost_goods = get_fixed_map(fields, "build_cost_goods");
     let inputs = get_fixed_map(fields, "inputs");
     let outputs = get_fixed_map(fields, "outputs");

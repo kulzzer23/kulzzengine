@@ -949,7 +949,10 @@ impl SchemaRegistry {
                 path_buf,
                 Some(decl.span.line),
                 Some(decl.span.column),
-                Some("Допустимы: defines, country, good, pop_type, modifier, mechanic, building.".to_string()),
+                Some(
+                    "Допустимы: defines, country, good, pop_type, modifier, mechanic, building."
+                        .to_string(),
+                ),
             );
             return None;
         };
@@ -959,10 +962,7 @@ impl SchemaRegistry {
         if spec.singleton && decl.id.is_some() {
             report.push_warning_at(
                 "DSL_UNEXPECTED_ID",
-                format!(
-                    "Синглтон-блок '{}' не требует идентификатора",
-                    spec.keyword
-                ),
+                format!("Синглтон-блок '{}' не требует идентификатора", spec.keyword),
                 path_buf.clone(),
                 Some(decl.span.line),
                 Some(decl.span.column),
@@ -1181,7 +1181,13 @@ fn validate_field_value(
                     }
                 }
             }
-            _ => push_type_mismatch(field, spec, "список из 3 целых чисел [r, g, b]", path, report),
+            _ => push_type_mismatch(
+                field,
+                spec,
+                "список из 3 целых чисел [r, g, b]",
+                path,
+                report,
+            ),
         },
         FieldKind::Enum(allowed) => match &field.value {
             DslValue::String(s) => {
@@ -1274,7 +1280,13 @@ fn validate_field_value(
                     }
                 }
             }
-            _ => push_type_mismatch(field, spec, "блок { ... } или список блоков [{ ... }]", path, report),
+            _ => push_type_mismatch(
+                field,
+                spec,
+                "блок { ... } или список блоков [{ ... }]",
+                path,
+                report,
+            ),
         },
     }
 }

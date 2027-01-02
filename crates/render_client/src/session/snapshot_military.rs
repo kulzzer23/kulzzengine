@@ -34,14 +34,16 @@ impl super::EngineSession {
                 let mut total_men_fixed: i128 = 0;
                 let mut morale_pct_sum: i128 = 0;
                 let mut reg_cnt: i128 = 0;
+                let mut monthly_upkeep_raw: i128 = 0;
                 for r in &army.regiments {
                     total_men_fixed += i128::from(r.manpower.raw().max(0));
-                    if let Some(rule) = self.world.rules.unit_type_rule(r.unit_type)
-                        && rule.max_morale.raw() > 0
-                    {
-                        morale_pct_sum += i128::from(r.morale.raw().max(0)) * 100
-                            / i128::from(rule.max_morale.raw());
-                        reg_cnt += 1;
+                    if let Some(rule) = self.world.rules.unit_type_rule(r.unit_type) {
+                        monthly_upkeep_raw += i128::from(rule.monthly_upkeep.raw().max(0));
+                        if rule.max_morale.raw() > 0 {
+                            morale_pct_sum += i128::from(r.morale.raw().max(0)) * 100
+                                / i128::from(rule.max_morale.raw());
+                            reg_cnt += 1;
+                        }
                     }
                 }
                 let avg_morale_pct = if reg_cnt > 0 {
@@ -61,22 +63,48 @@ impl super::EngineSession {
                     .collect();
                 let total_men = (total_men_fixed / i128::from(core_sim::Fixed64::SCALE))
                     .clamp(0, i64::MAX as i128) as i64;
+                let province_owner = self
+                    .world
+                    .owners
+                    .get(army.location as usize)
+                    .copied()
+                    .map(core_sim::CountryId);
+                let controller = self
+                    .world
+                    .military
+                    .forts
+                    .get(&army.location)
+                    .and_then(|fort| fort.occupier)
+                    .or(province_owner);
+                let is_sieging = army.in_combat.is_none()
+                    && army.retreating_to.is_none()
+                    && controller
+                        .is_some_and(|target| self.world.military.at_war(army.owner, target));
+                let (world_x, world_z) = self
+                    .province_centers
+                    .get(army.location as usize)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
                 Some(game_ui::UiArmy {
                     id: aid.0,
                     owner: army.owner.0,
                     owner_name: o_name,
                     owner_color: o_col,
                     province_id: u32::from(def.id),
+                    province_name: def.name.clone(),
                     total_manpower_raw: total_men,
                     avg_morale_pct,
                     supply_days_raw: army.supply_days.raw(),
+                    monthly_upkeep_raw: monthly_upkeep_raw.clamp(0, i64::MAX as i128) as i64,
                     regiment_count: army.regiments.len(),
                     is_moving: !army.path.is_empty(),
                     in_combat: army.in_combat.is_some(),
                     retreating: army.retreating_to.is_some(),
+                    is_sieging,
                     move_progress_raw: army.move_progress.raw().clamp(0, core_sim::Fixed64::SCALE),
                     path_provinces,
                     screen_pos: None,
+                    world_pos: [world_x, world_z],
                     member_ids: vec![aid.0],
                     stack_count: 1,
                 })

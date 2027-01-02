@@ -12,11 +12,23 @@ fn draw_micro_bar(
     s: &crate::scale::UiScale,
 ) {
     let track = ColorRgba::from_rgba8(8, 12, 15, 255);
-    out.push(UiPrimitive::sdf_panel(rect, track, track, track, s.stroke_px(0.5)).with_style(s.px(1.5), false, 0.0));
+    out.push(
+        UiPrimitive::sdf_panel(rect, track, track, track, s.stroke_px(0.5)).with_style(
+            s.px(1.5),
+            false,
+            0.0,
+        ),
+    );
     let fill_w = (rect.w * fraction.clamp(0.0, 1.0)).max(0.0);
     if fill_w > 0.0 {
         let fill = UiRect::new(rect.x, rect.y, fill_w, rect.h);
-        out.push(UiPrimitive::sdf_panel(fill, color, color, color, 0.0).with_style(s.px(1.5), false, 0.0));
+        out.push(
+            UiPrimitive::sdf_panel(fill, color, color, color, 0.0).with_style(
+                s.px(1.5),
+                false,
+                0.0,
+            ),
+        );
     }
 }
 
@@ -32,9 +44,8 @@ pub fn avoid_army_card_overlaps(rects: &mut [UiRect], viewport_h: f32) {
                     && current.y < other.y + other.h
                     && current.y + current.h > other.y;
                 if overlap {
-                    current.y = (current.y + current.h + 6.0).min(
-                        (viewport_h - current.h - 8.0).max(8.0),
-                    );
+                    current.y =
+                        (current.y + current.h + 6.0).min((viewport_h - current.h - 8.0).max(8.0));
                 }
             }
         }
@@ -68,7 +79,11 @@ impl GameUiEngine {
                 r = *last;
             }
             let slate = ColorRgba::from_rgba8(18, 24, 29, 238);
-            let border = if is_selected { gold } else { ColorRgba::from_rgba8(151, 118, 67, 255) };
+            let border = if is_selected {
+                gold
+            } else {
+                ColorRgba::from_rgba8(151, 118, 67, 255)
+            };
             out.push(
                 UiPrimitive::sdf_panel(
                     r,
@@ -81,28 +96,72 @@ impl GameUiEngine {
             );
 
             let strip = UiRect::new(r.x + s.px(3.0), r.y + s.px(4.0), s.px(5.0), r.h - s.px(8.0));
-            out.push(UiPrimitive::sdf_panel(
-                strip,
-                ColorRgba::from_rgba8(army.owner_color[0], army.owner_color[1], army.owner_color[2], 255),
-                ColorRgba::from_rgba8(army.owner_color[0], army.owner_color[1], army.owner_color[2], 255),
-                ColorRgba::TRANSPARENT,
-                0.0,
-            ).with_style(s.px(2.0), false, 0.0));
+            out.push(
+                UiPrimitive::sdf_panel(
+                    strip,
+                    ColorRgba::from_rgba8(
+                        army.owner_color[0],
+                        army.owner_color[1],
+                        army.owner_color[2],
+                        255,
+                    ),
+                    ColorRgba::from_rgba8(
+                        army.owner_color[0],
+                        army.owner_color[1],
+                        army.owner_color[2],
+                        255,
+                    ),
+                    ColorRgba::TRANSPARENT,
+                    0.0,
+                )
+                .with_style(s.px(2.0), false, 0.0),
+            );
 
             let label = format_army_manpower(army.total_manpower_raw);
             self.text.emit_text(
                 out,
                 &label,
-                UiRect::new(r.x + s.px(12.0), r.y + s.px(5.0), r.w - s.px(16.0), s.px(14.0)),
+                UiRect::new(
+                    r.x + s.px(12.0),
+                    r.y + s.px(5.0),
+                    r.w - s.px(16.0),
+                    s.px(14.0),
+                ),
                 (FontRole::Ui, s.text_px(11.5)),
                 ivory,
                 false,
             );
             if army.stack_count > 1 {
                 let badge_w = s.px(34.0);
-                let badge = UiRect::new(r.x + r.w - badge_w - s.px(4.0), r.y + s.px(3.0), badge_w, s.px(14.0));
-                out.push(UiPrimitive::sdf_panel(badge, ColorRgba::from_rgba8(70, 62, 46, 255), ColorRgba::from_rgba8(70, 62, 46, 255), gold, s.stroke_px(1.0)).with_style(s.px(3.0), false, 0.0));
-                self.text.emit_text(out, &format!("×{}", army.stack_count), UiRect::new(badge.x + s.px(3.0), badge.y + s.px(1.0), badge.w - s.px(6.0), 0.0), (FontRole::Ui, s.text_px(9.5)), ivory, false);
+                let badge = UiRect::new(
+                    r.x + r.w - badge_w - s.px(4.0),
+                    r.y + s.px(3.0),
+                    badge_w,
+                    s.px(14.0),
+                );
+                out.push(
+                    UiPrimitive::sdf_panel(
+                        badge,
+                        ColorRgba::from_rgba8(70, 62, 46, 255),
+                        ColorRgba::from_rgba8(70, 62, 46, 255),
+                        gold,
+                        s.stroke_px(1.0),
+                    )
+                    .with_style(s.px(3.0), false, 0.0),
+                );
+                self.text.emit_text(
+                    out,
+                    &format!("×{}", army.stack_count),
+                    UiRect::new(
+                        badge.x + s.px(3.0),
+                        badge.y + s.px(1.0),
+                        badge.w - s.px(6.0),
+                        0.0,
+                    ),
+                    (FontRole::Ui, s.text_px(9.5)),
+                    ivory,
+                    false,
+                );
             }
 
             let morale = army.avg_morale_pct as f32 / 100.0;
@@ -113,7 +172,18 @@ impl GameUiEngine {
             } else {
                 crimson
             };
-            draw_micro_bar(out, UiRect::new(r.x + s.px(12.0), r.y + s.px(21.0), r.w - s.px(18.0), s.px(4.0)), morale, morale_color, &s);
+            draw_micro_bar(
+                out,
+                UiRect::new(
+                    r.x + s.px(12.0),
+                    r.y + s.px(21.0),
+                    r.w - s.px(18.0),
+                    s.px(4.0),
+                ),
+                morale,
+                morale_color,
+                &s,
+            );
 
             let supply = (army.supply_days_raw as f32 / 50.0).clamp(0.0, 1.0);
             let supply_color = if army.supply_days_raw > 10 {
@@ -121,16 +191,53 @@ impl GameUiEngine {
             } else {
                 crimson
             };
-            draw_micro_bar(out, UiRect::new(r.x + s.px(12.0), r.y + s.px(28.0), r.w - s.px(18.0), s.px(4.0)), supply, supply_color, &s);
+            draw_micro_bar(
+                out,
+                UiRect::new(
+                    r.x + s.px(12.0),
+                    r.y + s.px(28.0),
+                    r.w - s.px(18.0),
+                    s.px(4.0),
+                ),
+                supply,
+                supply_color,
+                &s,
+            );
 
             if army.in_combat {
-                let badge = UiRect::new(r.x + r.w - s.px(36.0), r.y - s.px(12.0), s.px(34.0), s.px(14.0));
-                out.push(UiPrimitive::sdf_panel(badge, crimson, crimson, gold, s.stroke_px(1.0)).with_style(s.px(3.0), false, 0.0));
-                self.text.emit_text(out, "Бой", UiRect::new(badge.x + s.px(4.0), badge.y + s.px(1.0), badge.w - s.px(8.0), 0.0), (FontRole::Ui, s.text_px(9.0)), ivory, false);
+                let badge = UiRect::new(
+                    r.x + r.w - s.px(36.0),
+                    r.y - s.px(12.0),
+                    s.px(34.0),
+                    s.px(14.0),
+                );
+                out.push(
+                    UiPrimitive::sdf_panel(badge, crimson, crimson, gold, s.stroke_px(1.0))
+                        .with_style(s.px(3.0), false, 0.0),
+                );
+                self.text.emit_text(
+                    out,
+                    "Бой",
+                    UiRect::new(
+                        badge.x + s.px(4.0),
+                        badge.y + s.px(1.0),
+                        badge.w - s.px(8.0),
+                        0.0,
+                    ),
+                    (FontRole::Ui, s.text_px(9.0)),
+                    ivory,
+                    false,
+                );
             }
 
             let pointer = UiRect::new(sx - s.px(5.0), r.y + r.h - s.px(1.0), s.px(10.0), s.px(9.0));
-            out.push(UiPrimitive::sdf_panel(pointer, gold, gold, gold, 0.0).with_style(s.px(1.0), false, 0.0));
+            out.push(
+                UiPrimitive::sdf_panel(pointer, gold, gold, gold, 0.0).with_style(
+                    s.px(1.0),
+                    false,
+                    0.0,
+                ),
+            );
 
             if army.owner == snap.country_id {
                 self.input.hit_regions.push(HitRegion {

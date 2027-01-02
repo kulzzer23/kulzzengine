@@ -183,7 +183,10 @@ pub fn draw_data_grid(
                                 .show_ui(ui, |ui| {
                                     for c in countries {
                                         if ui
-                                            .selectable_label(selected_owner == c.owner_id, &c.name_ru)
+                                            .selectable_label(
+                                                selected_owner == c.owner_id,
+                                                &c.name_ru,
+                                            )
                                             .clicked()
                                         {
                                             selected_owner = c.owner_id;
@@ -203,13 +206,10 @@ pub fn draw_data_grid(
                         if item.is_sea {
                             ui.label(format_fixed(item.base_tax_raw));
                         } else {
-                            let buf = state
-                                .tax_buffers
-                                .entry(item.id)
-                                .or_insert_with(|| format_fixed64(Fixed64::from_raw(item.base_tax_raw)));
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(buf).desired_width(82.0),
-                            );
+                            let buf = state.tax_buffers.entry(item.id).or_insert_with(|| {
+                                format_fixed64(Fixed64::from_raw(item.base_tax_raw))
+                            });
+                            let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(82.0));
                             if resp.lost_focus() {
                                 if let Ok(parsed) = parse_fixed64(buf.trim())
                                     && parsed.raw() >= 0

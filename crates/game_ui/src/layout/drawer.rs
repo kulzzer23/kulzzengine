@@ -909,11 +909,7 @@ impl GameUiEngine {
                 }
             }
             UiDrawerTab::Modules => {
-                let _ = self.draw_modules_tab(
-                    &mut inner_prims,
-                    UiRect::new(x, y, w, body.h),
-                    snap,
-                );
+                let _ = self.draw_modules_tab(&mut inner_prims, UiRect::new(x, y, w, body.h), snap);
             }
             UiDrawerTab::Journal => {
                 self.text.emit_text(

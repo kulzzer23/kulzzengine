@@ -82,19 +82,22 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
                 "tax_income_mult" => {
                     bundle.tax_income_mult = Fixed64::from_raw(
                         (bundle.tax_income_mult.raw() as i128 + val.raw() as i128)
-                            .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+                            .clamp(i64::MIN as i128, i64::MAX as i128)
+                            as i64,
                     );
                 }
                 "pop_growth_mult" => {
                     bundle.pop_growth_mult = Fixed64::from_raw(
                         (bundle.pop_growth_mult.raw() as i128 + val.raw() as i128)
-                            .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+                            .clamp(i64::MIN as i128, i64::MAX as i128)
+                            as i64,
                     );
                 }
                 "stability_drift" => {
                     bundle.stability_drift = Fixed64::from_raw(
                         (bundle.stability_drift.raw() as i128 + val.raw() as i128)
-                            .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
+                            .clamp(i64::MIN as i128, i64::MAX as i128)
+                            as i64,
                     );
                 }
                 other => {
@@ -224,8 +227,7 @@ pub fn build_sim_rules(catalog: &CompiledCatalog, report: &mut DiagnosticReport)
                 actions,
             } => {
                 let mut all_actions = map_actions(actions, catalog, &mech.id, report);
-                let mut sorted_seats: Vec<&crate::catalog::CouncilSeatDef> =
-                    seats.iter().collect();
+                let mut sorted_seats: Vec<&crate::catalog::CouncilSeatDef> = seats.iter().collect();
                 sorted_seats.sort_by(|a, b| a.id.cmp(&b.id));
                 let mut mapped_seats = Vec::with_capacity(sorted_seats.len());
                 for seat in sorted_seats {
@@ -541,13 +543,13 @@ fn map_actions(
         for (cost_key, &amount) in &a.cost {
             if cost_key == "treasury" {
                 treasury_cost = Fixed64::from_raw(
-                    (treasury_cost.raw() as i128 + amount.raw() as i128)
-                        .clamp(0, i64::MAX as i128) as i64,
+                    (treasury_cost.raw() as i128 + amount.raw() as i128).clamp(0, i64::MAX as i128)
+                        as i64,
                 );
             } else if cost_key == "pool" {
                 pool_cost = Fixed64::from_raw(
-                    (pool_cost.raw() as i128 + amount.raw() as i128)
-                        .clamp(0, i64::MAX as i128) as i64,
+                    (pool_cost.raw() as i128 + amount.raw() as i128).clamp(0, i64::MAX as i128)
+                        as i64,
                 );
             } else if let Some(&gid) = catalog.good_index.get(cost_key) {
                 good_costs.push((GoodId(gid), Fixed64::from_raw(amount.raw().max(0))));
@@ -708,10 +710,7 @@ fn map_declarative_effects(
                     seats.iter().collect();
                 ordered_seats.sort_by(|a, b| a.id.cmp(&b.id));
                 let seat_idx = match seat {
-                    Some(seat_id) => match ordered_seats
-                        .iter()
-                        .position(|s| &s.id == seat_id)
-                    {
+                    Some(seat_id) => match ordered_seats.iter().position(|s| &s.id == seat_id) {
                         Some(idx) => idx as u16,
                         None => {
                             push_sim_warning(
@@ -870,10 +869,9 @@ pub fn configure_world_from_catalog(
     let pops = build_initial_pops(map, catalog)?;
     world.configure_simulation(rules, pops);
     for module_config in &catalog.module_configs {
-        let _ = world.modules.apply_module_config(
-            &module_config.slug,
-            &module_config.values,
-        );
+        let _ = world
+            .modules
+            .apply_module_config(&module_config.slug, &module_config.values);
     }
 
     let (rgo_good, rgo_output) = build_province_rgos(map, catalog);

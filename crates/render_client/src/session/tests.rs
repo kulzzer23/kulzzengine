@@ -13,19 +13,119 @@ fn module_ui_action_reaches_module_command() {
     session.world.core.day = 31;
     session.world.core.country_treasuries[1] = core_sim::Fixed64::from_int(100);
     let read = core_sim::sdk::WorldRead::from_core(&session.world.core);
-    let panels = session.world.modules.export_all_panels(
-        core_sim::CountryId(session.player_country_id),
-        &read,
-    );
-    let panel = panels.iter().find(|panel| panel.slug == "war_exhaustion").expect("war panel");
-    let cmd = panel.items.iter().find_map(|item| match item {
-        core_sim::sdk::UiModuleItem::Button { cmd, .. } => Some(*cmd),
-        _ => None,
-    }).expect("propaganda button");
+    let panels = session
+        .world
+        .modules
+        .export_all_panels(core_sim::CountryId(session.player_country_id), &read);
+    let panel = panels
+        .iter()
+        .find(|panel| panel.slug == "war_exhaustion")
+        .expect("war panel");
+    let cmd = panel
+        .items
+        .iter()
+        .find_map(|item| match item {
+            core_sim::sdk::UiModuleItem::Button { cmd, .. } => Some(*cmd),
+            _ => None,
+        })
+        .expect("propaganda button");
     let before = session.world.country_treasuries[session.player_country_id as usize];
     let (_, _) = session.apply_game_ui_actions(vec![game_ui::UiAction::ModuleCmd(cmd)]);
     let after = session.world.country_treasuries[session.player_country_id as usize];
     assert!(after <= before);
+}
+
+#[test]
+fn army_menu_action_recruits_at_its_rally_point_and_focuses_the_army() {
+    let mut session = EngineSession::load_from_project_dir(&workspace_root())
+        .expect("workspace project.toml should load cleanly");
+    let player_id = session.player_country_id;
+    let mut snap = session.game_ui_snapshot().clone();
+    let rally = snap
+        .provinces
+        .iter()
+        .find(|province| {
+            province.owner == player_id
+                && province
+                    .fort
+                    .as_ref()
+                    .is_none_or(|fort| fort.occupier_id.is_none())
+        })
+        .expect("player should have an available rally province")
+        .clone();
+    let unit = snap
+        .unit_types
+        .iter()
+        .find(|unit| unit.valid)
+        .expect("catalog should contain a valid recruitable unit")
+        .clone();
+    let balance = unit.cost_raw.saturating_add(core_sim::Fixed64::SCALE * 10);
+    session.world.country_treasuries[player_id as usize] = core_sim::Fixed64::from_raw(balance);
+    session.selected_province = Some(rally.id);
+    snap = session.game_ui_snapshot().clone();
+    snap.treasury_raw = balance;
+    let dense_rally = session
+        .map
+        .index_of_id(rally.id)
+        .expect("rally province must have a map index") as u32;
+    let previous_armies = session.world.military.armies.len();
+
+    let docs = session.load_gui_documents().expect("game/gui must parse");
+    let mut engine = game_ui::GameUiEngine::new(docs, &[]);
+    let _ = engine.update_and_draw(1280, 720, 1.0, &snap, 0.016);
+    let army_count_before_open = session.world.military.armies.len();
+    let open_menu = engine
+        .input
+        .hit_regions
+        .iter()
+        .find(|region| region.id == "cmd:open_army_menu")
+        .expect("province card should have an army-menu button");
+    engine.input.cursor_x = open_menu.rect.x + open_menu.rect.w * 0.5;
+    engine.input.cursor_y = open_menu.rect.y + open_menu.rect.h * 0.5;
+    engine.input.mouse_just_pressed = true;
+    let (_, actions) = engine.update_and_draw(1280, 720, 1.0, &snap, 0.016);
+    assert!(actions.is_empty(), "province-card navigation is UI-only");
+    assert!(engine.is_army_menu_open());
+    assert_eq!(engine.rally_province_id, Some(u32::from(rally.id)));
+    assert_eq!(session.world.military.armies.len(), army_count_before_open);
+
+    let form = engine
+        .input
+        .hit_regions
+        .iter()
+        .find(|region| region.id == format!("army_form_{}", unit.id))
+        .expect("army menu should render the unit formation button");
+    assert!(matches!(
+        form.action,
+        Some(game_ui::UiAction::RecruitArmy {
+            province_id,
+            unit_type_id,
+            count: 1,
+        }) if province_id == u32::from(rally.id) && unit_type_id == unit.id
+    ));
+
+    engine.input.cursor_x = form.rect.x + form.rect.w * 0.5;
+    engine.input.cursor_y = form.rect.y + form.rect.h * 0.5;
+    engine.input.mouse_just_pressed = true;
+    let (_, actions) = engine.update_and_draw(1280, 720, 1.0, &snap, 0.016);
+    session.apply_game_ui_actions(actions);
+    assert_eq!(session.world.military.armies.len(), previous_armies + 1);
+    let (&army_id, army) = session
+        .world
+        .military
+        .armies
+        .iter()
+        .next_back()
+        .expect("recruitment should create an army");
+    assert_eq!(army.location, dense_rally);
+
+    let (focus, _) = session.apply_game_ui_actions(vec![game_ui::UiAction::FocusArmy {
+        army_id: army_id.0,
+        x: 12.5,
+        z: 31.0,
+    }]);
+    assert_eq!(focus, Some((12.5, 31.0)));
+    assert_eq!(session.selected_army, Some(army_id.0));
 }
 
 #[test]
@@ -156,7 +256,8 @@ fn army_spline_animation_samples_at_visual_progress() {
             &army,
             0.5,
             curve_t,
-        ).expect("sample");
+        )
+        .expect("sample");
         let expected_y = crate::height::sample_visual_height_y(
             &map.heights,
             map.width,
@@ -184,21 +285,24 @@ fn army_arrow_mesh_is_finite_and_nonempty() {
         adjacency_edges: Vec::new(),
     };
     let mut armies = std::collections::BTreeMap::new();
-    armies.insert(ArmyId(1), Army {
-        owner: CountryId(1),
-        location: 0,
-        regiments: vec![Regiment {
-            unit_type: core_sim::UnitTypeId(0),
-            manpower: Fixed64::from_int(1),
-            morale: Fixed64::ONE,
-        }],
-        path: vec![1, 2],
-        move_progress: Fixed64::from_raw(5_000),
-        supply_days: Fixed64::from_int(5),
-        in_combat: None,
-        retreating_to: None,
-        entered_from: None,
-    });
+    armies.insert(
+        ArmyId(1),
+        Army {
+            owner: CountryId(1),
+            location: 0,
+            regiments: vec![Regiment {
+                unit_type: core_sim::UnitTypeId(0),
+                manpower: Fixed64::from_int(1),
+                morale: Fixed64::ONE,
+            }],
+            path: vec![1, 2],
+            move_progress: Fixed64::from_raw(5_000),
+            supply_days: Fixed64::from_int(5),
+            in_combat: None,
+            retreating_to: None,
+            entered_from: None,
+        },
+    );
     let mesh = crate::army_arrows::build_army_arrow_mesh(
         &map,
         &map.heights,
@@ -208,7 +312,10 @@ fn army_arrow_mesh_is_finite_and_nonempty() {
         &std::collections::BTreeMap::from([(ArmyId(1), 0.5)]),
     );
     assert!(!mesh.is_empty());
-    assert!(mesh.iter().all(|v| v.pos.iter().all(|n| n.is_finite()) && v.color.iter().all(|n| n.is_finite())));
+    assert!(
+        mesh.iter()
+            .all(|v| v.pos.iter().all(|n| n.is_finite()) && v.color.iter().all(|n| n.is_finite()))
+    );
 }
 
 #[test]

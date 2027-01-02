@@ -1,5 +1,6 @@
 //! GameUiEngine: интеграция .gui DSL + taffy + cosmic-text + UiDrawList + UiInputState.
 
+mod army_menu;
 mod drawer;
 mod event_modal;
 mod hud;
@@ -40,6 +41,7 @@ pub struct LayoutBoundsReport {
     pub outliner: UiRect,
     pub map_controls: UiRect,
     pub province_card: Option<UiRect>,
+    pub army_menu: Option<UiRect>,
     /// Прямоугольник модального окна ожидающего события (если событие есть в очереди).
     pub event_modal: Option<UiRect>,
     /// Видимая область списка вариантов (по ней обрезается и по ней же идёт прокрутка).
@@ -56,9 +58,23 @@ enum InternalUiCmd {
     ToggleTab(UiDrawerTab),
     OpenTab(UiDrawerTab),
     CloseDrawer,
+    ToggleArmyMenu,
+    OpenArmyMenu,
+    CloseArmyMenu,
+    SetArmyTab(ArmyMenuTab),
+    RallyPrevious,
+    RallyNext,
+    RallyFromMap,
     ToggleCountryPicker,
     CloseCountryPicker,
     ToggleOutliner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmyMenuTab {
+    Levies,
+    Regular,
+    Armies,
 }
 
 pub struct GameUiEngine {
@@ -71,6 +87,10 @@ pub struct GameUiEngine {
     pub country_picker_open: bool,
     pub outliner_collapsed: bool,
     pub drawer_anim_t: f32,
+    pub army_menu_open: bool,
+    pub army_menu_tab: ArmyMenuTab,
+    pub rally_province_id: Option<u32>,
+    text_scale: f32,
 
     last_layout_key: (
         u64,
@@ -102,6 +122,10 @@ impl GameUiEngine {
             country_picker_open: false,
             outliner_collapsed: false,
             drawer_anim_t: 0.0,
+            army_menu_open: false,
+            army_menu_tab: ArmyMenuTab::Regular,
+            rally_province_id: None,
+            text_scale: UiScale::DEFAULT_TEXT_SCALE,
             last_layout_key: (u64::MAX, 0, 0, 0, None, false, false, 0, false, 0),
             cached_bounds: None,
             taffy: TaffyTree::new(),
@@ -119,6 +143,40 @@ impl GameUiEngine {
         self.last_layout_key.0 = u64::MAX;
     }
 
+    pub fn set_text_scale(&mut self, text_scale: f32) {
+        self.text_scale = text_scale.clamp(UiScale::MIN_TEXT_SCALE, UiScale::MAX_TEXT_SCALE);
+        self.last_layout_key.0 = u64::MAX;
+    }
+
+    pub fn toggle_army_menu(&mut self) {
+        if self.army_menu_open {
+            self.army_menu_open = false;
+        } else {
+            self.army_menu_open = true;
+            self.hide_overlapping_panels();
+        }
+        self.last_layout_key.0 = u64::MAX;
+    }
+
+    pub fn close_army_menu(&mut self) -> bool {
+        if !self.army_menu_open {
+            return false;
+        }
+        self.army_menu_open = false;
+        self.last_layout_key.0 = u64::MAX;
+        true
+    }
+
+    pub fn is_army_menu_open(&self) -> bool {
+        self.army_menu_open
+    }
+
+    fn hide_overlapping_panels(&mut self) {
+        self.active_tab = None;
+        self.drawer_anim_t = 0.0;
+        self.country_picker_open = false;
+    }
+
     pub fn reset_user_scale(&mut self) {
         self.scale.user_scale = 1.0;
         self.last_layout_key.0 = u64::MAX;
@@ -133,6 +191,7 @@ impl GameUiEngine {
         snap: &UiSnapshot,
     ) -> LayoutBoundsReport {
         self.scale = UiScale::compute(viewport_w, viewport_h, os_scale, self.scale.user_scale);
+        self.scale.text_scale = self.text_scale;
         let anim_q = (self.drawer_anim_t * 100.0).round() as u32;
         let scale_q = (self.scale.effective_scale * 100.0).round() as u32;
         let key = (
@@ -221,7 +280,8 @@ impl GameUiEngine {
         } else {
             s.px(430.0)
         };
-        let drawer = if self.drawer_anim_t > 0.02
+        let drawer = if !self.army_menu_open
+            && self.drawer_anim_t > 0.02
             && let Some(tab) = self.active_tab
         {
             let max_h = (s.viewport_h - rail_top - s.px(12.0)).max(s.px(240.0));
@@ -263,24 +323,42 @@ impl GameUiEngine {
             map_h,
         );
 
-        let province_card = snap.selected_province.as_ref().and_then(|sel| {
-            let px = if drawer.is_some() {
-                s.px(8.0) + rail_w + s.px(8.0) + drawer_w + s.px(10.0)
-            } else {
-                s.px(8.0) + rail_w + s.px(8.0)
-            };
-            let avail_w = (s.viewport_w - px - map_w - s.px(20.0)).max(s.px(280.0));
-            let cw = s.px(360.0).min(avail_w);
-            if px + cw >= s.viewport_w - s.px(12.0) {
-                return None;
-            }
-            let ch = if sel.is_sea {
-                s.px(126.0)
-            } else {
-                s.px(368.0)
-                    .min((s.viewport_h - top_h - s.px(64.0)).max(s.px(220.0)))
-            };
-            Some(UiRect::new(px, s.viewport_h - ch - s.px(14.0), cw, ch))
+        let province_card = (!self.army_menu_open)
+            .then_some(snap.selected_province.as_ref())
+            .flatten()
+            .and_then(|sel| {
+                let px = if drawer.is_some() {
+                    s.px(8.0) + rail_w + s.px(8.0) + drawer_w + s.px(10.0)
+                } else {
+                    s.px(8.0) + rail_w + s.px(8.0)
+                };
+                let avail_w = (s.viewport_w - px - map_w - s.px(20.0)).max(s.px(280.0));
+                let cw = s.px(360.0).min(avail_w);
+                if px + cw >= s.viewport_w - s.px(12.0) {
+                    return None;
+                }
+                let ch = if sel.is_sea {
+                    s.px(126.0)
+                } else {
+                    s.px(368.0)
+                        .min((s.viewport_h - top_h - s.px(64.0)).max(s.px(220.0)))
+                };
+                Some(UiRect::new(px, s.viewport_h - ch - s.px(14.0), cw, ch))
+            });
+
+        let army_menu = self.army_menu_open.then(|| {
+            let w = s
+                .px(820.0)
+                .min((s.viewport_w - s.px(24.0)).max(s.px(280.0)));
+            let h = s
+                .px(760.0)
+                .min((s.viewport_h - s.px(24.0)).max(s.px(300.0)));
+            UiRect::new(
+                ((s.viewport_w - w) * 0.5).max(0.0),
+                ((s.viewport_h - h) * 0.5).max(0.0),
+                w,
+                h,
+            )
         });
 
         let event_geometry = snap
@@ -303,6 +381,7 @@ impl GameUiEngine {
             outliner,
             map_controls,
             province_card,
+            army_menu,
             event_modal,
             event_modal_options_viewport,
             event_modal_options_content_h,
@@ -372,6 +451,30 @@ impl GameUiEngine {
                 }
                 InternalUiCmd::OpenTab(t) => self.active_tab = Some(t),
                 InternalUiCmd::CloseDrawer => self.active_tab = None,
+                InternalUiCmd::ToggleArmyMenu => self.toggle_army_menu(),
+                InternalUiCmd::OpenArmyMenu => {
+                    self.army_menu_open = true;
+                    self.hide_overlapping_panels();
+                    if let Some(province) = snap.selected_province.as_ref()
+                        && is_valid_rally(province, snap.country_id)
+                    {
+                        self.rally_province_id = Some(u32::from(province.id));
+                    }
+                    self.last_layout_key.0 = u64::MAX;
+                }
+                InternalUiCmd::CloseArmyMenu => {
+                    self.close_army_menu();
+                }
+                InternalUiCmd::SetArmyTab(tab) => self.army_menu_tab = tab,
+                InternalUiCmd::RallyPrevious => self.cycle_rally_point(snap, false),
+                InternalUiCmd::RallyNext => self.cycle_rally_point(snap, true),
+                InternalUiCmd::RallyFromMap => {
+                    if let Some(province) = snap.selected_province.as_ref()
+                        && is_valid_rally(province, snap.country_id)
+                    {
+                        self.rally_province_id = Some(u32::from(province.id));
+                    }
+                }
                 InternalUiCmd::ToggleCountryPicker => {
                     self.country_picker_open = !self.country_picker_open;
                 }
@@ -404,6 +507,10 @@ impl GameUiEngine {
 
         if let (Some(pr), Some(sel)) = (bounds.province_card, &snap.selected_province) {
             self.draw_province_card(&mut main_prims, &mut batches, pr, sel, snap);
+        }
+
+        if let Some(rect) = bounds.army_menu {
+            self.draw_army_menu(&mut main_prims, &mut batches, rect, snap);
         }
 
         if self.country_picker_open {
@@ -473,6 +580,40 @@ impl GameUiEngine {
     }
 }
 
+fn is_valid_rally(province: &crate::snapshot::UiProvince, country_id: u16) -> bool {
+    !province.is_sea
+        && province.owner == country_id
+        && province
+            .fort
+            .as_ref()
+            .is_none_or(|fort| fort.occupier_id.is_none())
+}
+
+impl GameUiEngine {
+    fn cycle_rally_point(&mut self, snap: &UiSnapshot, forward: bool) {
+        let provinces: Vec<_> = snap
+            .provinces
+            .iter()
+            .filter(|province| is_valid_rally(province, snap.country_id))
+            .collect();
+        if provinces.is_empty() {
+            self.rally_province_id = None;
+            return;
+        }
+        let current = self.rally_province_id.and_then(|id| {
+            provinces
+                .iter()
+                .position(|province| u32::from(province.id) == id)
+        });
+        let index = match (current, forward) {
+            (Some(index), true) => (index + 1) % provinces.len(),
+            (Some(index), false) => (index + provinces.len() - 1) % provinces.len(),
+            (None, _) => 0,
+        };
+        self.rally_province_id = Some(u32::from(provinces[index].id));
+    }
+}
+
 fn parse_internal_cmd(id: &str) -> Option<InternalUiCmd> {
     if let Some(rest) = id.strip_prefix("cmd:toggle_tab:") {
         let tab = match rest {
@@ -499,8 +640,23 @@ fn parse_internal_cmd(id: &str) -> Option<InternalUiCmd> {
         };
         return Some(InternalUiCmd::OpenTab(tab));
     }
+    if let Some(rest) = id.strip_prefix("cmd:army_tab:") {
+        let tab = match rest {
+            "levies" => ArmyMenuTab::Levies,
+            "regular" => ArmyMenuTab::Regular,
+            "armies" => ArmyMenuTab::Armies,
+            _ => return None,
+        };
+        return Some(InternalUiCmd::SetArmyTab(tab));
+    }
     match id {
         "cmd:close_drawer" => Some(InternalUiCmd::CloseDrawer),
+        "cmd:toggle_army_menu" => Some(InternalUiCmd::ToggleArmyMenu),
+        "cmd:open_army_menu" => Some(InternalUiCmd::OpenArmyMenu),
+        "cmd:close_army_menu" => Some(InternalUiCmd::CloseArmyMenu),
+        "cmd:army_rally_previous" => Some(InternalUiCmd::RallyPrevious),
+        "cmd:army_rally_next" => Some(InternalUiCmd::RallyNext),
+        "cmd:army_rally_map" => Some(InternalUiCmd::RallyFromMap),
         "cmd:toggle_country_picker" => Some(InternalUiCmd::ToggleCountryPicker),
         "cmd:close_country_picker" => Some(InternalUiCmd::CloseCountryPicker),
         "cmd:toggle_outliner" => Some(InternalUiCmd::ToggleOutliner),

@@ -146,8 +146,10 @@ impl StrategyCamera {
             }
 
             if self.pan_velocity != Vec2::ZERO {
-                let next_x = (self.target.x + self.pan_velocity.x * dt).clamp(-24.0, self.map_width + 24.0);
-                let next_z = (self.target.z + self.pan_velocity.y * dt).clamp(-112.0, self.map_height + 56.0);
+                let next_x =
+                    (self.target.x + self.pan_velocity.x * dt).clamp(-24.0, self.map_width + 24.0);
+                let next_z = (self.target.z + self.pan_velocity.y * dt)
+                    .clamp(-112.0, self.map_height + 56.0);
                 // Обнуляем компоненту скорости при упоре в край карты, чтобы не «залипала».
                 if (next_x == -24.0 && self.pan_velocity.x < 0.0)
                     || (next_x == self.map_width + 24.0 && self.pan_velocity.x > 0.0)

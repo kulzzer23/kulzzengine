@@ -138,7 +138,10 @@ pub enum DslValue {
     List(Vec<DslValue>),
     Block(Vec<DslField>),
     /// Именованный вложенный блок: `key "id" { ... }` (например, `option "accept" { ... }`).
-    NamedBlock { id: String, fields: Vec<DslField> },
+    NamedBlock {
+        id: String,
+        fields: Vec<DslField>,
+    },
 }
 
 impl DslValue {
@@ -348,13 +351,14 @@ impl<'a> Lexer<'a> {
                                 Some(other) => {
                                     report.push_error_at(
                                         "DSL_SYNTAX_ERROR",
-                                        format!("Неизвестная escape-последовательность '\\{}'", other),
+                                        format!(
+                                            "Неизвестная escape-последовательность '\\{}'",
+                                            other
+                                        ),
                                         path_buf.clone(),
                                         Some(self.line),
                                         Some(self.col.saturating_sub(1)),
-                                        Some(
-                                            "Допустимы \\\", \\\\, \\n, \\t, \\r.".to_string(),
-                                        ),
+                                        Some("Допустимы \\\", \\\\, \\n, \\t, \\r.".to_string()),
                                     );
                                     val.push(other);
                                 }
@@ -644,10 +648,7 @@ impl<'a> Parser<'a> {
                 fields.push(DslField {
                     leading_comments,
                     key,
-                    value: DslValue::NamedBlock {
-                        id,
-                        fields: nested,
-                    },
+                    value: DslValue::NamedBlock { id, fields: nested },
                     span: key_tok.span,
                 });
                 continue;
@@ -707,7 +708,8 @@ impl<'a> Parser<'a> {
                         Err(err) => {
                             let hint = match err {
                                 FixedParseError::TooManyDecimals => {
-                                    "Fixed64 поддерживает не более 4 знаков после точки.".to_string()
+                                    "Fixed64 поддерживает не более 4 знаков после точки."
+                                        .to_string()
                                 }
                                 FixedParseError::Overflow => {
                                     "Число выходит за диапазон Fixed64 (i64 при масштабе 10_000)."
@@ -736,8 +738,10 @@ impl<'a> Parser<'a> {
                                 self.path_buf(),
                                 Some(tok.span.line),
                                 Some(tok.span.column),
-                                Some("Целое число должно помещаться в знаковый 64-битный диапазон."
-                                    .to_string()),
+                                Some(
+                                    "Целое число должно помещаться в знаковый 64-битный диапазон."
+                                        .to_string(),
+                                ),
                             );
                             None
                         }
@@ -940,14 +944,12 @@ fn format_value(out: &mut String, val: &DslValue, indent: usize) {
                 out.push_str("[]");
                 return;
             }
-            let has_nested = items
-                .iter()
-                .any(|item| {
-                    matches!(
-                        item,
-                        DslValue::Block(_) | DslValue::List(_) | DslValue::NamedBlock { .. }
-                    )
-                });
+            let has_nested = items.iter().any(|item| {
+                matches!(
+                    item,
+                    DslValue::Block(_) | DslValue::List(_) | DslValue::NamedBlock { .. }
+                )
+            });
             if has_nested {
                 out.push_str("[\n");
                 for item in items {

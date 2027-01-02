@@ -8,10 +8,10 @@ use crate::map_painter_panel::draw_map_painter_section;
 use crate::player_hud::draw_player_hud;
 use crate::player_state::PlayerHudState;
 use crate::types::{EditorActions, EditorFrameData, EditorOutput, UiMode};
-use egui_dock::{DockArea, DockState, TabViewer};
-use vfs_parser::{EntityKind, Severity, validate_entity_id};
 use core_sim::sdk::{ConfigValue, FieldKind, ModuleHost};
+use egui_dock::{DockArea, DockState, TabViewer};
 use std::collections::BTreeMap;
+use vfs_parser::{EntityKind, Severity, validate_entity_id};
 
 /// Вкладки центральной рабочей области `egui_dock`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -249,7 +249,11 @@ impl EditorWorkspace {
             ui.strong(&snap.project_name);
             ui.separator();
 
-            let pause_label = if snap.paused { "▶ Пуск" } else { "⏸ Пауза" };
+            let pause_label = if snap.paused {
+                "▶ Пуск"
+            } else {
+                "⏸ Пауза"
+            };
             if ui.button(pause_label).clicked() {
                 actions.inspector.toggle_pause = true;
             }
@@ -277,10 +281,7 @@ impl EditorWorkspace {
                     format!("● {dirty_count} изм."),
                 );
             } else {
-                ui.label(
-                    egui::RichText::new("● 0 изм.")
-                        .color(egui::Color32::from_gray(145)),
-                );
+                ui.label(egui::RichText::new("● 0 изм.").color(egui::Color32::from_gray(145)));
             }
 
             if ui
@@ -360,11 +361,14 @@ impl EditorWorkspace {
             }
 
             ui.separator();
-            ui.monospace(format!("CatRev {:08x}", data.catalog_revision & 0xffff_ffff))
-                .on_hover_text(format!(
-                    "CatalogRev: {:#018x}\nSimHash:    {:#018x}\nArtHash:    {:#018x}",
-                    data.catalog_revision, snap.simulation_checksum, snap.client_assets_checksum
-                ));
+            ui.monospace(format!(
+                "CatRev {:08x}",
+                data.catalog_revision & 0xffff_ffff
+            ))
+            .on_hover_text(format!(
+                "CatalogRev: {:#018x}\nSimHash:    {:#018x}\nArtHash:    {:#018x}",
+                data.catalog_revision, snap.simulation_checksum, snap.client_assets_checksum
+            ));
         });
     }
 
@@ -475,7 +479,14 @@ impl EditorWorkspace {
                 let countries: Vec<_> = catalog
                     .countries
                     .iter()
-                    .map(|c| (c.id.clone(), c.name_ru.clone(), c.source_layer.clone(), c.source_path.clone()))
+                    .map(|c| {
+                        (
+                            c.id.clone(),
+                            c.name_ru.clone(),
+                            c.source_layer.clone(),
+                            c.source_path.clone(),
+                        )
+                    })
                     .collect();
                 self.draw_browser_group(ui, "Страны", EntityKind::Country, &countries, &q, data);
 
@@ -483,7 +494,14 @@ impl EditorWorkspace {
                 let goods: Vec<_> = catalog
                     .goods
                     .iter()
-                    .map(|g| (g.id.clone(), g.name_ru.clone(), g.source_layer.clone(), g.source_path.clone()))
+                    .map(|g| {
+                        (
+                            g.id.clone(),
+                            g.name_ru.clone(),
+                            g.source_layer.clone(),
+                            g.source_path.clone(),
+                        )
+                    })
                     .collect();
                 self.draw_browser_group(ui, "Товары", EntityKind::Good, &goods, &q, data);
 
@@ -491,7 +509,14 @@ impl EditorWorkspace {
                 let pops: Vec<_> = catalog
                     .pop_types
                     .iter()
-                    .map(|p| (p.id.clone(), p.name_ru.clone(), p.source_layer.clone(), p.source_path.clone()))
+                    .map(|p| {
+                        (
+                            p.id.clone(),
+                            p.name_ru.clone(),
+                            p.source_layer.clone(),
+                            p.source_path.clone(),
+                        )
+                    })
                     .collect();
                 self.draw_browser_group(ui, "Типы Попов", EntityKind::PopType, &pops, &q, data);
 
@@ -499,7 +524,14 @@ impl EditorWorkspace {
                 let mods: Vec<_> = catalog
                     .modifiers
                     .iter()
-                    .map(|m| (m.id.clone(), m.name_ru.clone(), m.source_layer.clone(), m.source_path.clone()))
+                    .map(|m| {
+                        (
+                            m.id.clone(),
+                            m.name_ru.clone(),
+                            m.source_layer.clone(),
+                            m.source_path.clone(),
+                        )
+                    })
                     .collect();
                 self.draw_browser_group(ui, "Модификаторы", EntityKind::Modifier, &mods, &q, data);
 
@@ -507,7 +539,14 @@ impl EditorWorkspace {
                 let mechs: Vec<_> = catalog
                     .mechanics
                     .iter()
-                    .map(|m| (m.id.clone(), m.name_ru.clone(), m.source_layer.clone(), m.source_path.clone()))
+                    .map(|m| {
+                        (
+                            m.id.clone(),
+                            m.name_ru.clone(),
+                            m.source_layer.clone(),
+                            m.source_path.clone(),
+                        )
+                    })
                     .collect();
                 self.draw_browser_group(ui, "Механики", EntityKind::Mechanic, &mechs, &q, data);
 
@@ -515,16 +554,19 @@ impl EditorWorkspace {
                 let buildings: Vec<_> = catalog
                     .buildings
                     .iter()
-                    .map(|b| (b.id.clone(), b.name_ru.clone(), b.source_layer.clone(), b.source_path.clone()))
+                    .map(|b| {
+                        (
+                            b.id.clone(),
+                            b.name_ru.clone(),
+                            b.source_layer.clone(),
+                            b.source_path.clone(),
+                        )
+                    })
                     .collect();
                 self.draw_browser_group(ui, "Здания", EntityKind::Building, &buildings, &q, data);
 
                 // Показываем также созданные в DirtyQueue, которых ещё нет в скомпилированном каталоге.
-                let new_drafts: Vec<_> = data
-                    .dirty_entries
-                    .iter()
-                    .filter(|d| d.is_new)
-                    .collect();
+                let new_drafts: Vec<_> = data.dirty_entries.iter().filter(|d| d.is_new).collect();
                 if !new_drafts.is_empty() {
                     ui.separator();
                     ui.strong("Новые черновики");
@@ -724,12 +766,8 @@ impl TabViewer for WorkspaceTabViewer<'_, '_> {
                 }
             }
             EditorTab::DataGrid => {
-                let out = draw_data_grid(
-                    ui,
-                    self.data_grid,
-                    self.data.provinces,
-                    self.data.countries,
-                );
+                let out =
+                    draw_data_grid(ui, self.data_grid, self.data.provinces, self.data.countries);
                 if out.set_owner.is_some() {
                     self.actions.set_province_owner = out.set_owner;
                 }
@@ -749,19 +787,35 @@ impl TabViewer for WorkspaceTabViewer<'_, '_> {
                             ui.heading(manifest.name_ru);
                             let slug = manifest.slug;
                             if let Some(schema) = host.config_schema_by_slug(slug) {
-                                let catalog_values = self.data.catalog.module_configs.iter()
+                                let catalog_values = self
+                                    .data
+                                    .catalog
+                                    .module_configs
+                                    .iter()
                                     .find(|config| config.slug == slug)
                                     .map(|config| config.values.as_slice())
                                     .unwrap_or(&[]);
                                 for (idx, spec) in schema.iter().enumerate() {
                                     let key = (slug.to_string(), spec.name.to_string());
-                                    let initial = catalog_values.get(idx).cloned()
-                                        .unwrap_or_else(|| match spec.kind {
-                                            FieldKind::Bool { default } => ConfigValue::Bool(default),
-                                            FieldKind::Int { default, .. } => ConfigValue::Int(default),
-                                            FieldKind::Fixed { default, .. } => ConfigValue::Fixed(default),
-                                            FieldKind::Text { default } => ConfigValue::Text(default.to_string()),
-                                            FieldKind::Enum { default, .. } => ConfigValue::Enum(default.to_string()),
+                                    let initial =
+                                        catalog_values.get(idx).cloned().unwrap_or_else(|| {
+                                            match spec.kind {
+                                                FieldKind::Bool { default } => {
+                                                    ConfigValue::Bool(default)
+                                                }
+                                                FieldKind::Int { default, .. } => {
+                                                    ConfigValue::Int(default)
+                                                }
+                                                FieldKind::Fixed { default, .. } => {
+                                                    ConfigValue::Fixed(default)
+                                                }
+                                                FieldKind::Text { default } => {
+                                                    ConfigValue::Text(default.to_string())
+                                                }
+                                                FieldKind::Enum { default, .. } => {
+                                                    ConfigValue::Enum(default.to_string())
+                                                }
+                                            }
                                         });
                                     let value = self.module_values.entry(key).or_insert(initial);
                                     ui.horizontal(|ui| {
@@ -770,12 +824,21 @@ impl TabViewer for WorkspaceTabViewer<'_, '_> {
                                             (FieldKind::Bool { .. }, ConfigValue::Bool(v)) => {
                                                 ui.checkbox(v, "");
                                             }
-                                            (FieldKind::Int { min, max, .. }, ConfigValue::Int(v)) => {
+                                            (
+                                                FieldKind::Int { min, max, .. },
+                                                ConfigValue::Int(v),
+                                            ) => {
                                                 let mut next = *v;
-                                                ui.add(egui::DragValue::new(&mut next).range(*min..=*max));
+                                                ui.add(
+                                                    egui::DragValue::new(&mut next)
+                                                        .range(*min..=*max),
+                                                );
                                                 *v = next;
                                             }
-                                            (FieldKind::Fixed { min, max, .. }, ConfigValue::Fixed(v)) => {
+                                            (
+                                                FieldKind::Fixed { min, max, .. },
+                                                ConfigValue::Fixed(v),
+                                            ) => {
                                                 let mut text = v.raw().to_string();
                                                 ui.text_edit_singleline(&mut text);
                                                 if let Ok(raw) = text.parse::<i64>() {
@@ -786,12 +849,19 @@ impl TabViewer for WorkspaceTabViewer<'_, '_> {
                                             (FieldKind::Text { .. }, ConfigValue::Text(v)) => {
                                                 ui.text_edit_singleline(v);
                                             }
-                                            (FieldKind::Enum { variants, .. }, ConfigValue::Enum(v)) => {
+                                            (
+                                                FieldKind::Enum { variants, .. },
+                                                ConfigValue::Enum(v),
+                                            ) => {
                                                 egui::ComboBox::from_id_salt((slug, spec.name))
                                                     .selected_text(v.as_str())
                                                     .show_ui(ui, |ui| {
                                                         for variant in *variants {
-                                                            ui.selectable_value(v, variant.to_string(), *variant);
+                                                            ui.selectable_value(
+                                                                v,
+                                                                variant.to_string(),
+                                                                *variant,
+                                                            );
                                                         }
                                                     });
                                             }

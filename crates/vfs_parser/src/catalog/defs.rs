@@ -258,13 +258,33 @@ pub struct EventDef {
 /// Декларативный эффект действия механики.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum DeclarativeEffect {
-    AddTreasury { amount: Fixed64 },
-    AddMechanicValue { target: String, amount: Fixed64 },
-    AddModifier { modifier: String, days: i64 },
-    AddVar { var: String, amount: Fixed64 },
-    SetVar { var: String, value: Fixed64 },
-    AddPool { target: String, amount: Fixed64 },
-    AddSituation { target: String, amount: Fixed64 },
+    AddTreasury {
+        amount: Fixed64,
+    },
+    AddMechanicValue {
+        target: String,
+        amount: Fixed64,
+    },
+    AddModifier {
+        modifier: String,
+        days: i64,
+    },
+    AddVar {
+        var: String,
+        amount: Fixed64,
+    },
+    SetVar {
+        var: String,
+        value: Fixed64,
+    },
+    AddPool {
+        target: String,
+        amount: Fixed64,
+    },
+    AddSituation {
+        target: String,
+        amount: Fixed64,
+    },
     AddCouncil {
         target: String,
         seat: Option<String>,
@@ -297,7 +317,13 @@ pub enum MechanicArchetype {
     ButtonSet {
         actions: Vec<MechanicActionDef>,
     },
-    Pool { min: Fixed64, max: Fixed64, initial: Fixed64, monthly_income: Fixed64, actions: Vec<MechanicActionDef> },
+    Pool {
+        min: Fixed64,
+        max: Fixed64,
+        initial: Fixed64,
+        monthly_income: Fixed64,
+        actions: Vec<MechanicActionDef>,
+    },
     Council {
         seats: Vec<CouncilSeatDef>,
         initial_influence: Fixed64,

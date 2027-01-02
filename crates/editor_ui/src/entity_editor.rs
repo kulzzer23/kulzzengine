@@ -198,10 +198,8 @@ impl EntityFormState {
                         "political_weight".to_string(),
                         format_fixed64(p.political_weight),
                     );
-                    s.strings.insert(
-                        "literacy_base".to_string(),
-                        format_fixed64(p.literacy_base),
-                    );
+                    s.strings
+                        .insert("literacy_base".to_string(), format_fixed64(p.literacy_base));
                     s.strings.insert(
                         "tax_efficiency".to_string(),
                         format_fixed64(p.tax_efficiency),
@@ -349,11 +347,7 @@ impl EntityFormState {
         s
     }
 
-    fn build_patch(
-        &self,
-        kind: EntityKind,
-        id: &str,
-    ) -> Result<EntityPatchRequest, String> {
+    fn build_patch(&self, kind: EntityKind, id: &str) -> Result<EntityPatchRequest, String> {
         let registry = SchemaRegistry::builtin();
         let spec = registry
             .entity_schema(kind)
@@ -407,18 +401,24 @@ impl EntityFormState {
                         .map(String::as_str)
                         .unwrap_or("0")
                         .trim();
-                    let parsed = raw
-                        .parse::<i64>()
-                        .map_err(|_| format!("Поле '{}': нецелое число '{}'", field_spec.label_ru, raw))?;
+                    let parsed = raw.parse::<i64>().map_err(|_| {
+                        format!("Поле '{}': нецелое число '{}'", field_spec.label_ru, raw)
+                    })?;
                     if let Some(lo) = min
                         && parsed < lo
                     {
-                        return Err(format!("Поле '{}': {} < минимума {}", field_spec.label_ru, parsed, lo));
+                        return Err(format!(
+                            "Поле '{}': {} < минимума {}",
+                            field_spec.label_ru, parsed, lo
+                        ));
                     }
                     if let Some(hi) = max
                         && parsed > hi
                     {
-                        return Err(format!("Поле '{}': {} > максимума {}", field_spec.label_ru, parsed, hi));
+                        return Err(format!(
+                            "Поле '{}': {} > максимума {}",
+                            field_spec.label_ru, parsed, hi
+                        ));
                     }
                     updates.insert(field_spec.key.to_string(), DslValue::Int(parsed));
                 }
@@ -624,9 +624,7 @@ pub fn draw_entity_editor(
     let is_mod_override = state.source_layer != "base"
         && state.source_layer != "builtin"
         && !state.source_layer.is_empty();
-    let has_dirty_draft = dirty_entries
-        .iter()
-        .any(|d| d.rel_path == state.rel_path);
+    let has_dirty_draft = dirty_entries.iter().any(|d| d.rel_path == state.rel_path);
 
     // Заголовок и источник.
     ui.horizontal_wrapped(|ui| {
@@ -687,7 +685,10 @@ pub fn draw_entity_editor(
     });
 
     if let Some(err) = &state.validation_error {
-        ui.colored_label(egui::Color32::from_rgb(240, 100, 100), format!("Ошибка: {err}"));
+        ui.colored_label(
+            egui::Color32::from_rgb(240, 100, 100),
+            format!("Ошибка: {err}"),
+        );
     }
 
     let refs = find_incoming_references(kind, &id, catalog);
@@ -773,8 +774,7 @@ fn draw_field_control(
                     state.dirty = true;
                 }
                 // Пустое необязательное поле — это «не задано», а не ошибка формата.
-                if !(buf.trim().is_empty() && !spec.required)
-                    && parse_fixed64(buf.trim()).is_err()
+                if !(buf.trim().is_empty() && !spec.required) && parse_fixed64(buf.trim()).is_err()
                 {
                     ui.colored_label(egui::Color32::from_rgb(240, 100, 100), "неверный Fixed64");
                 }
@@ -832,8 +832,7 @@ fn draw_field_control(
                 egui::ComboBox::from_id_salt(("ref", spec.key))
                     .selected_text(preview)
                     .show_ui(ui, |ui| {
-                        if !spec.required
-                            && ui.selectable_label(cur.is_empty(), "(нет)").clicked()
+                        if !spec.required && ui.selectable_label(cur.is_empty(), "(нет)").clicked()
                         {
                             cur.clear();
                             state.dirty = true;
@@ -1030,7 +1029,10 @@ fn draw_thresholds_editor(
                                 t.modifier.as_str()
                             })
                             .show_ui(ui, |ui| {
-                                if ui.selectable_label(t.modifier.is_empty(), "(нет)").clicked() {
+                                if ui
+                                    .selectable_label(t.modifier.is_empty(), "(нет)")
+                                    .clicked()
+                                {
                                     t.modifier.clear();
                                     state.dirty = true;
                                 }
@@ -1183,7 +1185,9 @@ fn draw_actions_editor(
                                 .selected_text(eff.kind.as_str())
                                 .show_ui(ui, |ui| {
                                     for tpl in registry.effects {
-                                        if ui.selectable_label(eff.kind == tpl.key, tpl.key).clicked()
+                                        if ui
+                                            .selectable_label(eff.kind == tpl.key, tpl.key)
+                                            .clicked()
                                         {
                                             eff.kind = tpl.key.to_string();
                                             state.dirty = true;
@@ -1305,8 +1309,7 @@ fn draw_actions_editor(
                                         state.dirty = true;
                                     }
                                 }
-                                "add_council" | "add_council_influence"
-                                | "add_council_loyalty" => {
+                                "add_council" | "add_council_influence" | "add_council_loyalty" => {
                                     egui::ComboBox::from_id_salt(("eff_council", a_idx, e_idx))
                                         .selected_text(eff.target.as_str())
                                         .show_ui(ui, |ui| {
@@ -1339,9 +1342,7 @@ fn draw_actions_editor(
                                                     eff.modifier.clear();
                                                     state.dirty = true;
                                                 }
-                                                for seat in council_seat_ids(
-                                                    catalog, &eff.target,
-                                                ) {
+                                                for seat in council_seat_ids(catalog, &eff.target) {
                                                     if ui
                                                         .selectable_label(
                                                             eff.modifier == seat,
@@ -1597,11 +1598,12 @@ fn action_to_form(a: &MechanicActionDef) -> ActionForm {
 }
 
 fn action_from_form(a: &ActionForm) -> Result<DslValue, String> {
-    let cd = a
-        .cooldown_days
-        .trim()
-        .parse::<i64>()
-        .map_err(|_| format!("Действие '{}': неверный cooldown '{}'", a.id, a.cooldown_days))?;
+    let cd = a.cooldown_days.trim().parse::<i64>().map_err(|_| {
+        format!(
+            "Действие '{}': неверный cooldown '{}'",
+            a.id, a.cooldown_days
+        )
+    })?;
 
     let mut cost_fields = Vec::new();
     for (k, v_str) in &a.cost {
@@ -1657,11 +1659,9 @@ fn action_from_form(a: &ActionForm) -> Result<DslValue, String> {
                 }
             }
             "add_modifier" => {
-                let days = eff
-                    .days
-                    .trim()
-                    .parse::<i64>()
-                    .map_err(|_| format!("Действие '{}', add_modifier days: '{}'", a.id, eff.days))?;
+                let days = eff.days.trim().parse::<i64>().map_err(|_| {
+                    format!("Действие '{}', add_modifier days: '{}'", a.id, eff.days)
+                })?;
                 DslField {
                     leading_comments: Vec::new(),
                     key: "add_modifier".to_string(),

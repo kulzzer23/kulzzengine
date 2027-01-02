@@ -41,10 +41,7 @@ pub(super) fn build_mechanic(
             let (Some(min), Some(max), Some(initial)) = (min, max, initial) else {
                 report.push_error_at(
                     "DSL_MISSING_REQUIRED",
-                    format!(
-                        "Механика gauge '{}' требует поля min, max и initial",
-                        id
-                    ),
+                    format!("Механика gauge '{}' требует поля min, max и initial", id),
                     path_buf,
                     Some(item.decl.span.line),
                     Some(item.decl.span.column),
@@ -85,27 +82,34 @@ pub(super) fn build_mechanic(
             }
         }
         "pool" => {
-            let min = get_fixed(f,"min").unwrap_or(Fixed64::ZERO);
-            let max = get_fixed(f,"max").unwrap_or(Fixed64::from_raw(1_000_000));
-            let initial = get_fixed(f,"initial").unwrap_or(min);
+            let min = get_fixed(f, "min").unwrap_or(Fixed64::ZERO);
+            let max = get_fixed(f, "max").unwrap_or(Fixed64::from_raw(1_000_000));
+            let initial = get_fixed(f, "initial").unwrap_or(min);
             if min > max || initial < min || initial > max {
-                report.push_error_at("DSL_VALUE_OUT_OF_RANGE", format!("Pool {id}: min <= initial <= max"), path_buf, Some(item.decl.span.line), Some(item.decl.span.column), None);
+                report.push_error_at(
+                    "DSL_VALUE_OUT_OF_RANGE",
+                    format!("Pool {id}: min <= initial <= max"),
+                    path_buf,
+                    Some(item.decl.span.line),
+                    Some(item.decl.span.column),
+                    None,
+                );
                 return None;
             }
-            MechanicArchetype::Pool { min, max, initial, monthly_income: get_fixed(f,"monthly_income").unwrap_or(Fixed64::ZERO), actions }
+            MechanicArchetype::Pool {
+                min,
+                max,
+                initial,
+                monthly_income: get_fixed(f, "monthly_income").unwrap_or(Fixed64::ZERO),
+                actions,
+            }
         }
         "button_set" => MechanicArchetype::ButtonSet { actions },
         "council" => {
             let initial_influence = get_fixed(f, "initial_influence").unwrap_or(Fixed64::ZERO);
             let initial_loyalty = get_fixed(f, "initial_loyalty").unwrap_or(Fixed64::ZERO);
-            let mut seats = parse_council_seats(
-                f,
-                &id,
-                initial_influence,
-                initial_loyalty,
-                path,
-                report,
-            );
+            let mut seats =
+                parse_council_seats(f, &id, initial_influence, initial_loyalty, path, report);
             seats.sort_by(|a, b| a.id.cmp(&b.id));
             MechanicArchetype::Council {
                 seats,
@@ -145,7 +149,10 @@ pub(super) fn build_mechanic(
             if initial.raw() < min.raw() || initial.raw() > max.raw() {
                 report.push_error_at(
                     "DSL_VALUE_OUT_OF_RANGE",
-                    format!("В situation '{}' initial выходит за диапазон [min..=max]", id),
+                    format!(
+                        "В situation '{}' initial выходит за диапазон [min..=max]",
+                        id
+                    ),
                     path_buf.clone(),
                     Some(item.decl.span.line),
                     Some(item.decl.span.column),
@@ -227,7 +234,10 @@ pub(super) fn parse_council_seats(
         let Some(seat_id) = get_string(b, "id") else {
             report.push_error_at(
                 "DSL_MISSING_REQUIRED",
-                format!("Место совета в механике '{}' требует строковое поле 'id'", mech_id),
+                format!(
+                    "Место совета в механике '{}' требует строковое поле 'id'",
+                    mech_id
+                ),
                 path_buf.clone(),
                 Some(sf.span.line),
                 Some(sf.span.column),
@@ -250,8 +260,7 @@ pub(super) fn parse_council_seats(
             continue;
         }
         let name_ru = get_string(b, "name_ru").unwrap_or_else(|| seat_id.clone());
-        let initial_influence =
-            get_fixed(b, "initial_influence").unwrap_or(default_influence);
+        let initial_influence = get_fixed(b, "initial_influence").unwrap_or(default_influence);
         let initial_loyalty = get_fixed(b, "initial_loyalty").unwrap_or(default_loyalty);
         let high_loyalty_threshold =
             get_fixed(b, "high_loyalty_threshold").unwrap_or(Fixed64::from_raw(7_000));
@@ -327,10 +336,7 @@ pub(super) fn parse_situation_phases(
             _ => {
                 report.push_error_at(
                     "DSL_MISSING_REQUIRED",
-                    format!(
-                        "Фаза в механике '{}' требует range = [lo, hi]",
-                        mech_id
-                    ),
+                    format!("Фаза в механике '{}' требует range = [lo, hi]", mech_id),
                     path_buf.clone(),
                     Some(pf.span.line),
                     Some(pf.span.column),
@@ -339,8 +345,10 @@ pub(super) fn parse_situation_phases(
                 continue;
             }
         };
-        let (lo, hi) = match (value_as_fixed(&range_items[0]), value_as_fixed(&range_items[1]))
-        {
+        let (lo, hi) = match (
+            value_as_fixed(&range_items[0]),
+            value_as_fixed(&range_items[1]),
+        ) {
             (Ok(lo), Ok(hi)) => (lo, hi),
             _ => {
                 report.push_error_at(
@@ -357,10 +365,7 @@ pub(super) fn parse_situation_phases(
                 continue;
             }
         };
-        if lo.raw() > hi.raw()
-            || lo.raw() < sit_min.raw()
-            || hi.raw() > sit_max.raw()
-        {
+        if lo.raw() > hi.raw() || lo.raw() < sit_min.raw() || hi.raw() > sit_max.raw() {
             report.push_error_at(
                 "DSL_VALUE_OUT_OF_RANGE",
                 format!(
@@ -480,7 +485,13 @@ pub(super) fn parse_thresholds(
 
     // Проверка пересечений диапазонов порогов (замкнутые интервалы [min, max]).
     let mut sorted_idx: Vec<usize> = (0..thresholds.len()).collect();
-    sorted_idx.sort_by_key(|&i| (thresholds[i].min, thresholds[i].max, thresholds[i].id.clone()));
+    sorted_idx.sort_by_key(|&i| {
+        (
+            thresholds[i].min,
+            thresholds[i].max,
+            thresholds[i].id.clone(),
+        )
+    });
     for pair in sorted_idx.windows(2) {
         let a = &thresholds[pair[0]];
         let b = &thresholds[pair[1]];
@@ -494,8 +505,10 @@ pub(super) fn parse_thresholds(
                 path_buf.clone(),
                 Some(tf.span.line),
                 Some(tf.span.column),
-                Some("Разделите границы порогов без пересечения (например, 0..25 и 26..74)."
-                    .to_string()),
+                Some(
+                    "Разделите границы порогов без пересечения (например, 0..25 и 26..74)."
+                        .to_string(),
+                ),
             );
         }
     }
@@ -530,7 +543,10 @@ pub(super) fn parse_actions(
         let Some(id) = get_string(b, "id") else {
             report.push_error_at(
                 "DSL_MISSING_REQUIRED",
-                format!("Действие в механике '{}' требует строковое поле 'id'", mech_id),
+                format!(
+                    "Действие в механике '{}' требует строковое поле 'id'",
+                    mech_id
+                ),
                 path_buf.clone(),
                 Some(af.span.line),
                 Some(af.span.column),

@@ -40,8 +40,8 @@ pub use map_data::{
     encode_biomes_png, encode_heightmap_png, encode_png_bytes, encode_provinces_png,
     is_valid_biome_code, load_map_from_vfs, next_free_province_id, next_free_unique_rgb,
     parse_map_biomes_filename, parse_map_filenames, province_pixel_counts, rebuild_adjacency_edges,
-    serialize_definitions_toml, serialize_definitions_toml_with_biomes,
-    terrain_name_to_biome_code, validate_map_before_save,
+    serialize_definitions_toml, serialize_definitions_toml_with_biomes, terrain_name_to_biome_code,
+    validate_map_before_save,
 };
 pub use schema::{
     EffectTemplateSpec, EntityKind, EntitySchemaSpec, FieldKind, FieldSpec, SchemaRegistry,

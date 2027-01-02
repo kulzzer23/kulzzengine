@@ -136,13 +136,17 @@ fn map_encode_atomic_write_and_reload_roundtrip_is_bitwise_exact() {
 
     let mut save_diag = DiagnosticReport::new();
     validate_map_before_save(&orig, &mut save_diag);
-    assert!(!save_diag.has_errors(), "unexpected save errors: {:?}", save_diag.items);
+    assert!(
+        !save_diag.has_errors(),
+        "unexpected save errors: {:?}",
+        save_diag.items
+    );
 
     let prov_png = encode_provinces_png(&orig).expect("encode Rgb8 provinces.png");
     let hm_png = encode_heightmap_png(&orig).expect("encode L16 heightmap.png");
     let biomes_png = encode_biomes_png(&orig).expect("encode L8 biomes.png");
-    let defs_toml =
-        serialize_definitions_toml(&orig, "provinces.png", "heightmap.png").expect("serialize toml");
+    let defs_toml = serialize_definitions_toml(&orig, "provinces.png", "heightmap.png")
+        .expect("serialize toml");
 
     let map_dir = tmp.path().join("game/map/test_map");
     atomic_write_text(&tmp.path().join("project.toml"), minimal_project_toml()).unwrap();
@@ -155,7 +159,11 @@ fn map_encode_atomic_write_and_reload_roundtrip_is_bitwise_exact() {
     let vfs_fb = VfsRoot::from_project_dir(tmp.path(), &[], &mut fb_diag).unwrap();
     let fb_map = load_map_from_vfs(&vfs_fb, "map/test_map", &mut fb_diag)
         .expect("map without biomes.png must fall back cleanly");
-    assert!(fb_diag.is_ok_strict(), "fallback should have zero errors/warnings: {:?}", fb_diag.items);
+    assert!(
+        fb_diag.is_ok_strict(),
+        "fallback should have zero errors/warnings: {:?}",
+        fb_diag.items
+    );
     assert_eq!(
         fb_map.biomes,
         build_biomes_from_definitions(&orig.province_ids, &orig.definitions)
@@ -259,7 +267,11 @@ fn next_free_id_and_unique_rgb_avoid_collisions() {
     let mut diag = DiagnosticReport::new();
     validate_map_before_save(&zero_map, &mut diag);
     assert!(!diag.has_errors());
-    assert!(diag.items.iter().any(|d| d.code == "MAP_PROVINCE_ZERO_PIXELS"));
+    assert!(
+        diag.items
+            .iter()
+            .any(|d| d.code == "MAP_PROVINCE_ZERO_PIXELS")
+    );
 }
 
 #[test]
@@ -317,7 +329,11 @@ fn country_with_zero_provinces_is_allowed_while_collisions_and_missing_owners_fa
     let mut report = DiagnosticReport::new();
     let vfs = VfsRoot::from_project_dir(tmp.path(), &[], &mut report).unwrap();
     let cat = compile_catalog_from_vfs(&vfs, Some(&map), &mut report);
-    assert!(report.is_ok_strict(), "zero-province country must not error/warn: {:?}", report.items);
+    assert!(
+        report.is_ok_strict(),
+        "zero-province country must not error/warn: {:?}",
+        report.items
+    );
     assert!(
         report
             .items

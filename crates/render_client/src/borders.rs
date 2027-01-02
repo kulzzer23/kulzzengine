@@ -874,7 +874,10 @@ mod tests {
         assert_eq!(simp.first(), jittered.first());
         assert_eq!(simp.last(), jittered.last());
         // Вершина сгиба (5.0, 3.0) должна сохраниться.
-        assert!(simp.iter().any(|p| (p[0] - 5.0).abs() < 1e-3 && (p[1] - 3.0).abs() < 1e-3));
+        assert!(
+            simp.iter()
+                .any(|p| (p[0] - 5.0).abs() < 1e-3 && (p[1] - 3.0).abs() < 1e-3)
+        );
     }
 
     #[test]
@@ -938,11 +941,15 @@ mod tests {
         );
         // После объединения владельца внешняя граница исчезает и превращается во внутреннюю.
         assert!(
-            polylines_unified.iter().all(|p| p.kind != BorderKind::LandFrontier),
+            polylines_unified
+                .iter()
+                .all(|p| p.kind != BorderKind::LandFrontier),
             "unified island must have no LandFrontier borders"
         );
         assert!(
-            polylines_unified.iter().any(|p| p.kind == BorderKind::InnerProvince),
+            polylines_unified
+                .iter()
+                .any(|p| p.kind == BorderKind::InnerProvince),
             "unified island should keep InnerProvince border between prov 1 and 2"
         );
         assert_ne!(mesh_split.frontier_segments, mesh_unified.frontier_segments);
@@ -984,8 +991,14 @@ mod tests {
         let opts = BorderMeshOptions::for_map(20_000, 22.0);
         let mesh = build_border_mesh(&ids, &heights, 8, 8, &owners, &is_sea, opts);
 
-        assert!(mesh.frontier_segments > 0, "expected country frontier segments");
-        assert!(mesh.inner_segments > 0, "expected internal province segments");
+        assert!(
+            mesh.frontier_segments > 0,
+            "expected country frontier segments"
+        );
+        assert!(
+            mesh.inner_segments > 0,
+            "expected internal province segments"
+        );
         assert!(mesh.coast_segments > 0, "expected coastline segments");
         // Сумма классов должна точно равняться общему числу сегментов (без дублирования).
         assert_eq!(
@@ -998,7 +1011,11 @@ mod tests {
             if v.kind == BorderKind::InnerProvince as u32 as f32
                 || v.kind == BorderKind::LandFrontier as u32 as f32
             {
-                assert!(v.pos[2] <= 7.01, "land border leaked into sea↔sea zone: {:?}", v.pos);
+                assert!(
+                    v.pos[2] <= 7.01,
+                    "land border leaked into sea↔sea zone: {:?}",
+                    v.pos
+                );
             }
         }
     }

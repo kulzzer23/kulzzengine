@@ -237,11 +237,7 @@ pub fn default_fields_for_entity(
             m.insert("name_ru".to_string(), DslValue::String(id.to_string()));
             m.insert(
                 "color".to_string(),
-                DslValue::List(vec![
-                    DslValue::Int(r),
-                    DslValue::Int(g),
-                    DslValue::Int(b),
-                ]),
+                DslValue::List(vec![DslValue::Int(r), DslValue::Int(g), DslValue::Int(b)]),
             );
             m.insert(
                 "starting_treasury".to_string(),
@@ -254,7 +250,10 @@ pub fn default_fields_for_entity(
         }
         EntityKind::Good => {
             m.insert("name_ru".to_string(), DslValue::String(id.to_string()));
-            m.insert("category".to_string(), DslValue::String("basic".to_string()));
+            m.insert(
+                "category".to_string(),
+                DslValue::String("basic".to_string()),
+            );
             m.insert("base_price".to_string(), DslValue::Fixed(Fixed64::ONE));
             m.insert("depletable".to_string(), DslValue::Bool(false));
         }
@@ -322,7 +321,10 @@ pub fn default_fields_for_entity(
             m.insert("build_cost_goods".to_string(), DslValue::Block(Vec::new()));
             m.insert("inputs".to_string(), DslValue::Block(Vec::new()));
             m.insert("outputs".to_string(), DslValue::Block(Vec::new()));
-            m.insert("upkeep_treasury".to_string(), DslValue::Fixed(Fixed64::ZERO));
+            m.insert(
+                "upkeep_treasury".to_string(),
+                DslValue::Fixed(Fixed64::ZERO),
+            );
             m.insert("max_level".to_string(), DslValue::Int(5));
         }
     }
@@ -410,12 +412,14 @@ fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Нормализует относительный путь и возвращает безопасный путь внутри `<project_root>/.autosave/`.
 fn resolve_autosave_path(project_root: &Path, rel_path: &str) -> io::Result<(String, PathBuf)> {
-    let norm = normalize_rel_path(rel_path).filter(|s| !s.is_empty()).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("Unsafe autosave relative path: {}", rel_path),
-        )
-    })?;
+    let norm = normalize_rel_path(rel_path)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Unsafe autosave relative path: {}", rel_path),
+            )
+        })?;
     let autosave_root = project_root.join(AUTOSAVE_DIR_NAME);
     let mut full = autosave_root;
     for seg in norm.split('/') {

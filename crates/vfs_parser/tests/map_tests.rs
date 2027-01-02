@@ -130,8 +130,15 @@ base_tax = 0
     let vfs = VfsRoot::from_project_dir(tmp.path(), &[], &mut report).unwrap();
     let map = load_map_from_vfs(&vfs, "map/test_basin", &mut report).expect("valid map must load");
 
-    assert!(report.is_ok_strict(), "unexpected diagnostics: {:?}", report.items);
-    assert_eq!(map.definitions.iter().map(|d| d.id).collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+    assert!(
+        report.is_ok_strict(),
+        "unexpected diagnostics: {:?}",
+        report.items
+    );
+    assert_eq!(
+        map.definitions.iter().map(|d| d.id).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4]
+    );
     assert_eq!(map.index_of_id(1), Some(0));
     assert_eq!(map.index_of_id(4), Some(3));
     assert_eq!(map.province_id_at(0, 0), Some(1));
@@ -142,11 +149,18 @@ base_tax = 0
     // Edges must be strictly sorted with a < b and no duplicates:
     // (0,1) sea-sea, (0,2) coastal, (1,3) coastal, (2,3) land-mountain.
     assert_eq!(map.adjacency_edges.len(), 4);
-    assert!(map.adjacency_edges.windows(2).all(|w| (w[0].a, w[0].b) < (w[1].a, w[1].b)));
+    assert!(
+        map.adjacency_edges
+            .windows(2)
+            .all(|w| (w[0].a, w[0].b) < (w[1].a, w[1].b))
+    );
     assert_eq!(map.adjacency_edges[0].flags, EDGE_FLAG_SEA);
     assert_eq!(map.adjacency_edges[1].flags, EDGE_FLAG_COASTAL);
     assert_eq!(map.adjacency_edges[2].flags, EDGE_FLAG_COASTAL);
-    assert_eq!(map.adjacency_edges[3].flags, EDGE_FLAG_LAND | EDGE_FLAG_MOUNTAIN);
+    assert_eq!(
+        map.adjacency_edges[3].flags,
+        EDGE_FLAG_LAND | EDGE_FLAG_MOUNTAIN
+    );
 }
 
 #[test]
@@ -199,7 +213,12 @@ name = "A"
     let mut report = DiagnosticReport::new();
     let vfs = VfsRoot::from_project_dir(tmp.path(), &[], &mut report).unwrap();
     assert!(load_map_from_vfs(&vfs, "map/test_basin", &mut report).is_none());
-    assert!(report.items.iter().any(|d| d.code == "MAP_PROVINCES_SIZE_MISMATCH"));
+    assert!(
+        report
+            .items
+            .iter()
+            .any(|d| d.code == "MAP_PROVINCES_SIZE_MISMATCH")
+    );
 }
 
 #[test]
@@ -259,7 +278,8 @@ name = "Tiny"
 
     let mut report = DiagnosticReport::new();
     let vfs = VfsRoot::from_project_dir(tmp.path(), &[], &mut report).unwrap();
-    let map = load_map_from_vfs(&vfs, "map/test_basin", &mut report).expect("tiny province warns only");
+    let map =
+        load_map_from_vfs(&vfs, "map/test_basin", &mut report).expect("tiny province warns only");
     assert_eq!(map.definitions.len(), 2);
     assert!(!report.has_errors());
     assert!(report.items.iter().any(|d| d.code == "MAP_PROVINCE_TINY"));
@@ -273,14 +293,22 @@ fn workspace_mirror_basin_loads_cleanly() {
     let entry_map = vfs.manifest.simulation.entry_map.clone();
     let map = load_map_from_vfs(&vfs, &entry_map, &mut report).expect("mirror_basin must load");
 
-    assert!(report.is_ok_strict(), "unexpected diagnostics: {:?}", report.items);
+    assert!(
+        report.is_ok_strict(),
+        "unexpected diagnostics: {:?}",
+        report.items
+    );
     assert_eq!(map.width, 1024);
     assert_eq!(map.height, 512);
     assert!(map.definitions.len() >= 100);
     assert!(map.land_province_count() >= 80);
     assert!(map.sea_province_count() >= 15);
     assert!(!map.adjacency_edges.is_empty());
-    assert!(map.adjacency_edges.windows(2).all(|w| (w[0].a, w[0].b) < (w[1].a, w[1].b)));
+    assert!(
+        map.adjacency_edges
+            .windows(2)
+            .all(|w| (w[0].a, w[0].b) < (w[1].a, w[1].b))
+    );
 }
 
 #[test]
@@ -315,7 +343,11 @@ default_ruleset = "common/defines.dsl"
     let cs_before = vfs_before.checksums(&mut report);
 
     fs::create_dir_all(game_dir.join("gfx/terrain")).unwrap();
-    fs::write(game_dir.join("gfx/terrain/0_plains_albedo.png"), b"fake_png_bytes").unwrap();
+    fs::write(
+        game_dir.join("gfx/terrain/0_plains_albedo.png"),
+        b"fake_png_bytes",
+    )
+    .unwrap();
 
     let vfs_after = VfsRoot::from_project_dir(base, &[], &mut report).unwrap();
     let cs_after = vfs_after.checksums(&mut report);

@@ -272,17 +272,20 @@ impl StrokeAccumulator {
         {
             return;
         }
-        let entry = self.meta.entry(prov_id).or_insert_with(|| ProvinceMetaDelta {
-            prov_id,
-            old_owner,
-            new_owner: old_owner,
-            old_terrain: old_terrain.to_string(),
-            new_terrain: old_terrain.to_string(),
-            old_is_sea,
-            new_is_sea: old_is_sea,
-            old_base_tax,
-            new_base_tax: old_base_tax,
-        });
+        let entry = self
+            .meta
+            .entry(prov_id)
+            .or_insert_with(|| ProvinceMetaDelta {
+                prov_id,
+                old_owner,
+                new_owner: old_owner,
+                old_terrain: old_terrain.to_string(),
+                new_terrain: old_terrain.to_string(),
+                old_is_sea,
+                new_is_sea: old_is_sea,
+                old_base_tax,
+                new_base_tax: old_base_tax,
+            });
         entry.new_owner = new_owner;
         entry.new_terrain = new_terrain.to_string();
         entry.new_is_sea = new_is_sea;
@@ -448,7 +451,11 @@ pub struct ApplyDeltaResult {
 }
 
 /// Применяет (`forward = true`) или откатывает (`forward = false`) `StrokeDelta` к `LoadedMap`.
-pub fn apply_stroke_delta(map: &mut LoadedMap, delta: &StrokeDelta, forward: bool) -> ApplyDeltaResult {
+pub fn apply_stroke_delta(
+    map: &mut LoadedMap,
+    delta: &StrokeDelta,
+    forward: bool,
+) -> ApplyDeltaResult {
     let mut res = ApplyDeltaResult::default();
     let w = map.width;
 
@@ -504,7 +511,11 @@ pub fn apply_stroke_delta(map: &mut LoadedMap, delta: &StrokeDelta, forward: boo
         if let Some(idx) = map.index_of_id(meta.prov_id)
             && let Some(def) = map.definitions.get_mut(idx)
         {
-            let target_owner = if forward { meta.new_owner } else { meta.old_owner };
+            let target_owner = if forward {
+                meta.new_owner
+            } else {
+                meta.old_owner
+            };
             let target_terrain = if forward {
                 &meta.new_terrain
             } else {
@@ -642,7 +653,8 @@ fn sample_brush_weight(x: u32, y: u32, cx: f32, cz: f32, settings: &MapBrushSett
                 return 0.0;
             }
             let speck = brush_hash(x, y, 0xC0DE);
-            let density = ((1.0 - base) * 1.15).clamp(0.0, 1.0) * settings.strength.clamp(0.15, 1.0);
+            let density =
+                ((1.0 - base) * 1.15).clamp(0.0, 1.0) * settings.strength.clamp(0.15, 1.0);
             if speck > density {
                 return 0.0;
             }
@@ -788,9 +800,7 @@ pub fn apply_terrain_brush(
                 } else {
                     brush_hash(x, y, 0x9E37) <= weight * 2.0
                 };
-                if pass_dither
-                    && let Some(slot) = map.biomes.get_mut(idx)
-                {
+                if pass_dither && let Some(slot) = map.biomes.get_mut(idx) {
                     let old_b = *slot;
                     if old_b != target_code {
                         *slot = target_code;
@@ -1158,7 +1168,10 @@ mod tests {
             .collect();
         let graph = CsrGraph::from_edges(definitions.len(), &edges);
         let owners = definitions.iter().map(|d| d.owner_id).collect();
-        let taxes = definitions.iter().map(|d| Fixed64::from_raw(d.base_tax)).collect();
+        let taxes = definitions
+            .iter()
+            .map(|d| Fixed64::from_raw(d.base_tax))
+            .collect();
         let world = WorldState::from_map_data(definitions.len(), 7, owners, taxes, graph, 42);
         (map, world)
     }
@@ -1177,7 +1190,9 @@ mod tests {
 
         let mut acc = StrokeAccumulator::new();
         // Paint across boundary of sea (x<4) and land prov 2 (x>=4).
-        assert!(apply_owner_brush(&mut map, &mut world, 4.5, 8.0, &settings, &mut acc));
+        assert!(apply_owner_brush(
+            &mut map, &mut world, 4.5, 8.0, &settings, &mut acc
+        ));
         let delta = acc.finish();
         // Sea must remain owner 0.
         assert_eq!(map.definition_of_id(1).unwrap().owner_id, 0);
@@ -1237,7 +1252,9 @@ mod tests {
             ..settings.clone()
         };
         map.heights[8 * 16 + 8] = 35_000;
-        assert!(apply_height_brush(&mut map, 8.5, 8.5, &flat_settings, 22_000, &mut acc_flat).is_some());
+        assert!(
+            apply_height_brush(&mut map, 8.5, 8.5, &flat_settings, 22_000, &mut acc_flat).is_some()
+        );
         assert!(map.heights[8 * 16 + 8] < 35_000);
 
         // Smooth test
@@ -1249,7 +1266,17 @@ mod tests {
             ..settings
         };
         map.heights[8 * 16 + 8] = 50_000;
-        assert!(apply_height_brush(&mut map, 8.5, 8.5, &smooth_settings, 22_000, &mut acc_smooth).is_some());
+        assert!(
+            apply_height_brush(
+                &mut map,
+                8.5,
+                8.5,
+                &smooth_settings,
+                22_000,
+                &mut acc_smooth
+            )
+            .is_some()
+        );
         assert!(map.heights[8 * 16 + 8] < 50_000);
     }
 

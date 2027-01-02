@@ -2,8 +2,8 @@ mod map_gen;
 mod terrain_gen;
 
 use clap::Parser;
-use core_sim::{CsrGraph, Fixed64, MechanicKindRule, WorldState};
 use core_sim::sdk::ModuleHost;
+use core_sim::{CsrGraph, Fixed64, MechanicKindRule, WorldState};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,7 +13,10 @@ use vfs_parser::{
 };
 
 #[derive(Debug, Parser)]
-#[command(name = "sim_observer", about = "Headless simulation observer and validator")]
+#[command(
+    name = "sim_observer",
+    about = "Headless simulation observer and validator"
+)]
 struct Cli {
     #[arg(long)]
     validate: bool,
@@ -84,7 +87,9 @@ fn simulation_checksum_with_modules(vfs_checksum: u64) -> u64 {
     }
 }
 
-fn register_modules_for_observer(host: &mut ModuleHost) -> Result<(), core_sim::sdk::ModuleInitError> {
+fn register_modules_for_observer(
+    host: &mut ModuleHost,
+) -> Result<(), core_sim::sdk::ModuleInitError> {
     core_sim::modules::register_all_modules(host)
 }
 
@@ -111,17 +116,26 @@ fn validate_live_modules(
         }
     }
     let country_count = usize::from(max_owner) + 1;
-    let mut world = WorldState::from_map_data(province_count, country_count, owners, taxes, graph, 42);
+    let mut world =
+        WorldState::from_map_data(province_count, country_count, owners, taxes, graph, 42);
     if vfs_parser::configure_world_from_catalog(&mut world, map, catalog, rules).is_err() {
         return Vec::new();
     }
     let read = core_sim::sdk::WorldRead::from_core(&world.core);
-    world.modules.validate_all(&read).into_iter().map(|(id, diag)| {
-        let slug = world.modules.manifests().find(|manifest| manifest.id == id)
-            .map(|manifest| manifest.slug.to_string())
-            .unwrap_or_else(|| format!("module#{}", id.0));
-        (slug, diag)
-    }).collect()
+    world
+        .modules
+        .validate_all(&read)
+        .into_iter()
+        .map(|(id, diag)| {
+            let slug = world
+                .modules
+                .manifests()
+                .find(|manifest| manifest.id == id)
+                .map(|manifest| manifest.slug.to_string())
+                .unwrap_or_else(|| format!("module#{}", id.0));
+            (slug, diag)
+        })
+        .collect()
 }
 
 fn fmt_fixed(raw: i64) -> String {
@@ -208,8 +222,7 @@ fn run_smoke_sim(cli: &Cli, months: u64) -> ExitCode {
         .sum();
     let hashes = world.hashes();
     let mut checksums = vfs.checksums(&mut report);
-    checksums.simulation =
-        simulation_checksum_with_modules(checksums.simulation);
+    checksums.simulation = simulation_checksum_with_modules(checksums.simulation);
 
     println!(
         "sim_observer smoke-sim: months={} days={} cohorts={} pop={}->{} total_treasury={}->{} goods={} rules_hash={:#018x} combined_hash={:#018x} client_assets_checksum={:#018x}",
@@ -233,10 +246,7 @@ fn run_smoke_sim(cli: &Cli, months: u64) -> ExitCode {
         let mech_def = catalog.mechanics.get(g.mechanic_id.0 as usize);
         let mech_name = mech_def.map(|m| m.id.as_str()).unwrap_or("gauge");
         let thresh_label = match (mech_def, g.active_threshold) {
-            (
-                Some(md),
-                Some(t_idx),
-            ) => match &md.archetype {
+            (Some(md), Some(t_idx)) => match &md.archetype {
                 MechanicArchetype::Gauge { thresholds, .. } => thresholds
                     .get(t_idx as usize)
                     .map(|t| t.id.as_str())
@@ -368,7 +378,12 @@ fn main() -> ExitCode {
                 if let Some(map) = loaded_map.as_ref() {
                     for (slug, diag) in validate_live_modules(map, &catalog, rules.clone()) {
                         if !diag.ok || !diag.messages.is_empty() {
-                            println!("module_diag: slug={} ok={} messages={}", slug, diag.ok, diag.messages.join("; "));
+                            println!(
+                                "module_diag: slug={} ok={} messages={}",
+                                slug,
+                                diag.ok,
+                                diag.messages.join("; ")
+                            );
                         }
                     }
                 }
@@ -382,8 +397,7 @@ fn main() -> ExitCode {
                     None => (0, 0, 0, 0),
                 };
                 let mut checksums = root.checksums(&mut report);
-                checksums.simulation =
-                    simulation_checksum_with_modules(checksums.simulation);
+                checksums.simulation = simulation_checksum_with_modules(checksums.simulation);
                 ValidateSummary {
                     files: root.len(),
                     provinces,

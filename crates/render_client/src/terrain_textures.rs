@@ -5,13 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use vfs_parser::{VfsRoot, decode_png_bytes};
 
 /// Фиксированный порядок слоёв в `albedo_height_array` и `normal_array`.
-pub const BIOME_LAYER_NAMES: [&str; 5] = [
-    "0_plains",
-    "1_swamp",
-    "2_hills",
-    "3_rock",
-    "4_shore",
-];
+pub const BIOME_LAYER_NAMES: [&str; 5] = ["0_plains", "1_swamp", "2_hills", "3_rock", "4_shore"];
 
 /// Цвета 4×4 fallback-слоёв на случай отсутствия файлов в `game/gfx/terrain/`.
 const FALLBACK_ALBEDO: [[u8; 4]; 5] = [
@@ -108,7 +102,7 @@ impl RenderStyleParams {
         self.sun_azimuth = (25.0 + (h - 6.0) * 15.0).to_radians();
         let sun_height = 8.0 + 38.0 * raw_sin.max(0.0);
         let moon_height = 8.0 + 21.0 * (-raw_sin).max(0.0);
-        self.sun_elevation = (sun_height + (moon_height - sun_height)*night).to_radians();
+        self.sun_elevation = (sun_height + (moon_height - sun_height) * night).to_radians();
     }
 
     pub fn with_surface_srgb(mut self, is_srgb: bool) -> Self {
@@ -431,7 +425,10 @@ mod tests {
         let vfs = VfsRoot::from_project_dir(&root, &[], &mut report)
             .expect("workspace project.toml should mount");
         let arrays = LoadedBiomeTextureArrays::load_from_vfs(&vfs);
-        assert!(!arrays.used_fallback, "expected real 256x256 textures in game/gfx/terrain/");
+        assert!(
+            !arrays.used_fallback,
+            "expected real 256x256 textures in game/gfx/terrain/"
+        );
         assert_eq!(arrays.width, 256);
         assert_eq!(arrays.height, 256);
         assert_eq!(arrays.albedo_layers.len(), 5);
