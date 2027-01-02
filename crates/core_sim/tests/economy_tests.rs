@@ -1,7 +1,7 @@
 use core_sim::{
-    BuildingId, BuildingRule, BuildingStallReason, Command, CommandError, CommandOutcome,
-    CsrGraph, EconLedger, Fixed64, GoodId, GoodRule, PopCohortInit, PopStore, PopTypeId,
-    PopTypeRule, SimDefines, SimRules, WorldState,
+    BuildingId, BuildingRule, BuildingStallReason, Command, CommandError, CommandOutcome, CsrGraph,
+    EconLedger, Fixed64, GoodId, GoodRule, PopCohortInit, PopStore, PopTypeId, PopTypeRule,
+    SimDefines, SimRules, WorldState,
 };
 
 fn build_test_world() -> WorldState {
@@ -203,7 +203,10 @@ fn building_cycle_active_and_stalled() {
     world.step_month();
     let b = world.buildings.get(0, BuildingId(0)).expect("building");
     assert!(!b.active_last_month);
-    assert_eq!(b.stall_reason, BuildingStallReason::MissingInput { good_id: 0 });
+    assert_eq!(
+        b.stall_reason,
+        BuildingStallReason::MissingInput { good_id: 0 }
+    );
     assert_eq!(world.mechanics.good_amount(1, 1), Fixed64::ZERO);
 
     // С сырьём, но без денег на содержание -> NoTreasuryUpkeep.

@@ -77,7 +77,7 @@ impl GameUiEngine {
 
         let right_med_w = s.px(346.0);
         let mut cur_x = name_x + s.px(148.0);
-        let limit_x = bar.x + bar.w - right_med_w - s.px(10.0);
+        let limit_x = bar.x + bar.w - right_med_w - s.px(80.0);
 
         // Казна.
         let tr_w = s.px(128.0);
@@ -360,6 +360,26 @@ impl GameUiEngine {
             bar.y + s.px(7.0),
             right_med_w,
             s.px(44.0),
+        );
+        let army_menu_r = UiRect::new(
+            med.x - s.px(68.0),
+            med.y + s.px(9.0),
+            s.px(62.0),
+            s.px(26.0),
+        );
+        self.emit_button(
+            out,
+            "cmd:toggle_army_menu",
+            army_menu_r,
+            ("Армия", 9.5),
+            (true, false),
+            (
+                None,
+                Some(TooltipTarget::Simple(
+                    "Меню армии".to_string(),
+                    "Открыть или закрыть (G)".to_string(),
+                )),
+            ),
         );
         out.push(
             UiPrimitive::sdf_panel(

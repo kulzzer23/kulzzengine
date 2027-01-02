@@ -331,7 +331,12 @@ mod tests {
             fixed_time_of_day: 99.0,
         }
         .sanitized();
-        assert!(broken.days_per_second.iter().all(|v| v.is_finite() && *v > 0.0));
+        assert!(
+            broken
+                .days_per_second
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.0)
+        );
         assert_eq!(broken.max_dt_sec, DEFAULT_MAX_DT_SEC);
         assert_eq!(broken.max_steps_per_frame, MIN_MAX_STEPS_PER_FRAME);
         assert_eq!(broken.sim_days_per_cycle, MIN_SIM_DAYS_PER_CYCLE);
@@ -383,7 +388,10 @@ mod tests {
         assert!(path.is_file(), "save must create nested directories");
 
         let (loaded, warn) = ClientTimeSettings::load_or_default(&path);
-        assert!(warn.is_none(), "clean save must load without warning: {warn:?}");
+        assert!(
+            warn.is_none(),
+            "clean save must load without warning: {warn:?}"
+        );
         assert_eq!(loaded, cfg);
 
         // Повторная запись перезаписывает файл и не ломает парсинг.

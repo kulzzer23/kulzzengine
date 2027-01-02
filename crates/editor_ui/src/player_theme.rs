@@ -74,7 +74,9 @@ pub struct PlayerThemeTextures {
 impl PlayerThemeTextures {
     pub fn get_or_init(ctx: &egui::Context) -> Self {
         let disk = ctx
-            .data(|d| d.get_temp::<PlayerDiskTextures>(egui::Id::unique("player_ui_disk_assets_v1")))
+            .data(|d| {
+                d.get_temp::<PlayerDiskTextures>(egui::Id::unique("player_ui_disk_assets_v1"))
+            })
             .unwrap_or_default();
 
         let id = egui::Id::unique("player_theme_textures_v1");
@@ -165,7 +167,12 @@ fn generate_slate_grain(size: usize) -> ColorImage {
             let delta = ((n - 128) / 14) + diag;
             let base = (28 + delta).clamp(8, 56) as u8;
             let alpha = (18 + (n % 16)).clamp(10, 38) as u8;
-            pixels.push(Color32::from_rgba_unmultiplied(base, base + 3, base + 8, alpha));
+            pixels.push(Color32::from_rgba_unmultiplied(
+                base,
+                base + 3,
+                base + 8,
+                alpha,
+            ));
         }
     }
     ColorImage::new([size, size], pixels)
@@ -383,16 +390,28 @@ pub fn draw_paradox_panel_styled(
     if ornate_folio {
         let bw = 10.0;
         if let Some(bl) = &textures.border_vert_a {
-            let lr = Rect::from_min_max(Pos2::new(rect.left() + 2.0, rect.top() + 28.0), Pos2::new(rect.left() + 2.0 + bw, rect.bottom() - 28.0));
+            let lr = Rect::from_min_max(
+                Pos2::new(rect.left() + 2.0, rect.top() + 28.0),
+                Pos2::new(rect.left() + 2.0 + bw, rect.bottom() - 28.0),
+            );
             if lr.height() > 16.0 {
-                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, (lr.height() / 48.0).max(1.0)));
+                let uv =
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, (lr.height() / 48.0).max(1.0)));
                 painter.image(bl.id(), lr, uv, Color32::from_white_alpha(210));
             }
         }
-        if let Some(br) = textures.border_vert_b.as_ref().or(textures.border_vert_a.as_ref()) {
-            let rr = Rect::from_min_max(Pos2::new(rect.right() - 2.0 - bw, rect.top() + 28.0), Pos2::new(rect.right() - 2.0, rect.bottom() - 28.0));
+        if let Some(br) = textures
+            .border_vert_b
+            .as_ref()
+            .or(textures.border_vert_a.as_ref())
+        {
+            let rr = Rect::from_min_max(
+                Pos2::new(rect.right() - 2.0 - bw, rect.top() + 28.0),
+                Pos2::new(rect.right() - 2.0, rect.bottom() - 28.0),
+            );
             if rr.height() > 16.0 {
-                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, (rr.height() / 48.0).max(1.0)));
+                let uv =
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, (rr.height() / 48.0).max(1.0)));
                 painter.image(br.id(), rr, uv, Color32::from_white_alpha(210));
             }
         }
@@ -438,10 +457,39 @@ pub fn draw_paradox_panel_styled(
     {
         let cs = 38.0;
         let uv_full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        painter.image(tl.id(), Rect::from_min_size(rect.left_top() + Vec2::new(1.0, 1.0), Vec2::splat(cs)), uv_full, Color32::WHITE);
-        painter.image(tr.id(), Rect::from_min_size(Pos2::new(rect.right() - cs - 1.0, rect.top() + 1.0), Vec2::splat(cs)), uv_full, Color32::WHITE);
-        painter.image(bl.id(), Rect::from_min_size(Pos2::new(rect.left() + 1.0, rect.bottom() - cs - 1.0), Vec2::splat(cs)), uv_full, Color32::WHITE);
-        painter.image(br.id(), Rect::from_min_size(Pos2::new(rect.right() - cs - 1.0, rect.bottom() - cs - 1.0), Vec2::splat(cs)), uv_full, Color32::WHITE);
+        painter.image(
+            tl.id(),
+            Rect::from_min_size(rect.left_top() + Vec2::new(1.0, 1.0), Vec2::splat(cs)),
+            uv_full,
+            Color32::WHITE,
+        );
+        painter.image(
+            tr.id(),
+            Rect::from_min_size(
+                Pos2::new(rect.right() - cs - 1.0, rect.top() + 1.0),
+                Vec2::splat(cs),
+            ),
+            uv_full,
+            Color32::WHITE,
+        );
+        painter.image(
+            bl.id(),
+            Rect::from_min_size(
+                Pos2::new(rect.left() + 1.0, rect.bottom() - cs - 1.0),
+                Vec2::splat(cs),
+            ),
+            uv_full,
+            Color32::WHITE,
+        );
+        painter.image(
+            br.id(),
+            Rect::from_min_size(
+                Pos2::new(rect.right() - cs - 1.0, rect.bottom() - cs - 1.0),
+                Vec2::splat(cs),
+            ),
+            uv_full,
+            Color32::WHITE,
+        );
     } else {
         draw_corner_rivets(painter, rect, palette::BRASS_MID);
     }
@@ -452,8 +500,16 @@ pub fn draw_corner_rivets(painter: &egui::Painter, rect: Rect, color: Color32) {
     let corners = [
         (rect.left_top(), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
         (rect.right_top(), Vec2::new(-1.0, 0.0), Vec2::new(0.0, 1.0)),
-        (rect.left_bottom(), Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0)),
-        (rect.right_bottom(), Vec2::new(-1.0, 0.0), Vec2::new(0.0, -1.0)),
+        (
+            rect.left_bottom(),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, -1.0),
+        ),
+        (
+            rect.right_bottom(),
+            Vec2::new(-1.0, 0.0),
+            Vec2::new(0.0, -1.0),
+        ),
     ];
     let stroke = Stroke::new(1.5, color);
     for (p, dx, dy) in corners {
@@ -516,7 +572,14 @@ pub fn draw_ornate_header(
             Color32::from_rgb(30, 36, 48),
             Color32::from_rgb(16, 20, 28),
         );
-        draw_3slice_horizontal(painter, rect, banner, 0.18, 0.09, Color32::from_rgb(185, 175, 155));
+        draw_3slice_horizontal(
+            painter,
+            rect,
+            banner,
+            0.18,
+            0.09,
+            Color32::from_rgb(185, 175, 155),
+        );
         // Полупрозрачная тёмно-сланцевая лента под текстом, чтобы светлая антиква не сливалась с ромбом.
         let band = Rect::from_min_max(
             Pos2::new(rect.left() + 10.0, rect.top() + 5.0),
@@ -547,14 +610,14 @@ pub fn draw_ornate_header(
     );
 }
 
-pub fn draw_beveled_badge(
-    painter: &egui::Painter,
-    rect: Rect,
-    fill: Color32,
-    border: Color32,
-) {
+pub fn draw_beveled_badge(painter: &egui::Painter, rect: Rect, fill: Color32, border: Color32) {
     painter.rect_filled(rect, CornerRadius::same(2), fill);
-    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, border), StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
     painter.line_segment(
         [
             Pos2::new(rect.left() + 2.0, rect.top() + 0.5),
@@ -603,7 +666,11 @@ pub fn draw_brass_tax_slider(ui: &mut Ui, cur_pct: f32, max_pct: f32) -> Option<
 
         let thumb_x = track_r.left() + fill_w;
         let thumb_c = Pos2::new(thumb_x, rect.center().y);
-        let r = if resp.hovered() || resp.dragged() { 8.0 } else { 7.0 };
+        let r = if resp.hovered() || resp.dragged() {
+            8.0
+        } else {
+            7.0
+        };
         let pts = vec![
             Pos2::new(thumb_c.x, thumb_c.y - r),
             Pos2::new(thumb_c.x + r, thumb_c.y),
@@ -697,7 +764,10 @@ pub fn draw_brass_button(
             let mut x = rect.left() - rect.height();
             let hatch_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
             while x < rect.right() {
-                let p0 = Pos2::new(x.max(rect.left()), (rect.bottom() - (x - rect.left()).max(0.0)).max(rect.top()));
+                let p0 = Pos2::new(
+                    x.max(rect.left()),
+                    (rect.bottom() - (x - rect.left()).max(0.0)).max(rect.top()),
+                );
                 let p1 = Pos2::new((x + rect.height()).min(rect.right()), rect.top());
                 if p0.x < rect.right() && p1.x > rect.left() {
                     painter.line_segment([p0, p1], hatch_stroke);
@@ -751,7 +821,12 @@ pub fn draw_gauge_bar(
                 painter,
                 fill_rect,
                 fill_color,
-                Color32::from_rgba_unmultiplied(fill_color.r(), fill_color.g(), fill_color.b(), 150),
+                Color32::from_rgba_unmultiplied(
+                    fill_color.r(),
+                    fill_color.g(),
+                    fill_color.b(),
+                    150,
+                ),
             );
         }
     } else {
@@ -759,7 +834,10 @@ pub fn draw_gauge_bar(
             let x0 = rect.left() + rect.width() * a.clamp(0.0, 1.0);
             let x1 = rect.left() + rect.width() * b.clamp(0.0, 1.0);
             if x1 > x0 {
-                let z_rect = Rect::from_min_max(Pos2::new(x0, rect.top() + 1.0), Pos2::new(x1, rect.bottom() - 1.0));
+                let z_rect = Rect::from_min_max(
+                    Pos2::new(x0, rect.top() + 1.0),
+                    Pos2::new(x1, rect.bottom() - 1.0),
+                );
                 let alpha = if active { 115 } else { 42 };
                 painter.rect_filled(
                     z_rect,
@@ -777,7 +855,12 @@ pub fn draw_gauge_bar(
             painter.rect_filled(
                 fill_rect,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(fill_color.r(), fill_color.g(), fill_color.b(), 170),
+                Color32::from_rgba_unmultiplied(
+                    fill_color.r(),
+                    fill_color.g(),
+                    fill_color.b(),
+                    170,
+                ),
             );
         }
         for &(a, b, _, _) in zones {
@@ -802,7 +885,10 @@ pub fn draw_gauge_bar(
 
     let marker_x = (rect.left() + rect.width() * frac).clamp(rect.left() + 2.0, rect.right() - 2.0);
     painter.line_segment(
-        [Pos2::new(marker_x, rect.top() - 2.0), Pos2::new(marker_x, rect.bottom() + 2.0)],
+        [
+            Pos2::new(marker_x, rect.top() - 2.0),
+            Pos2::new(marker_x, rect.bottom() + 2.0),
+        ],
         Stroke::new(2.5, palette::BRASS_BRIGHT),
     );
     draw_diamond(

@@ -190,12 +190,20 @@ pub(super) fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryC
                 }
                 hash_actions(&mut h_mech, actions);
             }
-            MechanicArchetype::Pool { min, max, initial, monthly_income, actions } => {
-                    h_mech.update(&[3]);
-                    for v in [min, max, initial, monthly_income] { h_mech.update(&v.raw().to_le_bytes()); }
-                    hash_actions(&mut h_mech, actions);
+            MechanicArchetype::Pool {
+                min,
+                max,
+                initial,
+                monthly_income,
+                actions,
+            } => {
+                h_mech.update(&[3]);
+                for v in [min, max, initial, monthly_income] {
+                    h_mech.update(&v.raw().to_le_bytes());
                 }
-                MechanicArchetype::ButtonSet { actions } => {
+                hash_actions(&mut h_mech, actions);
+            }
+            MechanicArchetype::ButtonSet { actions } => {
                 h_mech.update(&[2]);
                 hash_actions(&mut h_mech, actions);
             }
@@ -379,11 +387,26 @@ pub(super) fn compute_category_checksums(catalog: &CompiledCatalog) -> CategoryC
                 h.update(&(config.values.len() as u64).to_le_bytes());
                 for value in &config.values {
                     match value {
-                        core_sim::sdk::ConfigValue::Bool(v) => { h.update(&[1]); h.update(&[u8::from(*v)]); }
-                        core_sim::sdk::ConfigValue::Int(v) => { h.update(&[2]); h.update(&v.to_le_bytes()); }
-                        core_sim::sdk::ConfigValue::Fixed(v) => { h.update(&[3]); h.update(&v.raw().to_le_bytes()); }
-                        core_sim::sdk::ConfigValue::Text(v) => { h.update(&[4]); hash_str(&mut h, v); }
-                        core_sim::sdk::ConfigValue::Enum(v) => { h.update(&[5]); hash_str(&mut h, v); }
+                        core_sim::sdk::ConfigValue::Bool(v) => {
+                            h.update(&[1]);
+                            h.update(&[u8::from(*v)]);
+                        }
+                        core_sim::sdk::ConfigValue::Int(v) => {
+                            h.update(&[2]);
+                            h.update(&v.to_le_bytes());
+                        }
+                        core_sim::sdk::ConfigValue::Fixed(v) => {
+                            h.update(&[3]);
+                            h.update(&v.raw().to_le_bytes());
+                        }
+                        core_sim::sdk::ConfigValue::Text(v) => {
+                            h.update(&[4]);
+                            hash_str(&mut h, v);
+                        }
+                        core_sim::sdk::ConfigValue::Enum(v) => {
+                            h.update(&[5]);
+                            hash_str(&mut h, v);
+                        }
                     }
                 }
             }

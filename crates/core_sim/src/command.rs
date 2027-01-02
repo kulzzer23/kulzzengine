@@ -66,10 +66,7 @@ pub enum Command {
         composition: Vec<(UnitTypeId, u16)>,
     },
     /// Назначает армии маршрут до целевой провинции.
-    MoveArmy {
-        army_id: ArmyId,
-        target: ProvinceId,
-    },
+    MoveArmy { army_id: ArmyId, target: ProvinceId },
     /// Останавливает движение армии.
     StopArmy { army_id: ArmyId },
     /// Универсальная бинарная команда для зарегистрированного SimModule.

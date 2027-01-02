@@ -104,7 +104,10 @@ fn parse_and_format_fixed64_strict() {
     assert_eq!(parse_fixed64("+3.14").unwrap().raw(), 31_400);
 
     assert_eq!(parse_fixed64(""), Err(FixedParseError::Empty));
-    assert_eq!(parse_fixed64("1.12345"), Err(FixedParseError::TooManyDecimals));
+    assert_eq!(
+        parse_fixed64("1.12345"),
+        Err(FixedParseError::TooManyDecimals)
+    );
     assert_eq!(parse_fixed64("1.2.3"), Err(FixedParseError::InvalidSyntax));
     assert_eq!(parse_fixed64("."), Err(FixedParseError::InvalidSyntax));
     assert_eq!(parse_fixed64("1."), Err(FixedParseError::InvalidSyntax));
@@ -117,7 +120,12 @@ fn parse_and_format_fixed64_strict() {
     for raw in [0, 1, -1, 10_000, -12_345, i64::MAX, i64::MIN] {
         let f = Fixed64::from_raw(raw);
         let s = format_fixed64(f);
-        assert_eq!(parse_fixed64(&s).unwrap(), f, "round-trip failed for {}", raw);
+        assert_eq!(
+            parse_fixed64(&s).unwrap(),
+            f,
+            "round-trip failed for {}",
+            raw
+        );
     }
 }
 
@@ -137,7 +145,11 @@ country "C01" {
 "#;
     let mut report = DiagnosticReport::new();
     let doc1 = parse_dsl_document(source, None, &mut report);
-    assert!(!report.has_errors(), "unexpected errors: {:?}", report.items);
+    assert!(
+        !report.has_errors(),
+        "unexpected errors: {:?}",
+        report.items
+    );
 
     let formatted = format_dsl_document(&doc1);
     assert!(formatted.contains("# Комментарий к объявлению"));
@@ -152,7 +164,8 @@ country "C01" {
 
 #[test]
 fn dsl_syntax_error_reports_span_without_panic() {
-    let bad = "good \"broken\" {\n    name_ru = \"Ok\"\n    base_price = 1.123456\n    missing_eq 42\n";
+    let bad =
+        "good \"broken\" {\n    name_ru = \"Ok\"\n    base_price = 1.123456\n    missing_eq 42\n";
     let mut report = DiagnosticReport::new();
     let _doc = parse_dsl_document(bad, Some(Path::new("bad.dsl")), &mut report);
     assert!(report.has_errors());
@@ -189,7 +202,12 @@ good "bad_good" {
         schema.validate_decl(decl, None, &mut report);
     }
 
-    assert!(report.items.iter().any(|d| d.code == "DSL_MISSING_REQUIRED"));
+    assert!(
+        report
+            .items
+            .iter()
+            .any(|d| d.code == "DSL_MISSING_REQUIRED")
+    );
     assert!(
         report
             .items
@@ -327,7 +345,12 @@ mechanic "m_gauge" {
     let vfs = VfsRoot::from_project_dir(tmp.path(), &[], &mut report).unwrap();
     let _ = compile_catalog_from_vfs(&vfs, Some(&map), &mut report);
 
-    assert!(report.items.iter().any(|d| d.code == "DSL_THRESHOLD_OVERLAP"));
+    assert!(
+        report
+            .items
+            .iter()
+            .any(|d| d.code == "DSL_THRESHOLD_OVERLAP")
+    );
     assert!(report.items.iter().any(|d| d.code == "DSL_SELF_PROMOTION"));
     assert!(
         report
@@ -443,8 +466,7 @@ fn real_workspace_game_and_test_mod_compile_cleanly() {
     );
 
     let mut r_mod = DiagnosticReport::new();
-    let vfs_mod =
-        VfsRoot::from_project_dir(&root, &["test_mod".to_string()], &mut r_mod).unwrap();
+    let vfs_mod = VfsRoot::from_project_dir(&root, &["test_mod".to_string()], &mut r_mod).unwrap();
     let map_mod = load_map_from_vfs(&vfs_mod, &map_rel, &mut r_mod).unwrap();
     let cat_mod = compile_catalog_from_vfs(&vfs_mod, Some(&map_mod), &mut r_mod);
 
@@ -700,7 +722,10 @@ event "evt_a" {
     assert_eq!(catalog.dynamic_vars.len(), 2);
     assert_eq!(catalog.dynamic_vars[0].id, "extra");
     assert_eq!(catalog.dynamic_vars[0].scope, "province");
-    assert_eq!(catalog.dynamic_vars[0].default_value, Fixed64::from_raw(15_000));
+    assert_eq!(
+        catalog.dynamic_vars[0].default_value,
+        Fixed64::from_raw(15_000)
+    );
     assert_eq!(catalog.dynamic_vars[1].id, "scrap");
     assert_eq!(catalog.dynamic_vars[1].scope, "country");
     assert_eq!(catalog.dynamic_vars[1].default_value, Fixed64::from_int(2));
@@ -711,13 +736,18 @@ event "evt_a" {
     assert_eq!(catalog.events[1].id, "evt_z");
     assert_eq!(catalog.events[0].options[0].id, "accept");
     assert_eq!(catalog.events[0].options[0].effects.len(), 4);
-    assert!(catalog.events[0].options[0].effects.iter().any(|e| matches!(
-        e,
-        DeclarativeEffect::AddCouncil {
-            seat: Some(seat),
-            ..
-        } if seat == "nobles"
-    )));
+    assert!(
+        catalog.events[0].options[0]
+            .effects
+            .iter()
+            .any(|e| matches!(
+                e,
+                DeclarativeEffect::AddCouncil {
+                    seat: Some(seat),
+                    ..
+                } if seat == "nobles"
+            ))
+    );
     assert_eq!(catalog.event_index.get("evt_z"), Some(&1));
 
     let pool = catalog
@@ -799,7 +829,10 @@ event "evt_a" {
             assert_eq!(*initial, Fixed64::from_int(10));
             assert_eq!(*monthly_drift, Fixed64::from_int(30));
             assert_eq!(phases.len(), 2);
-            assert_eq!(phases[1].range, [Fixed64::from_int(35), Fixed64::from_int(100)]);
+            assert_eq!(
+                phases[1].range,
+                [Fixed64::from_int(35), Fixed64::from_int(100)]
+            );
             assert_eq!(phases[1].modifier.as_deref(), Some("mod_high"));
             assert_eq!(phases[1].on_enter_event.as_deref(), Some("evt_a"));
             assert_eq!(actions.len(), 1);
@@ -816,7 +849,9 @@ event "evt_a" {
         .expect("legacy gauge");
     match &gauge.archetype {
         MechanicArchetype::Gauge {
-            thresholds, actions, ..
+            thresholds,
+            actions,
+            ..
         } => {
             assert_eq!(thresholds[0].on_enter_event.as_deref(), Some("evt_z"));
             assert_eq!(thresholds[1].on_enter_event, None);
@@ -850,19 +885,25 @@ event "evt_a" {
     assert_eq!(rules.events[0].title, "Первое");
     assert_eq!(rules.events[1].title, "Последнее");
     assert_eq!(rules.events[1].options[0].effects.len(), 2);
-    assert!(rules.events[1]
-        .options[0]
-        .effects
-        .iter()
-        .any(|e| matches!(e, EffectRule::AddVar { .. })));
+    assert!(
+        rules.events[1].options[0]
+            .effects
+            .iter()
+            .any(|e| matches!(e, EffectRule::AddVar { .. }))
+    );
     assert_eq!(rules.events[1].options.len(), 2);
-    assert!(rules.events[1]
-        .options[1]
-        .effects
-        .iter()
-        .any(|e| matches!(e, EffectRule::SetVar { .. })));
+    assert!(
+        rules.events[1].options[1]
+            .effects
+            .iter()
+            .any(|e| matches!(e, EffectRule::SetVar { .. }))
+    );
 
-    let pool_idx = catalog.mechanic_index.get("pool_scrap").copied().unwrap_or(0) as u16;
+    let pool_idx = catalog
+        .mechanic_index
+        .get("pool_scrap")
+        .copied()
+        .unwrap_or(0) as u16;
     let pool_rule = rules
         .mechanics
         .iter()
@@ -872,10 +913,12 @@ event "evt_a" {
         MechanicKindRule::Pool { actions, .. } => {
             assert_eq!(actions[0].pool_cost, Fixed64::from_int(2));
             assert_eq!(actions[0].treasury_cost, Fixed64::from_int(1));
-            assert!(actions[0]
-                .effects
-                .iter()
-                .any(|e| matches!(e, EffectRule::AddVar { .. })));
+            assert!(
+                actions[0]
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, EffectRule::AddVar { .. }))
+            );
         }
         other => panic!("expected Pool kind, got {:?}", other),
     }
@@ -895,10 +938,11 @@ event "evt_a" {
             assert_eq!(seats[1].id, "nobles");
             assert!(seats[1].high_loyalty_modifier.is_some());
             assert_eq!(actions.len(), 2);
-            assert!(actions.iter().any(|a| a.effects.iter().any(|e| matches!(
-                e,
-                EffectRule::AddCouncil { seat_idx: 1, .. }
-            ))));
+            assert!(actions.iter().any(|a| {
+                a.effects
+                    .iter()
+                    .any(|e| matches!(e, EffectRule::AddCouncil { seat_idx: 1, .. }))
+            }));
         }
         other => panic!("expected Council kind, got {:?}", other),
     }
@@ -953,7 +997,11 @@ fn event_catalog_change_bit_and_absent_events_folder_are_ok() {
     let mut r1 = DiagnosticReport::new();
     let vfs1 = VfsRoot::from_project_dir(tmp.path(), &[], &mut r1).unwrap();
     let cat1 = compile_catalog_from_vfs(&vfs1, None, &mut r1);
-    assert!(!r1.has_errors(), "empty events folder must be ok: {:?}", r1.items);
+    assert!(
+        !r1.has_errors(),
+        "empty events folder must be ok: {:?}",
+        r1.items
+    );
     assert!(cat1.events.is_empty());
 
     write_file(
@@ -1020,22 +1068,20 @@ event "broken_semantic_2" {
     let vfs = VfsRoot::from_project_dir(tmp.path(), &[], &mut report).unwrap();
     let catalog = compile_catalog_from_vfs(&vfs, None, &mut report);
     assert!(report.has_errors());
-    assert!(report
-        .items
-        .iter()
-        .any(|d| d.code == "DSL_SYNTAX_ERROR"));
-    assert!(report
-        .items
-        .iter()
-        .any(|d| d.code == "DSL_MISSING_REQUIRED"));
-    assert!(report
-        .items
-        .iter()
-        .any(|d| d.code == "DSL_TYPE_MISMATCH"));
-    assert!(report
-        .items
-        .iter()
-        .any(|d| d.code == "DSL_VALUE_OUT_OF_RANGE"));
+    assert!(report.items.iter().any(|d| d.code == "DSL_SYNTAX_ERROR"));
+    assert!(
+        report
+            .items
+            .iter()
+            .any(|d| d.code == "DSL_MISSING_REQUIRED")
+    );
+    assert!(report.items.iter().any(|d| d.code == "DSL_TYPE_MISMATCH"));
+    assert!(
+        report
+            .items
+            .iter()
+            .any(|d| d.code == "DSL_VALUE_OUT_OF_RANGE")
+    );
     // Событие без обязательного desc_ru отбрасывается, а option = 5 даёт вариант без эффектов.
     assert!(catalog.events.iter().all(|e| e.id != "broken_semantic"));
     let semantic = catalog

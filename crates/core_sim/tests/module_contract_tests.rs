@@ -1,9 +1,9 @@
+use core_sim::modules::register_all_modules;
 use core_sim::sdk::{
     BinReader, BinWriter, IdRemapView, IdentityRemap, ModuleCmd, ModuleHost, ModuleId,
     ModuleInitError, OpId,
 };
 use core_sim::{Command, CommandOutcome, CountryId, Fixed64, WorldState};
-use core_sim::modules::register_all_modules;
 
 #[test]
 fn registration_is_unique_and_sortable() {
@@ -12,7 +12,9 @@ fn registration_is_unique_and_sortable() {
     assert_eq!(host.module_count(), 1);
     assert!(host.manifest_by_slug("war_exhaustion").is_some());
 
-    let duplicate = host.add_module(Box::new(core_sim::modules::war_exhaustion::WarExhaustion::default()));
+    let duplicate = host.add_module(Box::new(
+        core_sim::modules::war_exhaustion::WarExhaustion::default(),
+    ));
     assert!(matches!(duplicate, Err(ModuleInitError::DuplicateSlug)));
 }
 
@@ -26,7 +28,9 @@ fn save_load_roundtrip_and_hash_determinism() {
     let mut loaded = ModuleHost::default();
     assert!(register_all_modules(&mut loaded).is_ok());
     let identity = IdentityRemap;
-    let remap = IdRemapView { identity: &identity };
+    let remap = IdRemapView {
+        identity: &identity,
+    };
     assert!(loaded.load_all_bytes(&bytes, &remap).is_ok());
     assert_eq!(hash1, loaded.combined_hash());
 }
@@ -37,7 +41,9 @@ fn opaque_chunk_survives_resave() {
     assert!(register_all_modules(&mut host).is_ok());
     let bytes = host.save_all_bytes();
     let identity = IdentityRemap;
-    let remap = IdRemapView { identity: &identity };
+    let remap = IdRemapView {
+        identity: &identity,
+    };
     let mut with_chunk = ModuleHost::default();
     assert!(register_all_modules(&mut with_chunk).is_ok());
     assert!(with_chunk.load_all_bytes(&bytes, &remap).is_ok());
@@ -79,17 +85,17 @@ fn opaque_chunk_preserves_saved_id_and_failed_load_preserves_old_chunks() {
     let mut host = ModuleHost::default();
     let slug = "future_module";
     let saved_id = 0x1234_5678u32;
-    host.opaque_chunks.insert(
-        slug.to_owned(),
-        (saved_id, 9, vec![1, 2, 3]),
-    );
+    host.opaque_chunks
+        .insert(slug.to_owned(), (saved_id, 9, vec![1, 2, 3]));
 
     let saved = host.save_all_bytes();
     assert!(saved.windows(4).any(|w| w == saved_id.to_le_bytes()));
 
     let mut loaded = ModuleHost::default();
     let identity = IdentityRemap;
-    let remap = IdRemapView { identity: &identity };
+    let remap = IdRemapView {
+        identity: &identity,
+    };
     assert!(loaded.load_all_bytes(&saved, &remap).is_ok());
     assert_eq!(loaded.opaque_chunks[slug], (saved_id, 9, vec![1, 2, 3]));
 
@@ -114,7 +120,10 @@ fn utf8_write_str_is_readable_after_truncation() {
 fn host_getters_return_module_metadata_and_panels_use_viewer() {
     let mut host = ModuleHost::default();
     assert!(register_all_modules(&mut host).is_ok());
-    assert_eq!(host.manifests().next().map(|m| m.slug), Some("war_exhaustion"));
+    assert_eq!(
+        host.manifests().next().map(|m| m.slug),
+        Some("war_exhaustion")
+    );
     assert!(host.config_schema_by_slug("war_exhaustion").is_some());
     assert!(host.ops_by_slug("war_exhaustion").is_some());
 
@@ -124,10 +133,14 @@ fn host_getters_return_module_metadata_and_panels_use_viewer() {
     assert!(map_objects.is_empty());
 
     let mut world = world;
-    assert!(world.apply_command(&Command::DeclareWar {
-        attacker: CountryId(0),
-        defender: CountryId(1),
-    }).is_ok());
+    assert!(
+        world
+            .apply_command(&Command::DeclareWar {
+                attacker: CountryId(0),
+                defender: CountryId(1),
+            })
+            .is_ok()
+    );
     let read = core_sim::sdk::WorldRead::from_core(&world.core);
     let panels = world.modules.export_all_panels(CountryId(1), &read);
     assert_eq!(panels.len(), 1);

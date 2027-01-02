@@ -3,6 +3,8 @@ use crate::height::{
     BASE_FLOOR_Y, HEIGHT_SCALE, sample_visual_height_y, sample_world_normal, sea_level_y,
     smooth_heights_for_render,
 };
+#[cfg(feature = "editor")]
+use crate::map_painter::DirtyRect;
 use crate::map_props::{
     PropInstance, PropVertex, build_boulder_mesh, build_deciduous_mesh, build_marker_mesh,
     build_pine_mesh, build_shadow_quad_mesh, build_spruce_mesh, generate_map_props,
@@ -12,8 +14,6 @@ use bytemuck::{Pod, Zeroable};
 use core_sim::WorldState;
 use std::collections::VecDeque;
 use vfs_parser::{CompiledCatalog, LoadedMap, VfsRoot};
-#[cfg(feature = "editor")]
-use crate::map_painter::DirtyRect;
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -232,7 +232,8 @@ impl MapGpu {
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let (water_verts, water_inds) = build_water_quad(map_width as f32, map_height as f32, sea_y);
+        let (water_verts, water_inds) =
+            build_water_quad(map_width as f32, map_height as f32, sea_y);
         let water_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("water_vertex_buffer"),
             contents: bytemuck::cast_slice(&water_verts),
@@ -279,14 +280,17 @@ impl MapGpu {
         map_for_props.heights = smoothed_heights.clone();
         let props_data = generate_map_props(&map_for_props);
         let (sv_mesh, si_mesh) = build_spruce_mesh();
-        let spruces = create_instanced_prop_mesh(device, "spruces", &sv_mesh, &si_mesh, &props_data.spruces);
+        let spruces =
+            create_instanced_prop_mesh(device, "spruces", &sv_mesh, &si_mesh, &props_data.spruces);
         let (pv_mesh, pi_mesh) = build_pine_mesh();
-        let pines = create_instanced_prop_mesh(device, "pines", &pv_mesh, &pi_mesh, &props_data.pines);
+        let pines =
+            create_instanced_prop_mesh(device, "pines", &pv_mesh, &pi_mesh, &props_data.pines);
         let terrain_textures = TerrainTexturesGpu::new(device, queue, vfs);
         let forest = ForestModels::load(device, queue, vfs);
         let deciduous = forest.instances(device, &props_data.deciduous);
         let (bv, bi) = build_boulder_mesh();
-        let boulders = create_instanced_prop_mesh(device, "boulders", &bv, &bi, &props_data.boulders);
+        let boulders =
+            create_instanced_prop_mesh(device, "boulders", &bv, &bi, &props_data.boulders);
         let (mv, mi) = build_marker_mesh();
         let markers = create_instanced_prop_mesh(device, "markers", &mv, &mi, &props_data.markers);
 
@@ -326,7 +330,6 @@ impl MapGpu {
             contents: bytemuck::cast_slice(&initial_data),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
-
 
         let style_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render_style_buffer"),
@@ -729,7 +732,10 @@ impl MapGpu {
             vertex: wgpu::VertexState {
                 module: &props_shader,
                 entry_point: Some("vs_contact_shadow"),
-                buffers: &[Some(prop_vertex_layout.clone()), Some(prop_instance_layout.clone())],
+                buffers: &[
+                    Some(prop_vertex_layout.clone()),
+                    Some(prop_instance_layout.clone()),
+                ],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -770,7 +776,10 @@ impl MapGpu {
             vertex: wgpu::VertexState {
                 module: &props_shader,
                 entry_point: Some("vs_prop"),
-                buffers: &[Some(prop_vertex_layout.clone()), Some(prop_instance_layout.clone())],
+                buffers: &[
+                    Some(prop_vertex_layout.clone()),
+                    Some(prop_instance_layout.clone()),
+                ],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -847,7 +856,8 @@ impl MapGpu {
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/army_arrows.wgsl").into()),
         });
         let army_arrow_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<crate::army_arrows::ArmyArrowVertex>() as wgpu::BufferAddress,
+            array_stride: std::mem::size_of::<crate::army_arrows::ArmyArrowVertex>()
+                as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32],
         };
@@ -961,7 +971,15 @@ impl MapGpu {
         let textures_used_fallback = terrain_textures.used_fallback;
 
         Self {
-            table: crate::table_scene::TableScene::new(device, queue, surface_format, vfs, map, &smoothed_heights, &bind_group_layout),
+            table: crate::table_scene::TableScene::new(
+                device,
+                queue,
+                surface_format,
+                vfs,
+                map,
+                &smoothed_heights,
+                &bind_group_layout,
+            ),
             backdrop_pipeline,
             terrain_pipeline,
             water_pipeline,
@@ -1130,11 +1148,15 @@ impl MapGpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&self.terrain_textures.albedo_view),
+                    resource: wgpu::BindingResource::TextureView(
+                        &self.terrain_textures.albedo_view,
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
-                    resource: wgpu::BindingResource::TextureView(&self.terrain_textures.normal_view),
+                    resource: wgpu::BindingResource::TextureView(
+                        &self.terrain_textures.normal_view,
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 10,
@@ -1356,7 +1378,8 @@ impl MapGpu {
             let row_base = (rz * cols) as usize;
             for rx in rx0..rx1 {
                 let xf = (rx * step).min(mw) as f32;
-                let y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, zf);
+                let y =
+                    sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, zf);
                 let normal = sample_world_normal(
                     &self.smoothed_heights,
                     mw,
@@ -1391,7 +1414,8 @@ impl MapGpu {
         if y1 >= mh {
             for rx in rx0..rx1 {
                 let xf = (rx * step).min(mw) as f32;
-                let top_y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, mhf);
+                let top_y =
+                    sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, mhf);
                 self.terrain_vertices[south_off + (rx as usize) * 2].pos[1] = top_y;
             }
             let s = south_off + (rx0 as usize) * 2;
@@ -1405,7 +1429,8 @@ impl MapGpu {
         if y0 == 0 {
             for rx in rx0..rx1 {
                 let xf = (rx * step).min(mw) as f32;
-                let top_y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, 0.0);
+                let top_y =
+                    sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, xf, 0.0);
                 self.terrain_vertices[north_off + (rx as usize) * 2].pos[1] = top_y;
             }
             let s = north_off + (rx0 as usize) * 2;
@@ -1419,7 +1444,8 @@ impl MapGpu {
         if x1 >= mw {
             for rz in rz0..rz1 {
                 let zf = (rz * step).min(mh) as f32;
-                let top_y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, mwf, zf);
+                let top_y =
+                    sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, mwf, zf);
                 self.terrain_vertices[east_off + (rz as usize) * 2].pos[1] = top_y;
             }
             let s = east_off + (rz0 as usize) * 2;
@@ -1433,7 +1459,8 @@ impl MapGpu {
         if x0 == 0 {
             for rz in rz0..rz1 {
                 let zf = (rz * step).min(mh) as f32;
-                let top_y = sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, 0.0, zf);
+                let top_y =
+                    sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, 0.0, zf);
                 self.terrain_vertices[west_off + (rz as usize) * 2].pos[1] = top_y;
             }
             let s = west_off + (rz0 as usize) * 2;
@@ -1463,8 +1490,7 @@ impl MapGpu {
         self.boulders =
             create_instanced_prop_mesh(device, "boulders", &bv, &bi, &props_data.boulders);
         let (mv, mi) = build_marker_mesh();
-        self.markers =
-            create_instanced_prop_mesh(device, "markers", &mv, &mi, &props_data.markers);
+        self.markers = create_instanced_prop_mesh(device, "markers", &mv, &mi, &props_data.markers);
     }
 
     /// Обновляет 3D-индикатор кисти по рельефу (круг или квадрат; скрывает при `center = None`).
@@ -1506,16 +1532,10 @@ impl MapGpu {
         let mh = self.map_height;
         let mut verts = Vec::with_capacity(BRUSH_RING_VERTICES);
         let sample_pt = |p: [f32; 2]| -> BrushVertex {
-            let y = sample_visual_height_y(
-                &self.smoothed_heights,
-                mw,
-                mh,
-                self.sea_level,
-                p[0],
-                p[1],
-            )
-            .max(self.sea_y)
-                + 0.75;
+            let y =
+                sample_visual_height_y(&self.smoothed_heights, mw, mh, self.sea_level, p[0], p[1])
+                    .max(self.sea_y)
+                    + 0.75;
             BrushVertex {
                 pos: [p[0], y, p[1]],
                 color,
@@ -1623,7 +1643,8 @@ fn compute_owner_border_band_mask(
     let mut owner_by_id = vec![0u16; max_id + 1];
     for (idx, def) in map.definitions.iter().enumerate() {
         if !def.is_sea && (def.id as usize) < owner_by_id.len() {
-            owner_by_id[def.id as usize] = owners_by_index.get(idx).copied().unwrap_or(def.owner_id);
+            owner_by_id[def.id as usize] =
+                owners_by_index.get(idx).copied().unwrap_or(def.owner_id);
         }
     }
 
@@ -1634,15 +1655,46 @@ fn compute_owner_border_band_mask(
     for y in 0..h {
         for x in 0..w {
             let idx = y * w + x;
-            let o = owner_by_id.get(map.province_ids[idx] as usize).copied().unwrap_or(0);
+            let o = owner_by_id
+                .get(map.province_ids[idx] as usize)
+                .copied()
+                .unwrap_or(0);
             if o == 0 {
                 continue;
             }
             let nbs = [
-                if x > 0 { owner_by_id.get(map.province_ids[idx - 1] as usize).copied().unwrap_or(0) } else { o },
-                if x + 1 < w { owner_by_id.get(map.province_ids[idx + 1] as usize).copied().unwrap_or(0) } else { o },
-                if y > 0 { owner_by_id.get(map.province_ids[idx - w] as usize).copied().unwrap_or(0) } else { o },
-                if y + 1 < h { owner_by_id.get(map.province_ids[idx + w] as usize).copied().unwrap_or(0) } else { o },
+                if x > 0 {
+                    owner_by_id
+                        .get(map.province_ids[idx - 1] as usize)
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    o
+                },
+                if x + 1 < w {
+                    owner_by_id
+                        .get(map.province_ids[idx + 1] as usize)
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    o
+                },
+                if y > 0 {
+                    owner_by_id
+                        .get(map.province_ids[idx - w] as usize)
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    o
+                },
+                if y + 1 < h {
+                    owner_by_id
+                        .get(map.province_ids[idx + w] as usize)
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    o
+                },
             ];
             let touches_other_land = nbs.iter().any(|&no| no != 0 && no != o);
             let touches_sea = nbs.contains(&0);
@@ -1665,7 +1717,10 @@ fn compute_owner_border_band_mask(
             let nd = d + 1;
             let x = idx % w;
             let y = idx / w;
-            let o = owner_by_id.get(map.province_ids[idx] as usize).copied().unwrap_or(0);
+            let o = owner_by_id
+                .get(map.province_ids[idx] as usize)
+                .copied()
+                .unwrap_or(0);
             let nbs = [
                 if x > 0 { Some(idx - 1) } else { None },
                 if x + 1 < w { Some(idx + 1) } else { None },
@@ -1673,7 +1728,10 @@ fn compute_owner_border_band_mask(
                 if y + 1 < h { Some(idx + w) } else { None },
             ];
             for n in nbs.into_iter().flatten() {
-                let no = owner_by_id.get(map.province_ids[n] as usize).copied().unwrap_or(0);
+                let no = owner_by_id
+                    .get(map.province_ids[n] as usize)
+                    .copied()
+                    .unwrap_or(0);
                 if no == o && dist[n] > nd {
                     dist[n] = nd;
                     queue.push_back(n);
@@ -1716,39 +1774,49 @@ struct ForestModels {
 
 impl ForestModels {
     fn load(device: &wgpu::Device, queue: &wgpu::Queue, vfs: &VfsRoot) -> Self {
-        use image::imageops::{resize, FilterType};
+        use image::imageops::{FilterType, resize};
         use wgpu::util::TextureDataOrder;
         let mut meshes = Vec::new();
         let mut pixels = Vec::new();
         let mut layers = 0;
         for species in ["old_oak", "copper_maple", "golden_aspen"] {
             let path = format!("gfx/models/trees/{species}.glb");
-            let Some(primitives) = vfs.read_bytes(&path).ok()
-                .and_then(|b| crate::gltf_loader::parse_glb_bytes(&b).ok()) else {
+            let Some(primitives) = vfs
+                .read_bytes(&path)
+                .ok()
+                .and_then(|b| crate::gltf_loader::parse_glb_bytes(&b).ok())
+            else {
                 continue;
             };
             let mut verts = Vec::new();
             let mut indices = Vec::new();
             for prim in primitives {
-                let Some(img) = prim.png.as_deref().and_then(|b| image::load_from_memory(b).ok()) else {
+                let Some(img) = prim
+                    .png
+                    .as_deref()
+                    .and_then(|b| image::load_from_memory(b).ok())
+                else {
                     continue;
                 };
                 let base = verts.len() as u32;
-                for (i,p) in prim.positions.iter().enumerate() {
+                for (i, p) in prim.positions.iter().enumerate() {
                     verts.push(PropVertex {
                         pos: p.map(|x| x * 0.53),
-                        normal: prim.normals.get(i).copied().unwrap_or([0.0,1.0,0.0]),
+                        normal: prim.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
                         uv: prim.texcoords.get(i).copied().unwrap_or_default(),
                         // Negative values encode the material layer for textured props.
-                        ao_factor: -(layers as f32 + if img.color().has_alpha() { 1.0 } else { 1.25 }),
+                        ao_factor: -(layers as f32
+                            + if img.color().has_alpha() { 1.0 } else { 1.25 }),
                     });
                 }
                 indices.extend(prim.indices.iter().map(|idx| base + idx));
                 let mut mip = resize(&img.to_rgba8(), 512, 512, FilterType::Triangle);
                 loop {
                     pixels.extend_from_slice(mip.as_raw());
-                    let n = mip.width()/2;
-                    if n == 0 { break; }
+                    let n = mip.width() / 2;
+                    if n == 0 {
+                        break;
+                    }
                     mip = resize(&mip, n, n, FilterType::Triangle);
                 }
                 layers += 1;
@@ -1759,20 +1827,31 @@ impl ForestModels {
         }
         let size: u32 = if meshes.is_empty() {
             meshes.push(build_deciduous_mesh());
-            pixels = vec![255;4];
+            pixels = vec![255; 4];
             layers = 1;
             1
-        } else { 512 };
-        let texture = device.create_texture_with_data(queue, &wgpu::TextureDescriptor {
-            label: Some("forest materials"),
-            size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
-            mip_level_count: size.ilog2()+1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        }, TextureDataOrder::LayerMajor, &pixels);
+        } else {
+            512
+        };
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("forest materials"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: layers,
+                },
+                mip_level_count: size.ilog2() + 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            TextureDataOrder::LayerMajor,
+            &pixels,
+        );
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
@@ -1783,12 +1862,16 @@ impl ForestModels {
     fn instances(&self, device: &wgpu::Device, trees: &[PropInstance]) -> Vec<InstancedPropMesh> {
         let mut groups = vec![Vec::new(); self.meshes.len()];
         for tree in trees {
-            let index = ((tree.color_rot[3]*13.91).fract()*groups.len() as f32) as usize;
+            let index = ((tree.color_rot[3] * 13.91).fract() * groups.len() as f32) as usize;
             groups[index].push(*tree);
         }
-        self.meshes.iter().zip(groups).map(|((v,i), group)| {
-            create_instanced_prop_mesh(device, "forest species", v, i, &group)
-        }).collect()
+        self.meshes
+            .iter()
+            .zip(groups)
+            .map(|((v, i), group)| {
+                create_instanced_prop_mesh(device, "forest species", v, i, &group)
+            })
+            .collect()
     }
 }
 
@@ -1898,7 +1981,9 @@ pub fn world_xz_to_province_id(
     z: f32,
 ) -> Option<u16> {
     let (px, pz) = world_xz_to_pixel(width, height, x, z)?;
-    let idx = (pz as usize).checked_mul(width as usize)?.checked_add(px as usize)?;
+    let idx = (pz as usize)
+        .checked_mul(width as usize)?
+        .checked_add(px as usize)?;
     let id = *cpu_ids.get(idx)?;
     if id == 0 { None } else { Some(id) }
 }
@@ -2113,7 +2198,15 @@ fn build_terrain_mesh(map: &LoadedMap, heights: &[u16]) -> (Vec<MapVertex>, Vec<
         for rx in 0..cols {
             let xf = (rx * step).min(map.width) as f32;
             let y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, xf, zf);
-            let normal = sample_world_normal(heights, map.width, map.height, map.sea_level, xf, zf, step as f32);
+            let normal = sample_world_normal(
+                heights,
+                map.width,
+                map.height,
+                map.sea_level,
+                xf,
+                zf,
+                step as f32,
+            );
 
             vertices.push(MapVertex {
                 pos: [xf, y, zf],
@@ -2146,8 +2239,16 @@ fn build_terrain_mesh(map: &LoadedMap, heights: &[u16]) -> (Vec<MapVertex>, Vec<
         let xf = (rx * step).min(map.width) as f32;
         let top_y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, xf, mh);
         let u = xf / mw;
-        vertices.push(MapVertex { pos: [xf, top_y, mh], normal: [0.0, 0.0, 1.0], uv: [u, 1.0] });
-        vertices.push(MapVertex { pos: [xf, BASE_FLOOR_Y, mh], normal: [0.0, 0.0, 1.0], uv: [u, 1.0] });
+        vertices.push(MapVertex {
+            pos: [xf, top_y, mh],
+            normal: [0.0, 0.0, 1.0],
+            uv: [u, 1.0],
+        });
+        vertices.push(MapVertex {
+            pos: [xf, BASE_FLOOR_Y, mh],
+            normal: [0.0, 0.0, 1.0],
+            uv: [u, 1.0],
+        });
     }
     for x in 0..cells_x {
         let tl = base + x * 2;
@@ -2162,8 +2263,16 @@ fn build_terrain_mesh(map: &LoadedMap, heights: &[u16]) -> (Vec<MapVertex>, Vec<
         let xf = (rx * step).min(map.width) as f32;
         let top_y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, xf, 0.0);
         let u = xf / mw;
-        vertices.push(MapVertex { pos: [xf, top_y, 0.0], normal: [0.0, 0.0, -1.0], uv: [u, 0.0] });
-        vertices.push(MapVertex { pos: [xf, BASE_FLOOR_Y, 0.0], normal: [0.0, 0.0, -1.0], uv: [u, 0.0] });
+        vertices.push(MapVertex {
+            pos: [xf, top_y, 0.0],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u, 0.0],
+        });
+        vertices.push(MapVertex {
+            pos: [xf, BASE_FLOOR_Y, 0.0],
+            normal: [0.0, 0.0, -1.0],
+            uv: [u, 0.0],
+        });
     }
     for x in 0..cells_x {
         let tl = base + x * 2;
@@ -2178,8 +2287,16 @@ fn build_terrain_mesh(map: &LoadedMap, heights: &[u16]) -> (Vec<MapVertex>, Vec<
         let zf = (rz * step).min(map.height) as f32;
         let top_y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, mw, zf);
         let v = zf / mh;
-        vertices.push(MapVertex { pos: [mw, top_y, zf], normal: [1.0, 0.0, 0.0], uv: [1.0, v] });
-        vertices.push(MapVertex { pos: [mw, BASE_FLOOR_Y, zf], normal: [1.0, 0.0, 0.0], uv: [1.0, v] });
+        vertices.push(MapVertex {
+            pos: [mw, top_y, zf],
+            normal: [1.0, 0.0, 0.0],
+            uv: [1.0, v],
+        });
+        vertices.push(MapVertex {
+            pos: [mw, BASE_FLOOR_Y, zf],
+            normal: [1.0, 0.0, 0.0],
+            uv: [1.0, v],
+        });
     }
     for z in 0..cells_z {
         let tn = base + z * 2;
@@ -2194,8 +2311,16 @@ fn build_terrain_mesh(map: &LoadedMap, heights: &[u16]) -> (Vec<MapVertex>, Vec<
         let zf = (rz * step).min(map.height) as f32;
         let top_y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, 0.0, zf);
         let v = zf / mh;
-        vertices.push(MapVertex { pos: [0.0, top_y, zf], normal: [-1.0, 0.0, 0.0], uv: [0.0, v] });
-        vertices.push(MapVertex { pos: [0.0, BASE_FLOOR_Y, zf], normal: [-1.0, 0.0, 0.0], uv: [0.0, v] });
+        vertices.push(MapVertex {
+            pos: [0.0, top_y, zf],
+            normal: [-1.0, 0.0, 0.0],
+            uv: [0.0, v],
+        });
+        vertices.push(MapVertex {
+            pos: [0.0, BASE_FLOOR_Y, zf],
+            normal: [-1.0, 0.0, 0.0],
+            uv: [0.0, v],
+        });
     }
     for z in 0..cells_z {
         let tn = base + z * 2;
@@ -2215,10 +2340,26 @@ fn build_water_quad(w: f32, h: f32, sea_y: f32) -> (Vec<MapVertex>, Vec<u32>) {
     let x1 = (w - inset).max(x0);
     let z1 = (h - inset).max(z0);
     let verts = vec![
-        MapVertex { pos: [x0, sea_y, z0], normal: [0.0, 1.0, 0.0], uv: [x0 / w, z0 / h] },
-        MapVertex { pos: [x1, sea_y, z0], normal: [0.0, 1.0, 0.0], uv: [x1 / w, z0 / h] },
-        MapVertex { pos: [x0, sea_y, z1], normal: [0.0, 1.0, 0.0], uv: [x0 / w, z1 / h] },
-        MapVertex { pos: [x1, sea_y, z1], normal: [0.0, 1.0, 0.0], uv: [x1 / w, z1 / h] },
+        MapVertex {
+            pos: [x0, sea_y, z0],
+            normal: [0.0, 1.0, 0.0],
+            uv: [x0 / w, z0 / h],
+        },
+        MapVertex {
+            pos: [x1, sea_y, z0],
+            normal: [0.0, 1.0, 0.0],
+            uv: [x1 / w, z0 / h],
+        },
+        MapVertex {
+            pos: [x0, sea_y, z1],
+            normal: [0.0, 1.0, 0.0],
+            uv: [x0 / w, z1 / h],
+        },
+        MapVertex {
+            pos: [x1, sea_y, z1],
+            normal: [0.0, 1.0, 0.0],
+            uv: [x1 / w, z1 / h],
+        },
     ];
     let inds = vec![0, 2, 1, 1, 2, 3];
     (verts, inds)
@@ -2289,7 +2430,10 @@ mod tests {
         assert!(f1.iter().all(|&v| (0.0..=1.0).contains(&v)));
         assert_ne!(f1, owner_palette_color_from_catalog(43, &catalog));
         // Neutral owner 0.
-        assert_eq!(owner_palette_color_from_catalog(0, &catalog), [0.45, 0.45, 0.45, 1.0]);
+        assert_eq!(
+            owner_palette_color_from_catalog(0, &catalog),
+            [0.45, 0.45, 0.45, 1.0]
+        );
     }
 
     #[test]

@@ -29,7 +29,9 @@ pub mod world;
 
 pub use command::{Command, CommandEnvelope, CommandError, CommandOutcome};
 pub use distribution::{allocate_largest_remainder, allocate_largest_remainder_with_scratch};
-pub use economy::{BuildingStallReason, BuildingStore, GoodFlowEntry, GoodFlowTable, ProvinceBuilding};
+pub use economy::{
+    BuildingStallReason, BuildingStore, GoodFlowEntry, GoodFlowTable, ProvinceBuilding,
+};
 pub use fixed::Fixed64;
 pub use ids::{
     ArmyId, BuildingId, CombatId, CountryId, EventId, GoodId, MechanicId, ModifierId, PopTypeId,

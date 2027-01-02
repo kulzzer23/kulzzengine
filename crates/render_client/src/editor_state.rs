@@ -169,10 +169,8 @@ mod tests {
     #[test]
     fn hot_reload_keeps_last_valid_catalog_on_syntax_error() {
         let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let tmp_root = std::env::temp_dir().join(format!(
-            "kulzzengine_hotreload_test_{}",
-            std::process::id()
-        ));
+        let tmp_root =
+            std::env::temp_dir().join(format!("kulzzengine_hotreload_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp_root);
         fs::create_dir_all(&tmp_root).expect("create tmp_root");
         fs::copy(src_root.join("project.toml"), tmp_root.join("project.toml"))
@@ -187,7 +185,8 @@ mod tests {
 
         // Inject broken syntax into a DSL file on disk.
         let bad_file = tmp_root.join("game/common/goods/food.dsl");
-        fs::write(&bad_file, "good \"good_food\" { name_ru = \"unterminated").expect("write bad dsl");
+        fs::write(&bad_file, "good \"good_food\" { name_ru = \"unterminated")
+            .expect("write bad dsl");
 
         assert!(!session.reload_catalog_from_disk());
         assert!(session.diagnostics.has_errors());

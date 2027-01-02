@@ -170,7 +170,14 @@ pub fn generate_terrain_textures(out_dir: &Path) -> Result<String, String> {
 
                 let macro_n = tileable_fbm(u, v, spec.freq_x, spec.freq_y, spec.seed, 4);
                 let ridged = 1.0 - (macro_n * 2.0 - 1.0).abs();
-                let grain = tileable_fbm(u, v, spec.grain_freq, spec.grain_freq, spec.seed ^ 0x5A5A, 3);
+                let grain = tileable_fbm(
+                    u,
+                    v,
+                    spec.grain_freq,
+                    spec.grain_freq,
+                    spec.seed ^ 0x5A5A,
+                    3,
+                );
                 let speck = tileable_value_noise(u, v, 64, 64, spec.seed ^ 0xA5A5);
 
                 // Strata accent for rock layers (strictly periodic in v).
@@ -243,10 +250,16 @@ pub fn generate_terrain_textures(out_dir: &Path) -> Result<String, String> {
         let normal_bytes = encode_png_bytes(&DynamicImage::ImageRgb8(normal))
             .map_err(|e| format!("Failed to encode {}_normal.png: {}", spec.name, e))?;
 
-        fs::write(out_dir.join(format!("{}_albedo.png", spec.name)), albedo_bytes)
-            .map_err(|e| format!("Failed to write {}_albedo.png: {}", spec.name, e))?;
-        fs::write(out_dir.join(format!("{}_normal.png", spec.name)), normal_bytes)
-            .map_err(|e| format!("Failed to write {}_normal.png: {}", spec.name, e))?;
+        fs::write(
+            out_dir.join(format!("{}_albedo.png", spec.name)),
+            albedo_bytes,
+        )
+        .map_err(|e| format!("Failed to write {}_albedo.png: {}", spec.name, e))?;
+        fs::write(
+            out_dir.join(format!("{}_normal.png", spec.name)),
+            normal_bytes,
+        )
+        .map_err(|e| format!("Failed to write {}_normal.png: {}", spec.name, e))?;
         count += 1;
     }
 

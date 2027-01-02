@@ -91,7 +91,8 @@ pub fn desired_hours_for(
         DayNightMode::Fixed => None,
         DayNightMode::SimDay => {
             let per_cycle = settings.sim_days_per_cycle.max(0.01);
-            let phase = (sim_day as f64 % f64::from(per_cycle)) + f64::from(day_fraction.clamp(0.0,1.0));
+            let phase =
+                (sim_day as f64 % f64::from(per_cycle)) + f64::from(day_fraction.clamp(0.0, 1.0));
             Some(((phase / f64::from(per_cycle)).fract() * 24.0) as f32)
         }
         DayNightMode::SimSeason => {
@@ -168,24 +169,28 @@ impl DayNightClock {
             return self.time_of_day_hours;
         };
 
-        let max_hours_per_sec =
-            settings.max_visual_cycles_per_sec.max(0.0) * HOURS_PER_DAY;
+        let max_hours_per_sec = settings.max_visual_cycles_per_sec.max(0.0) * HOURS_PER_DAY;
         let max_delta = max_hours_per_sec * dt_sec.max(0.0);
         let fraction = day_fraction.clamp(0.0, 1.0);
         let period = match settings.day_night_mode {
             DayNightMode::SimSeason => DAYS_PER_YEAR as f32,
             _ => settings.sim_days_per_cycle.max(0.01),
         };
-        let elapsed_hours = self.previous_game_time.replace((sim_day, fraction))
-            .map_or(0.0, |(day, frac)| {
-                (sim_day.saturating_sub(day) as f32 + fraction - frac).max(0.0)
-                    * HOURS_PER_DAY / period
-            });
+        let elapsed_hours =
+            self.previous_game_time
+                .replace((sim_day, fraction))
+                .map_or(0.0, |(day, frac)| {
+                    (sim_day.saturating_sub(day) as f32 + fraction - frac).max(0.0) * HOURS_PER_DAY
+                        / period
+                });
         // Use unwrapped elapsed time when the target laps the visual clock.
         let forward = (desired - self.time_of_day_hours).rem_euclid(HOURS_PER_DAY);
-        let applied = if elapsed_hours >= max_delta { max_delta } else { forward.min(max_delta) };
-        self.time_of_day_hours =
-            (self.time_of_day_hours + applied).rem_euclid(HOURS_PER_DAY);
+        let applied = if elapsed_hours >= max_delta {
+            max_delta
+        } else {
+            forward.min(max_delta)
+        };
+        self.time_of_day_hours = (self.time_of_day_hours + applied).rem_euclid(HOURS_PER_DAY);
         self.time_of_day_hours
     }
 }
@@ -280,16 +285,25 @@ mod tests {
         let s = settings();
         // При обороте на один игровой день игровые часы и время суток совпадают:
         // полдень — когда часы показывают 12:00, полночь — 00:00.
-        assert_eq!(s.sim_days_per_cycle, 1.0, "дефолт: один игровой день = сутки");
+        assert_eq!(
+            s.sim_days_per_cycle, 1.0,
+            "дефолт: один игровой день = сутки"
+        );
         // Проверяем саму формулу привязки (без потолка, чтобы числа были точными).
         let raw = ClientTimeSettings {
             max_visual_cycles_per_sec: MAX_VISUAL_CYCLES_PER_SEC,
             ..s
         };
         let noon = desired_hours_for(DayNightMode::SimDay, 0, 0.5, &raw).unwrap();
-        assert!((noon - 12.0).abs() < 1e-3, "половина игрового дня — полдень, {noon}");
+        assert!(
+            (noon - 12.0).abs() < 1e-3,
+            "половина игрового дня — полдень, {noon}"
+        );
         let midnight = desired_hours_for(DayNightMode::SimDay, 1, 0.0, &raw).unwrap();
-        assert!(midnight.abs() < 1e-3, "следующая полночь — 00:00, {midnight}");
+        assert!(
+            midnight.abs() < 1e-3,
+            "следующая полночь — 00:00, {midnight}"
+        );
 
         // Четверть игрового дня — 06:00, три четверти — 18:00.
         let morning = desired_hours_for(DayNightMode::SimDay, 0, 0.25, &raw).unwrap();
@@ -333,17 +347,14 @@ mod tests {
         let mut clock = DayNightClock::new(0.0);
         for frame in 0..120 {
             let sim_days = (frame as f32 + 1.0) * 0.05 * s.days_per_second_for(3);
-            let light = clock.advance(
-                &s,
-                false,
-                0.05,
-                sim_days as u64,
-                sim_days.fract(),
-            );
+            let light = clock.advance(&s, false, 0.05, sim_days as u64, sim_days.fract());
             // Свет и показанное время берутся из одного значения, поэтому
             // расхождение возможно только из-за округления при выводе.
             let (hh, mm) = shown(light);
-            assert!(hh < 24 && mm < 60, "часы обязаны быть корректными: {hh}:{mm}");
+            assert!(
+                hh < 24 && mm < 60,
+                "часы обязаны быть корректными: {hh}:{mm}"
+            );
             // Полдень обязан быть светлым, полночь — тёмной.
             let mut probe = crate::terrain_textures::RenderStyleParams::default();
             probe.apply_time_of_day(12.0);
@@ -377,7 +388,10 @@ mod tests {
             sim_days_per_cycle: 1.0,
             ..s
         };
-        assert!(!slow.visual_cap_is_binding(1), "на медленном x1 потолок не должен мешать");
+        assert!(
+            !slow.visual_cap_is_binding(1),
+            "на медленном x1 потолок не должен мешать"
+        );
         assert!(
             slow.sim_day_seconds_per_cycle(1) > slow.sim_day_seconds_per_cycle(5),
             "на медленных скоростях свет обязан идти за игровыми часами"
@@ -397,7 +411,10 @@ mod tests {
 
         let mut clock = DayNightClock::new(3.0);
         let h1 = clock.advance(&s, false, 1.0, 100, 0.5);
-        assert!((h1 - 7.5).abs() < 1e-4, "Fixed must snap to fixed_time_of_day");
+        assert!(
+            (h1 - 7.5).abs() < 1e-4,
+            "Fixed must snap to fixed_time_of_day"
+        );
         let h2 = clock.advance(&s, false, 1.0, 500, 0.9);
         assert!((h2 - 7.5).abs() < 1e-4, "Fixed must not depend on sim_day");
 
@@ -421,9 +438,15 @@ mod tests {
         };
         // Половина оборота = 15 дней.
         let half = desired_hours_for(DayNightMode::SimDay, 15, 0.0, &s).unwrap();
-        assert!((half - 12.0).abs() < 1e-3, "15/30 days must be noon, got {half}");
+        assert!(
+            (half - 12.0).abs() < 1e-3,
+            "15/30 days must be noon, got {half}"
+        );
         let full = desired_hours_for(DayNightMode::SimDay, 30, 0.0, &s).unwrap();
-        assert!(full.abs() < 1e-3, "30/30 days must wrap to midnight, got {full}");
+        assert!(
+            full.abs() < 1e-3,
+            "30/30 days must wrap to midnight, got {full}"
+        );
 
         // Дробная часть аккумулятора двигает время внутри дня.
         let with_frac = desired_hours_for(DayNightMode::SimDay, 0, 0.5, &s).unwrap();
@@ -493,8 +516,14 @@ mod tests {
         let mid = desired_hours_for(DayNightMode::SimSeason, DAYS_PER_YEAR / 2, 0.0, &s).unwrap();
         let wrap = desired_hours_for(DayNightMode::SimSeason, DAYS_PER_YEAR, 0.0, &s).unwrap();
         assert!(start.abs() < 1e-3);
-        assert!((mid - 12.0).abs() < 1e-3, "half a year must be noon, got {mid}");
-        assert!(wrap.abs() < 1e-3, "a full year must wrap to midnight, got {wrap}");
+        assert!(
+            (mid - 12.0).abs() < 1e-3,
+            "half a year must be noon, got {mid}"
+        );
+        assert!(
+            wrap.abs() < 1e-3,
+            "a full year must wrap to midnight, got {wrap}"
+        );
 
         // На паузе сезонные часы тоже стоят.
         let mut clock = DayNightClock::new(4.0);

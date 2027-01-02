@@ -36,13 +36,18 @@ impl super::EngineSession {
         let mut switch_to_editor = false;
         for act in actions {
             match act {
-                game_ui::UiAction::ModuleCmd(cmd) => match self.world.apply_command(&Command::Module(cmd)) {
+                game_ui::UiAction::ModuleCmd(cmd) => match self
+                    .world
+                    .apply_command(&Command::Module(cmd))
+                {
                     Ok(CommandOutcome::Applied) => {
                         self.province_dirty = true;
                         self.push_game_ui_journal("Модульная команда применена".to_string());
                     }
                     Ok(CommandOutcome::NoOp) => {
-                        self.push_game_ui_journal("Модульная команда не изменяет состояние".to_string());
+                        self.push_game_ui_journal(
+                            "Модульная команда не изменяет состояние".to_string(),
+                        );
                     }
                     Err(err) => {
                         self.push_game_ui_journal(format!("Модульная команда отклонена: {err}"));
@@ -169,6 +174,10 @@ impl super::EngineSession {
                 }
                 game_ui::UiAction::FocusProvince { id, x, z } => {
                     self.selected_province = Some(id);
+                    focus = Some((x, z));
+                }
+                game_ui::UiAction::FocusArmy { army_id, x, z } => {
+                    self.selected_army = Some(army_id);
                     focus = Some((x, z));
                 }
                 game_ui::UiAction::ClearSelectedProvince => {

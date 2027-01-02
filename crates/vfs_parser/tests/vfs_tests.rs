@@ -97,10 +97,12 @@ default_ruleset = "common/defines.dsl"
     assert!(report.has_errors());
     assert!(report.items.iter().any(|d| d.code == "PROJECT_ID_EMPTY"));
     assert!(report.items.iter().any(|d| d.code == "VFS_PATH_TRAVERSAL"));
-    assert!(report
-        .items
-        .iter()
-        .any(|d| d.code == "PROJECT_START_DATE_INVALID"));
+    assert!(
+        report
+            .items
+            .iter()
+            .any(|d| d.code == "PROJECT_START_DATE_INVALID")
+    );
 }
 
 #[test]
@@ -163,7 +165,8 @@ fn path_traversal_is_blocked() {
     write_file(tmp.path(), "game/common/ok.dsl", "ok");
 
     let mut report = DiagnosticReport::new();
-    let vfs = VfsRoot::from_project_dir(tmp.path(), &["../outside".to_string()], &mut report).unwrap();
+    let vfs =
+        VfsRoot::from_project_dir(tmp.path(), &["../outside".to_string()], &mut report).unwrap();
 
     assert!(report.items.iter().any(|d| d.code == "VFS_PATH_TRAVERSAL"));
     assert!(vfs.resolve("../secret.txt").is_none());
@@ -184,7 +187,11 @@ fn checksums_separate_simulation_and_client_assets_and_are_order_independent() {
         .checksums(&mut r1);
 
     // Modify only localization -> simulation checksum must stay identical, client_assets must change.
-    write_file(tmp1.path(), "game/localization/ru.yml", "hello: здравствуйте");
+    write_file(
+        tmp1.path(),
+        "game/localization/ru.yml",
+        "hello: здравствуйте",
+    );
     let mut r2 = DiagnosticReport::new();
     let c2 = VfsRoot::from_project_dir(tmp1.path(), &[], &mut r2)
         .unwrap()

@@ -158,8 +158,10 @@ pub(super) fn validate_cross_references(catalog: &CompiledCatalog, report: &mut 
                         path.clone(),
                         Some(mech.span.line),
                         Some(mech.span.column),
-                        Some("Используйте \"all\" или существующие теги стран из common/countries/."
-                            .to_string()),
+                        Some(
+                            "Используйте \"all\" или существующие теги стран из common/countries/."
+                                .to_string(),
+                        ),
                     );
                 }
             }
@@ -195,8 +197,7 @@ pub(super) fn validate_cross_references(catalog: &CompiledCatalog, report: &mut 
                     validate_action_refs(catalog, &mech.id, act, &path, mech.span, report);
                 }
             }
-            MechanicArchetype::Pool { actions, .. }
-            | MechanicArchetype::ButtonSet { actions } => {
+            MechanicArchetype::Pool { actions, .. } | MechanicArchetype::ButtonSet { actions } => {
                 for act in actions {
                     validate_action_refs(catalog, &mech.id, act, &path, mech.span, report);
                 }
@@ -498,10 +499,7 @@ pub(super) fn validate_effect_refs(
                 .and_then(|&idx| catalog.mechanics.get(idx as usize))
             {
                 Some(target_mech)
-                    if matches!(
-                        target_mech.archetype,
-                        MechanicArchetype::Situation { .. }
-                    ) => {}
+                    if matches!(target_mech.archetype, MechanicArchetype::Situation { .. }) => {}
                 Some(_) => push_error(
                     report,
                     format!(

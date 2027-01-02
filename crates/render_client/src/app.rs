@@ -244,11 +244,8 @@ impl App {
                 None,
                 None,
             );
-            let renderer = egui_wgpu::Renderer::new(
-                &device,
-                format,
-                egui_wgpu::RendererOptions::default(),
-            );
+            let renderer =
+                egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
             (state, renderer)
         };
 
@@ -277,7 +274,8 @@ impl App {
         self.last_frame_instant = now;
 
         self.session.update_simulation();
-        self.session.update_army_render_progress(std::time::Duration::from_secs_f32(dt));
+        self.session
+            .update_army_render_progress(std::time::Duration::from_secs_f32(dt));
         #[cfg(feature = "editor")]
         self.session.poll_editor_background();
 
@@ -484,12 +482,15 @@ impl App {
             style.paper_map_blend_override
         } else {
             let t = ((self.camera.distance - style.paper_map_start_dist)
-                / (style.paper_map_full_dist - style.paper_map_start_dist).max(0.001)).clamp(0.0, 1.0);
+                / (style.paper_map_full_dist - style.paper_map_start_dist).max(0.001))
+            .clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
         let current = self.displayed_paper.unwrap_or(target);
-        let next = if (current-target).abs() < 0.001 { target } else {
-            current + (target-current) * (1.0 - (-8.0*dt).exp())
+        let next = if (current - target).abs() < 0.001 {
+            target
+        } else {
+            current + (target - current) * (1.0 - (-8.0 * dt).exp())
         };
         if self.session.style_dirty || self.displayed_paper != Some(next) {
             style.paper_map_blend_override = next;
@@ -626,10 +627,15 @@ impl App {
                 // 2. Рельеф + матовая юбка диорамы.
                 rpass.set_pipeline(&gpu.map_gpu.terrain_pipeline);
                 rpass.set_vertex_buffer(0, gpu.map_gpu.vertex_buffer.slice(..));
-                rpass.set_index_buffer(gpu.map_gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.set_index_buffer(
+                    gpu.map_gpu.index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
                 rpass.draw_indexed(0..gpu.map_gpu.index_count, 0, 0..1);
                 if self.session.style.night_factor + self.session.style.twilight_factor > 0.01 {
-                    gpu.map_gpu.table.light_terrain(&mut rpass, &gpu.map_gpu.vertex_buffer);
+                    gpu.map_gpu
+                        .table
+                        .light_terrain(&mut rpass, &gpu.map_gpu.vertex_buffer);
                 }
 
                 // 3. Живая вода без сетки.
@@ -651,7 +657,10 @@ impl App {
                     );
                     if self.session.show_forests {
                         if gpu.map_gpu.spruces.instance_count > 0 {
-                            rpass.set_vertex_buffer(1, gpu.map_gpu.spruces.instance_buffer.slice(..));
+                            rpass.set_vertex_buffer(
+                                1,
+                                gpu.map_gpu.spruces.instance_buffer.slice(..),
+                            );
                             rpass.draw_indexed(0..6, 0, 0..gpu.map_gpu.spruces.instance_count);
                         }
                         if gpu.map_gpu.pines.instance_count > 0 {
@@ -672,7 +681,10 @@ impl App {
                     if self.session.show_forests {
                         if gpu.map_gpu.spruces.instance_count > 0 {
                             rpass.set_vertex_buffer(0, gpu.map_gpu.spruces.vertex_buffer.slice(..));
-                            rpass.set_vertex_buffer(1, gpu.map_gpu.spruces.instance_buffer.slice(..));
+                            rpass.set_vertex_buffer(
+                                1,
+                                gpu.map_gpu.spruces.instance_buffer.slice(..),
+                            );
                             rpass.set_index_buffer(
                                 gpu.map_gpu.spruces.index_buffer.slice(..),
                                 wgpu::IndexFormat::Uint32,
@@ -703,11 +715,7 @@ impl App {
                                 tree.index_buffer.slice(..),
                                 wgpu::IndexFormat::Uint32,
                             );
-                            rpass.draw_indexed(
-                                0..tree.index_count,
-                                0,
-                                0..tree.instance_count,
-                            );
+                            rpass.draw_indexed(0..tree.index_count, 0, 0..tree.instance_count);
                         }
                     }
                     if self.session.show_rocks && gpu.map_gpu.boulders.instance_count > 0 {
@@ -869,7 +877,12 @@ impl ApplicationHandler for App {
     ) {
         #[cfg(feature = "editor")]
         let (overlay_blocks_ptr, egui_text_focused) = if self.is_player_mode {
-            (self.game_ui.input.hit_test(self.cursor_pos.x, self.cursor_pos.y), false)
+            (
+                self.game_ui
+                    .input
+                    .hit_test(self.cursor_pos.x, self.cursor_pos.y),
+                false,
+            )
         } else if let (Some(win), Some(gpu)) = (self.window.as_ref(), self.gpu.as_mut()) {
             let _ = gpu.egui_state.on_window_event(win, &event);
             let ctx = gpu.egui_state.egui_ctx();
@@ -894,7 +907,9 @@ impl ApplicationHandler for App {
         };
         #[cfg(not(feature = "editor"))]
         let (overlay_blocks_ptr, egui_text_focused) = (
-            self.game_ui.input.hit_test(self.cursor_pos.x, self.cursor_pos.y),
+            self.game_ui
+                .input
+                .hit_test(self.cursor_pos.x, self.cursor_pos.y),
             false,
         );
 
@@ -951,9 +966,9 @@ impl ApplicationHandler for App {
 
                 if let (Some(gpu), Some(vp)) = (self.gpu.as_ref(), self.viewport_px) {
                     if in_vp && !overlay_blocks_ptr && !self.dragging_pan {
-                        let hit_xz = self
-                            .camera
-                            .screen_to_world_xz_in_rect(pos, vp, gpu.map_gpu.sea_y);
+                        let hit_xz =
+                            self.camera
+                                .screen_to_world_xz_in_rect(pos, vp, gpu.map_gpu.sea_y);
                         self.session.hovered_province =
                             hit_xz.and_then(|xz| gpu.map_gpu.world_to_province_id(xz.x, xz.y));
                         #[cfg(feature = "editor")]
@@ -1053,8 +1068,8 @@ impl ApplicationHandler for App {
                                     return;
                                 }
                             }
-                            self.session.selected_province = hit_xz
-                                .and_then(|xz| gpu.map_gpu.world_to_province_id(xz.x, xz.y));
+                            self.session.selected_province =
+                                hit_xz.and_then(|xz| gpu.map_gpu.world_to_province_id(xz.x, xz.y));
                         }
                     }
                     _ => {}
@@ -1085,11 +1100,7 @@ impl ApplicationHandler for App {
                         return;
                     }
                     #[cfg(feature = "editor")]
-                    if pressed
-                        && !egui_text_focused
-                        && self.ctrl_held
-                        && code == KeyCode::KeyZ
-                    {
+                    if pressed && !egui_text_focused && self.ctrl_held && code == KeyCode::KeyZ {
                         if self.shift_held {
                             self.session.redo_map_stroke();
                         } else {
@@ -1098,11 +1109,7 @@ impl ApplicationHandler for App {
                         return;
                     }
                     #[cfg(feature = "editor")]
-                    if pressed
-                        && !egui_text_focused
-                        && self.ctrl_held
-                        && code == KeyCode::KeyY
-                    {
+                    if pressed && !egui_text_focused && self.ctrl_held && code == KeyCode::KeyY {
                         self.session.redo_map_stroke();
                         return;
                     }
@@ -1151,6 +1158,14 @@ impl ApplicationHandler for App {
                         self.clear_pan_keys();
                         return;
                     }
+                    if handle_army_menu_shortcut(
+                        &mut self.game_ui,
+                        self.is_player_mode,
+                        code,
+                        event.repeat,
+                    ) {
+                        return;
+                    }
                     match code {
                         KeyCode::KeyW | KeyCode::ArrowUp => self.pan_up = true,
                         KeyCode::KeyS | KeyCode::ArrowDown => self.pan_down = true,
@@ -1177,6 +1192,25 @@ impl ApplicationHandler for App {
         if let Some(win) = self.window.as_ref() {
             win.request_redraw();
         }
+    }
+}
+
+fn handle_army_menu_shortcut(
+    game_ui: &mut game_ui::GameUiEngine,
+    is_player_mode: bool,
+    code: KeyCode,
+    repeat: bool,
+) -> bool {
+    if !is_player_mode || repeat {
+        return false;
+    }
+    match code {
+        KeyCode::KeyG => {
+            game_ui.toggle_army_menu();
+            true
+        }
+        KeyCode::Escape => game_ui.close_army_menu(),
+        _ => false,
     }
 }
 
@@ -1378,17 +1412,13 @@ fn load_player_disk_assets(ctx: &egui::Context, project_dir: &std::path::Path) {
             let trim_w = cx1 - cx0;
             let trim_h = cy1 - cy0;
 
-            let cropped =
-                image::imageops::crop_imm(&rgba, cx0, cy0, trim_w, trim_h).to_image();
+            let cropped = image::imageops::crop_imm(&rgba, cx0, cy0, trim_w, trim_h).to_image();
             let dyn_crop = image::DynamicImage::ImageRgba8(cropped);
             let scale = 124.0 / (trim_w.max(trim_h) as f32);
             let dst_w = ((trim_w as f32 * scale).round() as u32).clamp(1, 128);
             let dst_h = ((trim_h as f32 * scale).round() as u32).clamp(1, 128);
-            let resized = dyn_crop.resize_exact(
-                dst_w,
-                dst_h,
-                image::imageops::FilterType::Lanczos3,
-            );
+            let resized =
+                dyn_crop.resize_exact(dst_w, dst_h, image::imageops::FilterType::Lanczos3);
             let mut canvas = image::RgbaImage::new(128, 128);
             let ox = (128 - dst_w) / 2;
             let oy = (128 - dst_h) / 2;
@@ -1424,20 +1454,16 @@ fn load_player_disk_assets(ctx: &egui::Context, project_dir: &std::path::Path) {
             "book",
             "caliper",
         ],
-        &[ui_dir.join("D5mhrcz1tN.png"), gui_dir.join("D5mhrcz1tN.png.png")],
+        &[
+            ui_dir.join("D5mhrcz1tN.png"),
+            gui_dir.join("D5mhrcz1tN.png.png"),
+        ],
     );
     let resource_icons = slice_4x2_tight(
         "ZWnnf3BsIv4yY4Wo.png",
         "res",
         [
-            "wheat",
-            "logs",
-            "ore",
-            "anvil",
-            "tools",
-            "cloth",
-            "military",
-            "anchor",
+            "wheat", "logs", "ore", "anvil", "tools", "cloth", "military", "anchor",
         ],
         &[
             ui_dir.join("ZWnnf3BsIv4yY4Wo.png"),
@@ -1489,7 +1515,13 @@ fn load_player_disk_assets(ctx: &egui::Context, project_dir: &std::path::Path) {
 fn load_system_fonts_for_game_ui() -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let candidates = [
-        ("sans", &[r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\calibri.ttf"][..]),
+        (
+            "sans",
+            &[
+                r"C:\Windows\Fonts\segoeui.ttf",
+                r"C:\Windows\Fonts\calibri.ttf",
+            ][..],
+        ),
         (
             "display",
             &[
@@ -1499,7 +1531,13 @@ fn load_system_fonts_for_game_ui() -> Vec<(String, Vec<u8>)> {
                 r"C:\Windows\Fonts\timesbd.ttf",
             ][..],
         ),
-        ("mono", &[r"C:\Windows\Fonts\consola.ttf", r"C:\Windows\Fonts\lucon.ttf"][..]),
+        (
+            "mono",
+            &[
+                r"C:\Windows\Fonts\consola.ttf",
+                r"C:\Windows\Fonts\lucon.ttf",
+            ][..],
+        ),
     ];
     for (tag, paths) in candidates {
         for p in paths {
@@ -1559,5 +1597,43 @@ fn pollster_block_on<F: std::future::Future>(fut: F) -> F::Output {
             Poll::Ready(res) => return res,
             Poll::Pending => std::thread::yield_now(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::handle_army_menu_shortcut;
+
+    #[test]
+    fn army_menu_hotkey_and_escape_only_work_in_player_mode() {
+        let mut ui = game_ui::GameUiEngine::new(game_ui::GuiDocumentSet::default(), &[]);
+        assert!(!handle_army_menu_shortcut(
+            &mut ui,
+            false,
+            winit::keyboard::KeyCode::KeyG,
+            false
+        ));
+        assert!(!ui.is_army_menu_open());
+        assert!(!handle_army_menu_shortcut(
+            &mut ui,
+            true,
+            winit::keyboard::KeyCode::KeyG,
+            true
+        ));
+        assert!(!ui.is_army_menu_open());
+        assert!(handle_army_menu_shortcut(
+            &mut ui,
+            true,
+            winit::keyboard::KeyCode::KeyG,
+            false
+        ));
+        assert!(ui.is_army_menu_open());
+        assert!(handle_army_menu_shortcut(
+            &mut ui,
+            true,
+            winit::keyboard::KeyCode::Escape,
+            false
+        ));
+        assert!(!ui.is_army_menu_open());
     }
 }

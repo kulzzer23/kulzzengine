@@ -201,7 +201,9 @@ impl LoadedMap {
         if x >= self.width || y >= self.height {
             return None;
         }
-        let idx = (y as usize).checked_mul(self.width as usize)?.checked_add(x as usize)?;
+        let idx = (y as usize)
+            .checked_mul(self.width as usize)?
+            .checked_add(x as usize)?;
         let id = *self.province_ids.get(idx)?;
         if id == 0 { None } else { Some(id) }
     }
@@ -273,7 +275,10 @@ pub fn load_map_from_vfs(
     if header.width == 0 || header.height == 0 {
         report.push_error(
             "MAP_DIMENSIONS_INVALID",
-            format!("Map dimensions must be > 0 (got {}x{})", header.width, header.height),
+            format!(
+                "Map dimensions must be > 0 (got {}x{})",
+                header.width, header.height
+            ),
             def_path_hint,
         );
         return None;
@@ -281,7 +286,10 @@ pub fn load_map_from_vfs(
     let Some(pixel_count) = (header.width as usize).checked_mul(header.height as usize) else {
         report.push_error(
             "MAP_DIMENSIONS_OVERFLOW",
-            format!("Map dimensions {}x{} overflow usize", header.width, header.height),
+            format!(
+                "Map dimensions {}x{} overflow usize",
+                header.width, header.height
+            ),
             def_path_hint,
         );
         return None;
@@ -465,7 +473,10 @@ pub fn load_map_from_vfs(
                 ),
                 hm_path_hint,
             );
-            l8.into_raw().into_iter().map(|v| (v as u16) * 257).collect()
+            l8.into_raw()
+                .into_iter()
+                .map(|v| (v as u16) * 257)
+                .collect()
         }
         _ => {
             report.push_error(
@@ -888,7 +899,10 @@ pub fn validate_map_before_save(map: &LoadedMap, report: &mut DiagnosticReport) 
         if def.id == 0 || def.id == u16::MAX {
             report.push_error(
                 "MAP_PROVINCE_ID_RESERVED",
-                format!("Провинция '{}' использует зарезервированный id {}", def.name, def.id),
+                format!(
+                    "Провинция '{}' использует зарезервированный id {}",
+                    def.name, def.id
+                ),
                 None,
             );
         }
@@ -902,7 +916,10 @@ pub fn validate_map_before_save(map: &LoadedMap, report: &mut DiagnosticReport) 
         if let Some(prev) = seen_rgbs.insert(def.rgb, def.id) {
             report.push_error(
                 "MAP_DUPLICATE_RGB",
-                format!("Коллизия RGB {:?} между провинциями #{} и #{}", def.rgb, prev, def.id),
+                format!(
+                    "Коллизия RGB {:?} между провинциями #{} и #{}",
+                    def.rgb, prev, def.id
+                ),
                 None,
             );
         }
@@ -917,7 +934,10 @@ pub fn validate_map_before_save(map: &LoadedMap, report: &mut DiagnosticReport) 
     for pid in unknown_ids {
         report.push_error(
             "MAP_UNKNOWN_PROVINCE_ID",
-            format!("В растре встречен id провинции #{}, отсутствующий в definitions", pid),
+            format!(
+                "В растре встречен id провинции #{}, отсутствующий в definitions",
+                pid
+            ),
             None,
         );
     }
@@ -928,7 +948,10 @@ pub fn validate_map_before_save(map: &LoadedMap, report: &mut DiagnosticReport) 
         if count == 0 {
             report.push_warning(
                 "MAP_PROVINCE_ZERO_PIXELS",
-                format!("Провинция #{} ('{}') имеет 0 пикселей на карте", def.id, def.name),
+                format!(
+                    "Провинция #{} ('{}') имеет 0 пикселей на карте",
+                    def.id, def.name
+                ),
                 None,
             );
         }

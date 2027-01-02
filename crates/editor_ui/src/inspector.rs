@@ -54,7 +54,9 @@ pub fn draw_inspector_panel_contents(
                 }
                 if ui
                     .button("Сделать морской")
-                    .on_hover_text("Сбрасывает владельца и налог, опускает рельеф под воду (Undo: Ctrl+Z)")
+                    .on_hover_text(
+                        "Сбрасывает владельца и налог, опускает рельеф под воду (Undo: Ctrl+Z)",
+                    )
                     .clicked()
                 {
                     actions.set_selected_is_sea = Some(true);
@@ -99,21 +101,15 @@ pub fn draw_inspector_panel_contents(
                                         .add_enabled(can_up, egui::Button::new(btn_label))
                                         .clicked()
                                     {
-                                        actions.build_building = Some((
-                                            sel.owner,
-                                            sel.id as u32,
-                                            b.building_id,
-                                        ));
+                                        actions.build_building =
+                                            Some((sel.owner, sel.id as u32, b.building_id));
                                     }
                                     if ui
                                         .add_enabled(b.level > 0, egui::Button::new("−1"))
                                         .clicked()
                                     {
-                                        actions.demolish_building = Some((
-                                            sel.owner,
-                                            sel.id as u32,
-                                            b.building_id,
-                                        ));
+                                        actions.demolish_building =
+                                            Some((sel.owner, sel.id as u32, b.building_id));
                                     }
                                 });
                             });
@@ -297,8 +293,7 @@ pub fn draw_inspector_panel_contents(
                 .changed();
             changed |= ui
                 .add(
-                    egui::Slider::new(&mut ld.sun_intensity, 0.4..=3.2)
-                        .text("Интенсивность света"),
+                    egui::Slider::new(&mut ld.sun_intensity, 0.4..=3.2).text("Интенсивность света"),
                 )
                 .changed();
             changed |= ui
@@ -308,10 +303,7 @@ pub fn draw_inspector_panel_contents(
                 )
                 .changed();
             changed |= ui
-                .add(
-                    egui::Slider::new(&mut ld.relief_contrast, 0.2..=2.8)
-                        .text("Контраст рельефа"),
-                )
+                .add(egui::Slider::new(&mut ld.relief_contrast, 0.2..=2.8).text("Контраст рельефа"))
                 .changed();
             changed |= ui
                 .add(egui::Slider::new(&mut ld.ao_strength, 0.0..=1.2).text("Сила AO"))
@@ -414,7 +406,10 @@ pub fn draw_inspector_panel_contents(
             snapshot.map_size.0, snapshot.map_size.1, snapshot.province_count
         ));
         ui.monospace(format!("SimHash: {:#018x}", snapshot.simulation_checksum));
-        ui.monospace(format!("ArtHash: {:#018x}", snapshot.client_assets_checksum));
+        ui.monospace(format!(
+            "ArtHash: {:#018x}",
+            snapshot.client_assets_checksum
+        ));
     });
 }
 
@@ -468,11 +463,7 @@ fn draw_time_cycle_section(
                     .show_ui(ui, |ui| {
                         for mode in vfs_parser::DayNightMode::ALL {
                             changed |= ui
-                                .selectable_value(
-                                    &mut cfg.day_night_mode,
-                                    mode,
-                                    mode.label_ru(),
-                                )
+                                .selectable_value(&mut cfg.day_night_mode, mode, mode.label_ru())
                                 .changed();
                         }
                     });
@@ -630,7 +621,10 @@ mod tests {
     #[test]
     fn day_night_mode_labels_are_stable() {
         assert_eq!(vfs_parser::DayNightMode::Fixed.label_ru(), "Фиксированное");
-        assert_eq!(vfs_parser::DayNightMode::SimDay.label_ru(), "По игровому дню");
+        assert_eq!(
+            vfs_parser::DayNightMode::SimDay.label_ru(),
+            "По игровому дню"
+        );
         assert_eq!(vfs_parser::DayNightMode::SimSeason.label_ru(), "По сезону");
         assert!(!vfs_parser::DayNightMode::Fixed.is_running());
         assert!(vfs_parser::DayNightMode::SimDay.is_running());

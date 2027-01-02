@@ -210,6 +210,14 @@ pub struct UiUnitType {
     pub name_ru: String,
     pub category: String,
     pub cost_raw: i64,
+    pub monthly_upkeep_raw: i64,
+    pub max_manpower: i64,
+    pub attack_raw: i64,
+    pub defense_raw: i64,
+    pub max_morale_raw: i64,
+    pub speed_raw: i64,
+    pub siege_power_raw: i64,
+    pub valid: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,16 +227,20 @@ pub struct UiArmy {
     pub owner_name: String,
     pub owner_color: [u8; 3],
     pub province_id: u32,
+    pub province_name: String,
     pub total_manpower_raw: i64,
     pub avg_morale_pct: u8,
     pub supply_days_raw: i64,
+    pub monthly_upkeep_raw: i64,
     pub regiment_count: usize,
     pub is_moving: bool,
     pub in_combat: bool,
     pub retreating: bool,
+    pub is_sieging: bool,
     pub move_progress_raw: i64,
     pub path_provinces: Vec<u32>,
     pub screen_pos: Option<[f32; 2]>,
+    pub world_pos: [f32; 2],
     pub member_ids: Vec<u32>,
     pub stack_count: usize,
 }
@@ -253,7 +265,10 @@ pub fn group_armies_for_overlay(mut armies: Vec<UiArmy>) -> Vec<UiArmy> {
         } else {
             0
         };
-        groups.entry((army.province_id, army.owner, edge, army.is_moving)).or_default().push(army);
+        groups
+            .entry((army.province_id, army.owner, edge, army.is_moving))
+            .or_default()
+            .push(army);
     }
 
     let mut out = Vec::new();
@@ -262,12 +277,14 @@ pub fn group_armies_for_overlay(mut armies: Vec<UiArmy>) -> Vec<UiArmy> {
         let mut total: i128 = 0;
         let mut morale_weight: i128 = 0;
         let mut supply_weight: i128 = 0;
+        let mut upkeep: i128 = 0;
         let mut member_ids = Vec::new();
         for member in &members {
             let men = i128::from(member.total_manpower_raw.max(0));
             total += men;
             morale_weight += men * i128::from(member.avg_morale_pct);
             supply_weight += men * i128::from(member.supply_days_raw.max(0));
+            upkeep += i128::from(member.monthly_upkeep_raw.max(0));
             for &id in &member.member_ids {
                 if !member_ids.contains(&id) {
                     member_ids.push(id);
@@ -288,9 +305,11 @@ pub fn group_armies_for_overlay(mut armies: Vec<UiArmy>) -> Vec<UiArmy> {
         } else {
             0
         };
+        first.monthly_upkeep_raw = upkeep.clamp(0, i64::MAX as i128) as i64;
         first.regiment_count = members.iter().map(|army| army.regiment_count).sum();
         first.in_combat = members.iter().any(|army| army.in_combat);
         first.retreating = members.iter().any(|army| army.retreating);
+        first.is_sieging = members.iter().any(|army| army.is_sieging);
         out.push(first);
     }
     out
@@ -318,6 +337,7 @@ pub struct UiProvinceFort {
     pub fort_level: u16,
     pub wall_integrity_raw: i64,
     pub fort_supply_raw: i64,
+    pub garrison_raw: i64,
     pub occupier_id: Option<u16>,
     pub occupier_name: Option<String>,
 }
@@ -405,6 +425,8 @@ pub struct UiSnapshot {
     pub capital_pos: Option<(u16, f32, f32)>,
     pub unit_types: Vec<UiUnitType>,
     pub active_wars: Vec<u16>,
+    /// Индивидуальные армии для меню; `armies` остаётся сгруппированным для маркеров карты.
+    pub all_armies: Vec<UiArmy>,
     pub armies: Vec<UiArmy>,
     pub combats: Vec<UiCombat>,
     pub selected_army_id: Option<u32>,
@@ -419,7 +441,9 @@ impl UiSnapshot {
     }
 
     pub fn overflow_goods_count(&self) -> usize {
-        self.goods.len().saturating_sub(self.max_pinned_goods.max(1))
+        self.goods
+            .len()
+            .saturating_sub(self.max_pinned_goods.max(1))
     }
 }
 
@@ -431,19 +455,51 @@ pub enum UiAction {
     SetSpeed(u8),
     SwitchToEditor,
     SelectPlayerCountry(u16),
-    SetCountryTaxRate { country_id: u16, rate_raw: i64 },
-    TriggerDecree { country_id: u16, mechanic_id: u16, action_idx: u16 },
-    ResolveEvent { country_id: u16, event_id: u16, option_idx: u16 },
-    BuildBuilding { country_id: u16, province_id: u32, building_id: u16 },
-    DemolishBuilding { country_id: u16, province_id: u32, building_id: u16 },
-    FocusProvince { id: u16, x: f32, z: f32 },
+    SetCountryTaxRate {
+        country_id: u16,
+        rate_raw: i64,
+    },
+    TriggerDecree {
+        country_id: u16,
+        mechanic_id: u16,
+        action_idx: u16,
+    },
+    ResolveEvent {
+        country_id: u16,
+        event_id: u16,
+        option_idx: u16,
+    },
+    BuildBuilding {
+        country_id: u16,
+        province_id: u32,
+        building_id: u16,
+    },
+    DemolishBuilding {
+        country_id: u16,
+        province_id: u32,
+        building_id: u16,
+    },
+    FocusProvince {
+        id: u16,
+        x: f32,
+        z: f32,
+    },
     ClearSelectedProvince,
     SetMapMode(u8),
     TogglePaperMode,
     SetTimePreset(u8),
     DeclareWar(u16),
     MakePeace(u16),
-    RecruitArmy { province_id: u32, unit_type_id: u16, count: u16 },
+    RecruitArmy {
+        province_id: u32,
+        unit_type_id: u16,
+        count: u16,
+    },
+    FocusArmy {
+        army_id: u32,
+        x: f32,
+        z: f32,
+    },
     SelectArmy(Option<u32>),
     StopArmy(u32),
     CycleArmy(Vec<u32>),

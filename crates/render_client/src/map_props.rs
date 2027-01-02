@@ -162,7 +162,9 @@ pub fn compute_province_anchors(map: &LoadedMap) -> Vec<ProvinceAnchor> {
             if let Some(pidx) = map.index_of_id(pid) {
                 let d = dist[idx];
                 if d > best_deep_px[pidx].0
-                    || (d == best_deep_px[pidx].0 && best_deep_px[pidx].1 == 0 && best_deep_px[pidx].2 == 0)
+                    || (d == best_deep_px[pidx].0
+                        && best_deep_px[pidx].1 == 0
+                        && best_deep_px[pidx].2 == 0)
                 {
                     best_deep_px[pidx] = (d, x as u32, y as u32);
                 }
@@ -275,9 +277,19 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
                 // Болотные ольхи и приземистые тёмные сосны.
                 let scale = (1.35 + shade * 1.15 + core_boost * 0.50) * scale_jitter;
                 let col = if tint > 0.5 {
-                    [0.062 + shade * 0.038, 0.118 + shade * 0.050, 0.044 + shade * 0.022, rot]
+                    [
+                        0.062 + shade * 0.038,
+                        0.118 + shade * 0.050,
+                        0.044 + shade * 0.022,
+                        rot,
+                    ]
                 } else {
-                    [0.088 + shade * 0.042, 0.112 + shade * 0.045, 0.040 + shade * 0.018, rot]
+                    [
+                        0.088 + shade * 0.042,
+                        0.112 + shade * 0.045,
+                        0.040 + shade * 0.018,
+                        rot,
+                    ]
                 };
                 if species > 0.55 {
                     out.pines.push(PropInstance {
@@ -293,10 +305,30 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
             } else if is_conifer {
                 // Богатая палитра елей/сосен: голубая ель, изумруд, мшистая олива, тёплая хвоя.
                 let col = match (tint * 4.0) as u32 {
-                    0 => [0.036 + shade * 0.024, 0.125 + shade * 0.055, 0.095 + shade * 0.035, rot], // голубая ель
-                    1 => [0.048 + shade * 0.032, 0.148 + shade * 0.062, 0.052 + shade * 0.024, rot], // свежая пихта
-                    2 => [0.078 + shade * 0.044, 0.142 + shade * 0.052, 0.042 + shade * 0.020, rot], // мшистая сосна
-                    _ => [0.055 + shade * 0.036, 0.115 + shade * 0.048, 0.062 + shade * 0.028, rot], // горная хвоя
+                    0 => [
+                        0.036 + shade * 0.024,
+                        0.125 + shade * 0.055,
+                        0.095 + shade * 0.035,
+                        rot,
+                    ], // голубая ель
+                    1 => [
+                        0.048 + shade * 0.032,
+                        0.148 + shade * 0.062,
+                        0.052 + shade * 0.024,
+                        rot,
+                    ], // свежая пихта
+                    2 => [
+                        0.078 + shade * 0.044,
+                        0.142 + shade * 0.052,
+                        0.042 + shade * 0.020,
+                        rot,
+                    ], // мшистая сосна
+                    _ => [
+                        0.055 + shade * 0.036,
+                        0.115 + shade * 0.048,
+                        0.062 + shade * 0.028,
+                        rot,
+                    ], // горная хвоя
                 };
                 let scale = (1.35 + shade * 1.55 + core_boost * 0.85) * scale_jitter;
                 if species > 0.44 {
@@ -313,13 +345,33 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
             } else {
                 // Лиственные рощи: весенний лист, тёплый дуб, олива, редкие осенние акценты.
                 let col = if tint > 0.84 {
-                    [0.34 + shade * 0.12, 0.21 + shade * 0.06, 0.045 + shade * 0.020, rot] // янтарный клён
+                    [
+                        0.34 + shade * 0.12,
+                        0.21 + shade * 0.06,
+                        0.045 + shade * 0.020,
+                        rot,
+                    ] // янтарный клён
                 } else if tint > 0.68 {
-                    [0.24 + shade * 0.08, 0.21 + shade * 0.06, 0.048 + shade * 0.022, rot] // тёплая берёза
+                    [
+                        0.24 + shade * 0.08,
+                        0.21 + shade * 0.06,
+                        0.048 + shade * 0.022,
+                        rot,
+                    ] // тёплая берёза
                 } else if tint > 0.34 {
-                    [0.105 + shade * 0.058, 0.205 + shade * 0.068, 0.048 + shade * 0.025, rot] // сочная листва
+                    [
+                        0.105 + shade * 0.058,
+                        0.205 + shade * 0.068,
+                        0.048 + shade * 0.025,
+                        rot,
+                    ] // сочная листва
                 } else {
-                    [0.072 + shade * 0.042, 0.158 + shade * 0.055, 0.042 + shade * 0.020, rot] // тёмный дуб
+                    [
+                        0.072 + shade * 0.042,
+                        0.158 + shade * 0.055,
+                        0.042 + shade * 0.020,
+                        rot,
+                    ] // тёмный дуб
                 };
                 let scale = (1.35 + shade * 1.45 + core_boost * 0.72) * scale_jitter;
                 out.deciduous.push(PropInstance {
@@ -386,7 +438,12 @@ pub fn generate_map_props(map: &LoadedMap) -> MapPropsData {
             let rot = hash_u32(cx, cz, 0x75) * TAU;
             out.boulders.push(PropInstance {
                 pos_scale: [xf, y, zf, scale],
-                color_rot: [0.11 + shade * 0.08, 0.108 + shade * 0.076, 0.106 + shade * 0.072, rot],
+                color_rot: [
+                    0.11 + shade * 0.08,
+                    0.108 + shade * 0.076,
+                    0.106 + shade * 0.072,
+                    rot,
+                ],
             });
         }
     }
@@ -422,14 +479,31 @@ fn push_cone(
         let a0 = (i as f32 / sides as f32) * TAU + rot_offset;
         let a1 = ((i + 1) as f32 / sides as f32) * TAU + rot_offset;
         let am = (a0 + a1) * 0.5;
-        let n = glam::Vec3::new(am.cos(), slope_y, am.sin()).normalize().to_array();
+        let n = glam::Vec3::new(am.cos(), slope_y, am.sin())
+            .normalize()
+            .to_array();
         let p0 = [a0.cos() * radius, y_base, a0.sin() * radius];
         let p1 = [a1.cos() * radius, y_base, a1.sin() * radius];
         let tip = [0.0, y_tip, 0.0];
         let base = verts.len() as u32;
-        verts.push(PropVertex { uv: [0.0; 2], pos: p0, normal: n, ao_factor: ao_base });
-        verts.push(PropVertex { uv: [0.0; 2], pos: tip, normal: n, ao_factor: ao_tip });
-        verts.push(PropVertex { uv: [0.0; 2], pos: p1, normal: n, ao_factor: ao_base });
+        verts.push(PropVertex {
+            uv: [0.0; 2],
+            pos: p0,
+            normal: n,
+            ao_factor: ao_base,
+        });
+        verts.push(PropVertex {
+            uv: [0.0; 2],
+            pos: tip,
+            normal: n,
+            ao_factor: ao_tip,
+        });
+        verts.push(PropVertex {
+            uv: [0.0; 2],
+            pos: p1,
+            normal: n,
+            ao_factor: ao_base,
+        });
         inds.extend_from_slice(&[base, base + 1, base + 2]);
     }
 }
@@ -467,20 +541,54 @@ pub fn build_deciduous_mesh() -> (Vec<PropVertex>, Vec<u32>) {
         let a0 = (k as f32 / sides as f32) * TAU;
         let a1 = ((k + 1) as f32 / sides as f32) * TAU;
         let am = (a0 + a1) * 0.5;
-        let n_low = glam::Vec3::new(am.cos(), -0.45, am.sin()).normalize().to_array();
-        let n_hi = glam::Vec3::new(am.cos(), 0.72, am.sin()).normalize().to_array();
+        let n_low = glam::Vec3::new(am.cos(), -0.45, am.sin())
+            .normalize()
+            .to_array();
+        let n_hi = glam::Vec3::new(am.cos(), 0.72, am.sin())
+            .normalize()
+            .to_array();
         let p0 = [a0.cos() * r_mid, y_mid, a0.sin() * r_mid];
         let p1 = [a1.cos() * r_mid, y_mid, a1.sin() * r_mid];
         let b = v.len() as u32;
-        v.push(PropVertex { uv: [0.0; 2], pos: p0, normal: n_low, ao_factor: 0.62 });
-        v.push(PropVertex { uv: [0.0; 2], pos: p1, normal: n_low, ao_factor: 0.62 });
-        v.push(PropVertex { uv: [0.0; 2], pos: [0.0, y_bot, 0.0], normal: n_low, ao_factor: 0.40 });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: p0,
+            normal: n_low,
+            ao_factor: 0.62,
+        });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: p1,
+            normal: n_low,
+            ao_factor: 0.62,
+        });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: [0.0, y_bot, 0.0],
+            normal: n_low,
+            ao_factor: 0.40,
+        });
         inds.extend_from_slice(&[b, b + 1, b + 2]);
 
         let t = v.len() as u32;
-        v.push(PropVertex { uv: [0.0; 2], pos: p0, normal: n_hi, ao_factor: 0.88 });
-        v.push(PropVertex { uv: [0.0; 2], pos: [0.0, y_top, 0.0], normal: n_hi, ao_factor: 1.22 });
-        v.push(PropVertex { uv: [0.0; 2], pos: p1, normal: n_hi, ao_factor: 0.88 });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: p0,
+            normal: n_hi,
+            ao_factor: 0.88,
+        });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: [0.0, y_top, 0.0],
+            normal: n_hi,
+            ao_factor: 1.22,
+        });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: p1,
+            normal: n_hi,
+            ao_factor: 0.88,
+        });
         inds.extend_from_slice(&[t, t + 1, t + 2]);
     }
     push_cone(&mut v, &mut inds, 5, [0.0, 1.05], 0.24, 0.0, [0.40, 0.62]);
@@ -499,11 +607,28 @@ pub fn build_boulder_mesh() -> (Vec<PropVertex>, Vec<u32>) {
         let am = (a0 + a1) * 0.5;
         let r0 = r * if k % 2 == 0 { 1.08 } else { 0.88 };
         let r1 = r * if (k + 1) % 2 == 0 { 1.08 } else { 0.88 };
-        let n = glam::Vec3::new(am.cos(), 0.65, am.sin()).normalize().to_array();
+        let n = glam::Vec3::new(am.cos(), 0.65, am.sin())
+            .normalize()
+            .to_array();
         let b = v.len() as u32;
-        v.push(PropVertex { uv: [0.0; 2], pos: [a0.cos() * r0, 0.0, a0.sin() * r0], normal: n, ao_factor: 0.50 });
-        v.push(PropVertex { uv: [0.0; 2], pos: [0.0, 0.92, 0.0], normal: n, ao_factor: 1.08 });
-        v.push(PropVertex { uv: [0.0; 2], pos: [a1.cos() * r1, 0.0, a1.sin() * r1], normal: n, ao_factor: 0.50 });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: [a0.cos() * r0, 0.0, a0.sin() * r0],
+            normal: n,
+            ao_factor: 0.50,
+        });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: [0.0, 0.92, 0.0],
+            normal: n,
+            ao_factor: 1.08,
+        });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: [a1.cos() * r1, 0.0, a1.sin() * r1],
+            normal: n,
+            ao_factor: 0.50,
+        });
         inds.extend_from_slice(&[b, b + 1, b + 2]);
     }
     (v, inds)
@@ -513,10 +638,30 @@ pub fn build_boulder_mesh() -> (Vec<PropVertex>, Vec<u32>) {
 pub fn build_shadow_quad_mesh() -> (Vec<PropVertex>, Vec<u32>) {
     let r = 2.05;
     let v = vec![
-        PropVertex { uv: [0.0; 2], pos: [-r, 0.36, -r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
-        PropVertex { uv: [0.0; 2], pos: [r, 0.36, -r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
-        PropVertex { uv: [0.0; 2], pos: [-r, 0.36, r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
-        PropVertex { uv: [0.0; 2], pos: [r, 0.36, r], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 },
+        PropVertex {
+            uv: [0.0; 2],
+            pos: [-r, 0.36, -r],
+            normal: [0.0, 1.0, 0.0],
+            ao_factor: 1.0,
+        },
+        PropVertex {
+            uv: [0.0; 2],
+            pos: [r, 0.36, -r],
+            normal: [0.0, 1.0, 0.0],
+            ao_factor: 1.0,
+        },
+        PropVertex {
+            uv: [0.0; 2],
+            pos: [-r, 0.36, r],
+            normal: [0.0, 1.0, 0.0],
+            ao_factor: 1.0,
+        },
+        PropVertex {
+            uv: [0.0; 2],
+            pos: [r, 0.36, r],
+            normal: [0.0, 1.0, 0.0],
+            ao_factor: 1.0,
+        },
     ];
     let i = vec![0, 2, 1, 1, 2, 3];
     (v, i)
@@ -527,10 +672,20 @@ pub fn build_marker_mesh() -> (Vec<PropVertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut inds = Vec::new();
     let sides = 14usize;
-    v.push(PropVertex { uv: [0.0; 2], pos: [0.0, 0.05, 0.0], normal: [0.0, 1.0, 0.0], ao_factor: 1.0 });
+    v.push(PropVertex {
+        uv: [0.0; 2],
+        pos: [0.0, 0.05, 0.0],
+        normal: [0.0, 1.0, 0.0],
+        ao_factor: 1.0,
+    });
     for k in 0..sides {
         let a = (k as f32 / sides as f32) * TAU;
-        v.push(PropVertex { uv: [0.0; 2], pos: [a.cos(), 0.05, a.sin()], normal: [0.0, 1.0, 0.0], ao_factor: 0.0 });
+        v.push(PropVertex {
+            uv: [0.0; 2],
+            pos: [a.cos(), 0.05, a.sin()],
+            normal: [0.0, 1.0, 0.0],
+            ao_factor: 0.0,
+        });
     }
     for k in 0..sides {
         let cur = 1 + k as u32;

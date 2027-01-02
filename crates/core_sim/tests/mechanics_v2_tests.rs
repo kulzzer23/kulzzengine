@@ -296,7 +296,12 @@ fn pool_monthly_tick_clamps_and_pool_action_charges_pool_and_treasury() {
         world.mechanics.country_var_value(1, VarKeyId(0)),
         Fixed64::from_int(3)
     );
-    assert!(world.ledger.check_conservation(&world.country_treasuries).is_ok());
+    assert!(
+        world
+            .ledger
+            .check_conservation(&world.country_treasuries)
+            .is_ok()
+    );
 
     let snapshot = world.clone();
     assert_eq!(
@@ -327,7 +332,10 @@ fn situation_phase_change_enqueues_event_once_and_resolve_event_is_atomic() {
         .mechanics
         .situation_index(1, MechanicId(3))
         .expect("situation state");
-    assert_eq!(world.mechanics.situations[s_idx].value, Fixed64::from_int(40));
+    assert_eq!(
+        world.mechanics.situations[s_idx].value,
+        Fixed64::from_int(40)
+    );
     assert_eq!(world.mechanics.situations[s_idx].active_phase_idx, Some(1));
     let pending = world
         .mechanics
@@ -416,7 +424,12 @@ fn situation_phase_change_enqueues_event_once_and_resolve_event_is_atomic() {
         world.mechanics.council_seats[seat_idx].loyalty,
         loyalty_before + Fixed64::from_raw(2_000)
     );
-    assert!(world.ledger.check_conservation(&world.country_treasuries).is_ok());
+    assert!(
+        world
+            .ledger
+            .check_conservation(&world.country_treasuries)
+            .is_ok()
+    );
     assert_eq!(
         world.ledger.sources_by_reason[ReasonCode::ScriptEffect.as_index()],
         Fixed64::from_int(10).raw() as i128

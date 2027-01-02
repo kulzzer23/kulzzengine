@@ -28,7 +28,12 @@ impl UiScale {
     /// Базовый размер текста HUD: заметно крупнее прежнего без правки геометрии.
     pub const DEFAULT_TEXT_SCALE: f32 = 1.15;
 
-    pub fn compute(viewport_w: u32, viewport_h: u32, os_scale_factor: f32, user_scale: f32) -> Self {
+    pub fn compute(
+        viewport_w: u32,
+        viewport_h: u32,
+        os_scale_factor: f32,
+        user_scale: f32,
+    ) -> Self {
         let vw = (viewport_w.max(1)) as f32;
         let vh = (viewport_h.max(1)) as f32;
         let clamped_user = user_scale.clamp(Self::MIN_USER_SCALE, Self::MAX_USER_SCALE);

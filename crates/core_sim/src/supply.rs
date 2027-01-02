@@ -86,7 +86,9 @@ impl WorldState {
             let Some(a) = self.military.armies.get(&id) else {
                 continue;
             };
-            let fed = fields.get(&a.owner).is_some_and(|f| f.contains(&a.location))
+            let fed = fields
+                .get(&a.owner)
+                .is_some_and(|f| f.contains(&a.location))
                 && loads.get(&a.location).copied().unwrap_or(0)
                     <= i128::from(self.supply_limit(a.location, a.owner).raw());
             let in_combat = a.in_combat.is_some();

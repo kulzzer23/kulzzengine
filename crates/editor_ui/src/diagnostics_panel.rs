@@ -46,7 +46,9 @@ pub fn draw_diagnostics_panel(
     ui.horizontal(|ui| {
         let arrow = if state.open { "▾" } else { "▸" };
         if ui
-            .button(format!("{arrow} Диагностика ({err_count} ош. / {warn_count} пред. / {info_count} инф.)"))
+            .button(format!(
+                "{arrow} Диагностика ({err_count} ош. / {warn_count} пред. / {info_count} инф.)"
+            ))
             .clicked()
         {
             state.open = !state.open;

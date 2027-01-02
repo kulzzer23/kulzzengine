@@ -128,17 +128,39 @@ impl UiPrimitive {
                 a: ts[3],
             },
             params: [
-                if axis_h == AxisStretchMode::Tile { 1.0 } else { 0.0 },
-                if axis_v == AxisStretchMode::Tile { 1.0 } else { 0.0 },
-                if center_h == AxisStretchMode::Tile { 1.0 } else { 0.0 },
-                if center_v == AxisStretchMode::Tile { 1.0 } else { 0.0 },
+                if axis_h == AxisStretchMode::Tile {
+                    1.0
+                } else {
+                    0.0
+                },
+                if axis_v == AxisStretchMode::Tile {
+                    1.0
+                } else {
+                    0.0
+                },
+                if center_h == AxisStretchMode::Tile {
+                    1.0
+                } else {
+                    0.0
+                },
+                if center_v == AxisStretchMode::Tile {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
             extra: [tex_scale.max(0.1), tint.a, 0.0, 6.0],
             texture_key: Some(tex_key),
         }
     }
 
-    pub fn tiled_tex(rect: UiRect, tex_key: String, tile_px: f32, tint: ColorRgba, vignette: f32) -> Self {
+    pub fn tiled_tex(
+        rect: UiRect,
+        tex_key: String,
+        tile_px: f32,
+        tint: ColorRgba,
+        vignette: f32,
+    ) -> Self {
         let u1 = (rect.w / tile_px.max(16.0)).max(0.1);
         let v1 = (rect.h / tile_px.max(16.0)).max(0.1);
         Self {
@@ -154,7 +176,13 @@ impl UiPrimitive {
         }
     }
 
-    pub fn slice_3h(rect: UiRect, tex_key: String, cap_u: f32, center_u_half: f32, tint: ColorRgba) -> Self {
+    pub fn slice_3h(
+        rect: UiRect,
+        tex_key: String,
+        cap_u: f32,
+        center_u_half: f32,
+        tint: ColorRgba,
+    ) -> Self {
         Self {
             kind: PrimitiveKind::SliceFrame,
             rect,
@@ -205,7 +233,12 @@ impl UiPrimitive {
             color_bot: ColorRgba::from_rgba8(rgb[0], rgb[1], rgb[2], 255),
             border_color: ColorRgba::from_rgba8(223, 194, 134, 255),
             params: [0.0; 4],
-            extra: [0.0, 0.0, country_id as f32, if circular_mask { 1.0 } else { 0.0 }],
+            extra: [
+                0.0,
+                0.0,
+                country_id as f32,
+                if circular_mask { 1.0 } else { 0.0 },
+            ],
             texture_key: None,
         }
     }

@@ -61,7 +61,11 @@ good \"good_food\" {
 ";
     let mut diag = DiagnosticReport::new();
     let doc = parse_dsl_document(src, None, &mut diag);
-    assert!(!diag.has_errors(), "initial parse must succeed: {:?}", diag.items);
+    assert!(
+        !diag.has_errors(),
+        "initial parse must succeed: {:?}",
+        diag.items
+    );
 
     let mut updates = BTreeMap::new();
     updates.insert(
@@ -95,7 +99,10 @@ good \"good_food\" {
     let reparsed = parse_dsl_document(&formatted, None, &mut diag2);
     assert!(!diag2.has_errors(), "re-parse errors: {:?}", diag2.items);
     assert_eq!(reparsed.decls.len(), 1);
-    assert_eq!(reparsed.trailing_comments, vec!["# Комментарий в конце файла"]);
+    assert_eq!(
+        reparsed.trailing_comments,
+        vec!["# Комментарий в конце файла"]
+    );
 }
 
 #[test]
@@ -141,8 +148,7 @@ fn create_entity_document_for_all_kinds_compiles_with_zero_errors() {
 
     // Mechanic ButtonSet
     let btn_fields = default_fields_for_entity(EntityKind::Mechanic, "mech_test_buttons", 99);
-    let btn_doc =
-        create_entity_document(EntityKind::Mechanic, "mech_test_buttons", &btn_fields);
+    let btn_doc = create_entity_document(EntityKind::Mechanic, "mech_test_buttons", &btn_fields);
     overlay.insert(
         entity_default_rel_path(EntityKind::Mechanic, "mech_test_buttons").expect("valid path"),
         Some(format_dsl_document(&btn_doc)),
@@ -150,7 +156,10 @@ fn create_entity_document_for_all_kinds_compiles_with_zero_errors() {
 
     // Mechanic Gauge
     let mut gauge_fields = default_fields_for_entity(EntityKind::Mechanic, "mech_test_gauge", 99);
-    gauge_fields.insert("archetype".to_string(), DslValue::String("gauge".to_string()));
+    gauge_fields.insert(
+        "archetype".to_string(),
+        DslValue::String("gauge".to_string()),
+    );
     gauge_fields.insert("min".to_string(), DslValue::Fixed(Fixed64::ZERO));
     gauge_fields.insert("max".to_string(), DslValue::Fixed(Fixed64::from_int(100)));
     gauge_fields.insert(
@@ -190,8 +199,7 @@ fn create_entity_document_for_all_kinds_compiles_with_zero_errors() {
             },
         ])]),
     );
-    let gauge_doc =
-        create_entity_document(EntityKind::Mechanic, "mech_test_gauge", &gauge_fields);
+    let gauge_doc = create_entity_document(EntityKind::Mechanic, "mech_test_gauge", &gauge_fields);
     overlay.insert(
         entity_default_rel_path(EntityKind::Mechanic, "mech_test_gauge").expect("valid path"),
         Some(format_dsl_document(&gauge_doc)),
@@ -220,13 +228,15 @@ fn atomic_write_and_autosave_roundtrip() {
     atomic_write_text(&target, "first version").expect("first write");
     assert_eq!(fs::read_to_string(&target).expect("read"), "first version");
     atomic_write_text(&target, "second version").expect("overwrite");
-    assert_eq!(fs::read_to_string(&target).expect("read2"), "second version");
+    assert_eq!(
+        fs::read_to_string(&target).expect("read2"),
+        "second version"
+    );
 
     // Traversal must be rejected.
     assert!(write_autosave(&dir, "../evil.dsl", "nope").is_err());
 
-    write_autosave(&dir, "common/goods/iron.dsl", "good \"iron\" {}")
-        .expect("autosave write");
+    write_autosave(&dir, "common/goods/iron.dsl", "good \"iron\" {}").expect("autosave write");
     write_autosave(&dir, "common/defines.dsl", "defines {}").expect("autosave write 2");
 
     let list = list_autosaves(&dir).expect("list autosaves");

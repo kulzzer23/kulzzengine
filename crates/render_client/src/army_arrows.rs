@@ -22,21 +22,10 @@ fn catmull_rom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: f32) -> Vec3 {
         + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 }
 
-fn terrain_point(
-    map: &LoadedMap,
-    heights: &[u16],
-    xz: Vec3,
-) -> Vec3 {
+fn terrain_point(map: &LoadedMap, heights: &[u16], xz: Vec3) -> Vec3 {
     let x = xz.x.clamp(0.0, map.width as f32);
     let z = xz.z.clamp(0.0, map.height as f32);
-    let y = sample_visual_height_y(
-        heights,
-        map.width,
-        map.height,
-        map.sea_level,
-        x,
-        z,
-    ) + 0.85;
+    let y = sample_visual_height_y(heights, map.width, map.height, map.sea_level, x, z) + 0.85;
     Vec3::new(x, y, z)
 }
 
@@ -51,7 +40,9 @@ pub fn build_army_path_points(
         return Vec::new();
     };
     let mut points = Vec::new();
-    if let Some(&(tx, tz)) = army.path.first()
+    if let Some(&(tx, tz)) = army
+        .path
+        .first()
         .and_then(|&prov| province_centers.get(prov as usize))
     {
         let edge_progress = render_progress.clamp(0.0, 1.0);
@@ -84,7 +75,11 @@ pub fn build_army_path_smooth(points: &[Vec3]) -> Vec<Vec3> {
         let p0 = if i == 0 { points[i] } else { points[i - 1] };
         let p1 = points[i];
         let p2 = points[i + 1];
-        let p3 = if i + 2 < points.len() { points[i + 2] } else { p2 };
+        let p3 = if i + 2 < points.len() {
+            points[i + 2]
+        } else {
+            p2
+        };
         smooth.push(p1);
         for step in 1..=8 {
             smooth.push(catmull_rom(p0, p1, p2, p3, step as f32 / 8.0));
@@ -145,10 +140,26 @@ pub fn build_army_arrow_mesh(
             let b = smooth[i + 1];
             let dir = (b.xz() - a.xz()).normalize_or_zero();
             let side = glam::Vec2::new(-dir.y, dir.x);
-            let al = Vec3::new(a.x + side.x * (width + 0.24), a.y + 0.04, a.z + side.y * (width + 0.24));
-            let ar = Vec3::new(a.x - side.x * (width + 0.24), a.y + 0.04, a.z - side.y * (width + 0.24));
-            let bl = Vec3::new(b.x + side.x * (width + 0.24), b.y + 0.04, b.z + side.y * (width + 0.24));
-            let br = Vec3::new(b.x - side.x * (width + 0.24), b.y + 0.04, b.z - side.y * (width + 0.24));
+            let al = Vec3::new(
+                a.x + side.x * (width + 0.24),
+                a.y + 0.04,
+                a.z + side.y * (width + 0.24),
+            );
+            let ar = Vec3::new(
+                a.x - side.x * (width + 0.24),
+                a.y + 0.04,
+                a.z - side.y * (width + 0.24),
+            );
+            let bl = Vec3::new(
+                b.x + side.x * (width + 0.24),
+                b.y + 0.04,
+                b.z + side.y * (width + 0.24),
+            );
+            let br = Vec3::new(
+                b.x - side.x * (width + 0.24),
+                b.y + 0.04,
+                b.z - side.y * (width + 0.24),
+            );
             let outline = [0.035, 0.045, 0.052, progress_alpha];
             let t = i as f32 / (smooth.len() - 2).max(1) as f32;
             push_quad(&mut vertices, al, ar, bl, br, outline, t);
@@ -176,10 +187,26 @@ pub fn build_army_arrow_mesh(
             let tip = tail + Vec3::new(forward.x * 3.2, 0.18, forward.y * 3.2);
             let left = tail + Vec3::new(side.x * 2.2, 0.10, side.y * 2.2);
             let right = tail - Vec3::new(side.x * 2.2, -0.10, side.y * 2.2);
-            let color = if selected_army { [1.0, 0.78, 0.25, 0.95] } else { [0.75, 0.54, 0.22, 0.70] };
-            vertices.push(ArmyArrowVertex { pos: tip.to_array(), color, progress: 1.0 });
-            vertices.push(ArmyArrowVertex { pos: left.to_array(), color, progress: 1.0 });
-            vertices.push(ArmyArrowVertex { pos: right.to_array(), color, progress: 1.0 });
+            let color = if selected_army {
+                [1.0, 0.78, 0.25, 0.95]
+            } else {
+                [0.75, 0.54, 0.22, 0.70]
+            };
+            vertices.push(ArmyArrowVertex {
+                pos: tip.to_array(),
+                color,
+                progress: 1.0,
+            });
+            vertices.push(ArmyArrowVertex {
+                pos: left.to_array(),
+                color,
+                progress: 1.0,
+            });
+            vertices.push(ArmyArrowVertex {
+                pos: right.to_array(),
+                color,
+                progress: 1.0,
+            });
         }
     }
     vertices
@@ -195,7 +222,10 @@ fn push_quad(
     progress: f32,
 ) {
     for v in [a, c, b, b, c, d] {
-        vertices.push(ArmyArrowVertex { pos: v.to_array(), color, progress });
+        vertices.push(ArmyArrowVertex {
+            pos: v.to_array(),
+            color,
+            progress,
+        });
     }
-
 }

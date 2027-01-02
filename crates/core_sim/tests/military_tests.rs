@@ -223,11 +223,7 @@ fn combat_phases_reserves_and_retreat_without_ping_pong() {
         .apply_command(&Command::RecruitArmy {
             country_id: CountryId(0),
             province_id: 0,
-            composition: vec![
-                (UnitTypeId(1), 1),
-                (UnitTypeId(0), 5),
-                (UnitTypeId(2), 1),
-            ],
+            composition: vec![(UnitTypeId(1), 1), (UnitTypeId(0), 5), (UnitTypeId(2), 1)],
         })
         .unwrap();
     // Армия 1 (слабее): 1 фронт в провинции 2.
@@ -251,8 +247,8 @@ fn combat_phases_reserves_and_retreat_without_ping_pong() {
 
     // Бой должен начаться или уже завершиться отступлением/уничтожением слабой армии.
     // Запустим несколько дней и проверим, что бесконечного пинг-понга нет.
-    let mut saw_combat_or_finish = !world.military.combats.is_empty()
-        || !world.military.armies.contains_key(&ArmyId(1));
+    let mut saw_combat_or_finish =
+        !world.military.combats.is_empty() || !world.military.armies.contains_key(&ArmyId(1));
     for _ in 0..10 {
         world.step_day();
         if !world.military.combats.is_empty() || !world.military.armies.contains_key(&ArmyId(1)) {

@@ -18,7 +18,7 @@ pub use defs::{
     BuildingDef, CatalogChanged, CatalogCountryInit, CatalogRevision, CategoryChecksums,
     CompiledCatalog, CouncilSeatDef, CountryDef, DeclarativeEffect, DefinesDef, DynamicVarDef,
     EnabledFor, EventDef, EventOptionDef, FortDef, GaugeThresholdDef, GoodDef, MechanicActionDef,
-    MechanicArchetype, MechanicDef, ModifierDef, PopTypeDef, SituationPhaseDef, TacticDef, UnitDef,
-    ModuleConfigDef,
+    MechanicArchetype, MechanicDef, ModifierDef, ModuleConfigDef, PopTypeDef, SituationPhaseDef,
+    TacticDef, UnitDef,
 };
 pub use loader::{compile_catalog_from_vfs, compile_catalog_from_vfs_with_overlay};

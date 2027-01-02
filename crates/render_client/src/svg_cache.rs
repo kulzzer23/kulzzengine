@@ -160,7 +160,14 @@ impl SvgCache {
             Ok((rgba, rw, rh)) => {
                 let mips = (rw.max(rh).max(1) as f32).log2().floor() as u32 + 1;
                 let tex = Arc::new(mip_tex_builder(
-                    ctx.device, ctx.queue, ctx.bgl, ctx.sampler, asset_key, &rgba, rw, rh,
+                    ctx.device,
+                    ctx.queue,
+                    ctx.bgl,
+                    ctx.sampler,
+                    asset_key,
+                    &rgba,
+                    rw,
+                    rh,
                 ));
                 println!("  [UI SVG] {asset_key}: OK {rw}x{rh} (mips={mips})");
                 self.stale_fallback
@@ -191,7 +198,10 @@ mod tests {
         assert_eq!(w, 48);
         assert_eq!(h, 48);
         assert_eq!(rgba.len(), (48 * 48 * 4) as usize);
-        assert!(rgba.iter().any(|&b| b > 0), "rasterized buffer must not be empty");
+        assert!(
+            rgba.iter().any(|&b| b > 0),
+            "rasterized buffer must not be empty"
+        );
     }
 
     #[test]

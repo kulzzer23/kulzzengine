@@ -2,8 +2,8 @@ use crate::{
     ALL_COUNCIL_SEATS, ActiveMechanics, BASE_MONTHLY_POP_GROWTH_RATE, BuildingId,
     BuildingStallReason, BuildingStore, Command, CommandError, CommandOutcome, CsrGraph,
     EconLedger, EffectRule, EventId, Fixed64, GoodFlowTable, GoodId, HAPPY_POP_THRESHOLD,
-    MechanicId, MechanicKindRule, MilitaryState, ModifierBundle, PopStore, ProvinceId,
-    ReasonCode, SimRng, SimRules, allocate_largest_remainder_with_scratch,
+    MechanicId, MechanicKindRule, MilitaryState, ModifierBundle, PopStore, ProvinceId, ReasonCode,
+    SimRng, SimRules, allocate_largest_remainder_with_scratch,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -357,7 +357,8 @@ impl WorldState {
                 }
                 // Все проверки пройдены — атомарное применение.
                 if treasury_cost.raw() > 0 {
-                    self.core.ledger
+                    self.core
+                        .ledger
                         .apply_sink(
                             &mut self.core.country_treasuries,
                             cid,
@@ -373,7 +374,9 @@ impl WorldState {
                         *slot = Fixed64::from_raw(slot.raw().saturating_sub(cost.raw()).max(0));
                     }
                 }
-                self.core.buildings.set_level(province_id, bid, cur_level + 1);
+                self.core
+                    .buildings
+                    .set_level(province_id, bid, cur_level + 1);
                 self.core.command_seq = self.core.command_seq.wrapping_add(1);
                 Ok(CommandOutcome::Applied)
             }
@@ -426,10 +429,13 @@ impl WorldState {
                     None => None,
                 };
                 if self.core.province_rgo_good.len() != self.core.owners.len() {
-                    self.core.province_rgo_good.resize(self.core.owners.len(), None);
+                    self.core
+                        .province_rgo_good
+                        .resize(self.core.owners.len(), None);
                 }
                 if self.core.province_rgo_output.len() != self.core.owners.len() {
-                    self.core.province_rgo_output
+                    self.core
+                        .province_rgo_output
                         .resize(self.core.owners.len(), Fixed64::ZERO);
                 }
                 let eff_output = if mapped_good.is_some() {
@@ -460,14 +466,16 @@ impl WorldState {
                     return Ok(CommandOutcome::NoOp);
                 }
                 if delta.raw() > 0 {
-                    self.core.ledger
+                    self.core
+                        .ledger
                         .apply_source(&mut self.core.country_treasuries, cid, delta, reason)
                         .map_err(CommandError::Econ)?;
                 } else {
                     let Some(abs_raw) = delta.raw().checked_neg() else {
                         return Err(CommandError::Overflow);
                     };
-                    self.core.ledger
+                    self.core
+                        .ledger
                         .apply_sink(
                             &mut self.core.country_treasuries,
                             cid,
@@ -603,7 +611,8 @@ impl WorldState {
         let effects = action.effects.clone();
 
         if treasury_cost.raw() > 0 {
-            self.core.ledger
+            self.core
+                .ledger
                 .apply_sink(
                     &mut self.core.country_treasuries,
                     cid,
@@ -637,7 +646,8 @@ impl WorldState {
 
         let happy_flags = self.compute_happy_pop_flags();
         let rules = self.core.rules.clone();
-        self.core.mechanics
+        self.core
+            .mechanics
             .recompute_modifiers(&rules, &happy_flags);
         self.command_seq = self.command_seq.wrapping_add(1);
         Ok(CommandOutcome::Applied)
@@ -674,8 +684,7 @@ impl WorldState {
         self.mechanics.remove_pending_event(country_id, eid);
         let happy_flags = self.compute_happy_pop_flags();
         let rules = self.rules.clone();
-        self.mechanics
-            .recompute_modifiers(&rules, &happy_flags);
+        self.mechanics.recompute_modifiers(&rules, &happy_flags);
         self.command_seq = self.command_seq.wrapping_add(1);
         Ok(CommandOutcome::Applied)
     }
@@ -716,11 +725,7 @@ impl WorldState {
                             }
                         }
                         MechanicKindRule::Situation { .. } => {
-                            if self
-                                .mechanics
-                                .situation_index(country_id, target)
-                                .is_none()
-                            {
+                            if self.mechanics.situation_index(country_id, target).is_none() {
                                 return Err(CommandError::InvalidEffectTarget);
                             }
                         }
@@ -754,10 +759,7 @@ impl WorldState {
                         return Err(CommandError::InvalidEffectTarget);
                     };
                     if !matches!(rule.kind, MechanicKindRule::Situation { .. })
-                        || self
-                            .mechanics
-                            .situation_index(country_id, target)
-                            .is_none()
+                        || self.mechanics.situation_index(country_id, target).is_none()
                     {
                         return Err(CommandError::InvalidEffectTarget);
                     }
@@ -808,12 +810,7 @@ impl WorldState {
             if let EffectRule::AddTreasury { amount } = *eff {
                 if amount.raw() > 0 {
                     next_ledger
-                        .apply_source(
-                            &mut next_treasuries,
-                            cid,
-                            amount,
-                            ReasonCode::ScriptEffect,
-                        )
+                        .apply_source(&mut next_treasuries, cid, amount, ReasonCode::ScriptEffect)
                         .map_err(CommandError::Econ)?;
                 } else if amount.raw() < 0 {
                     let Some(abs_raw) = amount.raw().checked_neg() else {
@@ -853,8 +850,7 @@ impl WorldState {
                     self.mechanics.add_country_var(country_id, var_id, delta);
                 }
                 EffectRule::SetVar { var_id, value } => {
-                    self.mechanics
-                        .set_country_var(country_id, var_id, value);
+                    self.mechanics.set_country_var(country_id, var_id, value);
                 }
                 EffectRule::AddCouncil {
                     target,
@@ -867,9 +863,7 @@ impl WorldState {
                             .council_seats
                             .iter()
                             .enumerate()
-                            .filter(|(_, s)| {
-                                s.country_id == country_id && s.mechanic_id == target
-                            })
+                            .filter(|(_, s)| s.country_id == country_id && s.mechanic_id == target)
                             .map(|(idx, _)| idx)
                             .collect()
                     } else {
@@ -919,7 +913,8 @@ impl WorldState {
                 if new_idx != old_idx
                     && let Some(event_id) = event_id
                 {
-                    self.core.mechanics
+                    self.core
+                        .mechanics
                         .enqueue_event(country_id, event_id, self.core.day);
                 }
             }
@@ -960,7 +955,8 @@ impl WorldState {
                     && new_idx != old_idx
                     && let Some(event_id) = event_id
                 {
-                    self.core.mechanics
+                    self.core
+                        .mechanics
                         .enqueue_event(country_id, event_id, self.core.day);
                 }
                 if active && *auto_complete {
@@ -1021,7 +1017,9 @@ impl WorldState {
         }
 
         self.military_day();
-        self.core.signal_queue.push(crate::sdk::GameSignal::DayTick { day: self.day });
+        self.core
+            .signal_queue
+            .push(crate::sdk::GameSignal::DayTick { day: self.day });
         self.pump_signals();
 
         self.day += 1;
@@ -1040,18 +1038,28 @@ impl WorldState {
         } else {
             self.step_month_with_pops();
         }
-        self.core.signal_queue.push(crate::sdk::GameSignal::MonthTick { day: self.day });
+        self.core
+            .signal_queue
+            .push(crate::sdk::GameSignal::MonthTick { day: self.day });
         self.pump_signals();
         let read = crate::sdk::WorldRead::from_core(&self.core);
         let mut stability_by_country = Vec::with_capacity(self.core.country_treasuries.len());
         for cid in 0..self.core.country_treasuries.len() {
             let country = crate::CountryId(cid as u16);
             let sink = self.modules.contribute_modifiers(country, &read);
-            let stability = sink.entries.iter()
-                .filter_map(|(&( _module, slot), value)| (slot == crate::sdk::ModifierSlot::StabilityDrift).then_some(*value))
-                .fold(Fixed64::ZERO, |sum, value| Fixed64::from_raw(
-                    (sum.raw() as i128 + value.raw() as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64
-                ));
+            let stability = sink
+                .entries
+                .iter()
+                .filter_map(|(&(_module, slot), value)| {
+                    (slot == crate::sdk::ModifierSlot::StabilityDrift).then_some(*value)
+                })
+                .fold(Fixed64::ZERO, |sum, value| {
+                    Fixed64::from_raw(
+                        (sum.raw() as i128 + value.raw() as i128)
+                            .clamp(i64::MIN as i128, i64::MAX as i128)
+                            as i64,
+                    )
+                });
             stability_by_country.push(stability);
         }
         for (cid, stability) in stability_by_country.into_iter().enumerate() {
@@ -1060,7 +1068,7 @@ impl WorldState {
             {
                 bundle.stability_drift = Fixed64::from_raw(
                     (bundle.stability_drift.raw() as i128 + stability.raw() as i128)
-                        .clamp(i64::MIN as i128, i64::MAX as i128) as i64
+                        .clamp(i64::MIN as i128, i64::MAX as i128) as i64,
                 );
             }
         }
@@ -1103,14 +1111,18 @@ impl WorldState {
             );
         }
 
-        let _ = self.core.ledger.verify_and_close_month(&self.core.country_treasuries);
+        let _ = self
+            .core
+            .ledger
+            .verify_and_close_month(&self.core.country_treasuries);
 
         // Тик механик также нужен для синтетических карт без PopStore.
         let rules = self.rules.clone();
         self.core.mechanics.tick_month(&rules, self.core.day);
         let happy_flags = self.compute_happy_pop_flags();
         let rules = self.rules.clone();
-        self.core.mechanics
+        self.core
+            .mechanics
             .recompute_modifiers(&rules, &happy_flags);
     }
 
@@ -1120,8 +1132,7 @@ impl WorldState {
         // 1. Актуализируем модификаторы стран до налогового сбора.
         let happy_flags_pre = self.compute_happy_pop_flags();
         let rules = self.rules.clone();
-        self.mechanics
-            .recompute_modifiers(&rules, &happy_flags_pre);
+        self.mechanics.recompute_modifiers(&rules, &happy_flags_pre);
 
         let province_count = self.core.owners.len();
         let country_count = self.core.country_treasuries.len();
@@ -1144,7 +1155,8 @@ impl WorldState {
                 }
                 let count = slice.len();
                 let cid = owners[p_idx] as usize;
-                let country_rate = tax_rates.get(cid).copied().unwrap_or(Fixed64::ONE).raw() as i128;
+                let country_rate =
+                    tax_rates.get(cid).copied().unwrap_or(Fixed64::ONE).raw() as i128;
                 let bundle = country_modifiers
                     .get(cid)
                     .copied()
@@ -1266,7 +1278,10 @@ impl WorldState {
 
                 let tax = delta.taxes[local_i];
                 if tax.raw() > 0 && cid < country_count {
-                    let can_debit = self.core.pops.wealth[c_idx].raw().checked_sub(tax.raw()).is_some();
+                    let can_debit = self.core.pops.wealth[c_idx]
+                        .raw()
+                        .checked_sub(tax.raw())
+                        .is_some();
                     let can_credit = self.core.country_treasuries[cid]
                         .raw()
                         .checked_add(tax.raw())
@@ -1307,7 +1322,8 @@ impl WorldState {
         if good_count > 0 {
             // Шаг A — Добыча RGO на провинциях владельца (> 0).
             let rgo_len = self
-                .core.owners
+                .core
+                .owners
                 .len()
                 .min(self.core.province_rgo_good.len())
                 .min(self.core.province_rgo_output.len());
@@ -1365,8 +1381,8 @@ impl WorldState {
                 let lvl = level as i128;
 
                 // Проверка содержания в казне.
-                let upkeep_raw = ((rule.upkeep_treasury.raw() as i128) * lvl)
-                    .clamp(0, i64::MAX as i128) as i64;
+                let upkeep_raw =
+                    ((rule.upkeep_treasury.raw() as i128) * lvl).clamp(0, i64::MAX as i128) as i64;
                 let upkeep = Fixed64::from_raw(upkeep_raw);
                 if upkeep.raw() > 0 && self.core.country_treasuries[cid].raw() < upkeep.raw() {
                     self.core.buildings.items[b_idx].active_last_month = false;
@@ -1400,7 +1416,9 @@ impl WorldState {
 
                 // Списание содержания через EconLedger.
                 if upkeep.raw() > 0
-                    && self.core.ledger
+                    && self
+                        .core
+                        .ledger
                         .apply_sink(
                             &mut self.core.country_treasuries,
                             cid,
@@ -1479,7 +1497,8 @@ impl WorldState {
                     let mut total_filled: i128 = 0;
                     for &(gid, rate) in &pt_rule.needs {
                         let demand_raw = ((sz * (rate.raw().max(0) as i128)) / 10_000)
-                            .clamp(0, i64::MAX as i128) as i64;
+                            .clamp(0, i64::MAX as i128)
+                            as i64;
                         if demand_raw <= 0 {
                             continue;
                         }
@@ -1511,8 +1530,9 @@ impl WorldState {
                         } else {
                             -100 // -0.0100 при дефиците (< 40%)
                         };
-                        self.core.pops.happiness[c_idx] =
-                            Fixed64::from_raw(cur_hap.saturating_add(delta_hap).clamp(0, Fixed64::SCALE));
+                        self.core.pops.happiness[c_idx] = Fixed64::from_raw(
+                            cur_hap.saturating_add(delta_hap).clamp(0, Fixed64::SCALE),
+                        );
                     }
                 }
             }
@@ -1522,17 +1542,22 @@ impl WorldState {
 
         // 5. Аудит обоих журналов.
         let _ = self
-            .core.pops
+            .core
+            .pops
             .wealth_ledger
             .verify_and_close_month(&self.core.pops.wealth);
-        let _ = self.core.ledger.verify_and_close_month(&self.core.country_treasuries);
+        let _ = self
+            .core
+            .ledger
+            .verify_and_close_month(&self.core.country_treasuries);
 
         // 6. Тик механик (Gauge/Pool/Situation) и пересчёт модификаторов под новые пороги.
         let rules = self.rules.clone();
         self.core.mechanics.tick_month(&rules, self.core.day);
         let happy_flags_post = self.compute_happy_pop_flags();
         let rules = self.rules.clone();
-        self.core.mechanics
+        self.core
+            .mechanics
             .recompute_modifiers(&rules, &happy_flags_post);
     }
 

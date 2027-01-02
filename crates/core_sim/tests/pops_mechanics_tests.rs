@@ -279,7 +279,10 @@ fn pop_store_csr_offsets_and_distribution_conservation() {
     assert_eq!(world.pops.type_id[1], PopTypeId(1));
     assert_eq!(world.pops.total_population_for_province(0), 0);
     assert_eq!(world.pops.total_population_for_province(1), 3_000);
-    assert_eq!(world.pops.total_population_for_country(&world.owners, 1), 3_500);
+    assert_eq!(
+        world.pops.total_population_for_country(&world.owners, 1),
+        3_500
+    );
 
     let total = Fixed64::from_raw(100_003);
     let weights = [
@@ -316,7 +319,10 @@ fn gauge_drift_threshold_switch_and_modifier_bundle_effect() {
     let g_idx = world.mechanics.gauge_index(1, MechanicId(0)).unwrap();
     assert_eq!(world.mechanics.gauges[g_idx].value, Fixed64::from_int(69));
     assert_eq!(world.mechanics.gauges[g_idx].active_threshold, None);
-    assert_eq!(world.mechanics.country_modifiers[1].tax_income_mult, Fixed64::ZERO);
+    assert_eq!(
+        world.mechanics.country_modifiers[1].tax_income_mult,
+        Fixed64::ZERO
+    );
 
     // Month 1: 69 + 2 = 71 -> crosses into high threshold (mod_stability_high: +0.10 tax, +0.25 drift)
     let before_m1 = world.country_treasuries[1];

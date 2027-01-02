@@ -8,9 +8,10 @@ use core_sim::Fixed64;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use super::checksums::{compute_catalog_revision, compute_category_checksums};
 use super::loader_entities::{
-    build_building, build_country, build_defines, build_event,
-    build_good, build_modifier, build_pop_type, parse_dynamic_var_decl,
+    build_building, build_country, build_defines, build_event, build_good, build_modifier,
+    build_pop_type, parse_dynamic_var_decl,
 };
 use super::loader_mechanics::build_mechanic;
 use super::military::{
@@ -19,7 +20,6 @@ use super::military::{
 use super::validate::{
     validate_cross_references, validate_map_owner_links, validate_map_rgo_links,
 };
-use super::checksums::{compute_catalog_revision, compute_category_checksums};
 
 pub(super) struct ResolvedEntry {
     pub(super) decl: DslDecl,
@@ -153,13 +153,8 @@ pub fn compile_catalog_from_vfs_with_overlay(
 
         for decl in doc.decls {
             if decl.kind == "dynamic_var" || decl.kind == "dynamic_vars" {
-                let defs = parse_dynamic_var_decl(
-                    &decl,
-                    &layer,
-                    &rel_path,
-                    Some(&physical_path),
-                    report,
-                );
+                let defs =
+                    parse_dynamic_var_decl(&decl, &layer, &rel_path, Some(&physical_path), report);
                 for def in defs {
                     if let Some((_, prev_rank)) = dynamic_vars_map.get(&def.id) {
                         if layer_rank > *prev_rank {
@@ -184,20 +179,59 @@ pub fn compile_catalog_from_vfs_with_overlay(
                 continue;
             }
             if decl.kind == "unit" {
-                if let Some(def) = parse_unit_decl(&decl, &layer, &rel_path, Some(&physical_path), report) {
-                    insert_layered_military_def(&mut units_map, def.id.clone(), def, layer_rank, &layer, &rel_path, &physical_path, decl.span, "unit", report);
+                if let Some(def) =
+                    parse_unit_decl(&decl, &layer, &rel_path, Some(&physical_path), report)
+                {
+                    insert_layered_military_def(
+                        &mut units_map,
+                        def.id.clone(),
+                        def,
+                        layer_rank,
+                        &layer,
+                        &rel_path,
+                        &physical_path,
+                        decl.span,
+                        "unit",
+                        report,
+                    );
                 }
                 continue;
             }
             if decl.kind == "tactic" {
-                if let Some(def) = parse_tactic_decl(&decl, &layer, &rel_path, Some(&physical_path), report) {
-                    insert_layered_military_def(&mut tactics_map, def.id.clone(), def, layer_rank, &layer, &rel_path, &physical_path, decl.span, "tactic", report);
+                if let Some(def) =
+                    parse_tactic_decl(&decl, &layer, &rel_path, Some(&physical_path), report)
+                {
+                    insert_layered_military_def(
+                        &mut tactics_map,
+                        def.id.clone(),
+                        def,
+                        layer_rank,
+                        &layer,
+                        &rel_path,
+                        &physical_path,
+                        decl.span,
+                        "tactic",
+                        report,
+                    );
                 }
                 continue;
             }
             if decl.kind == "fort" {
-                if let Some(def) = parse_fort_decl(&decl, &layer, &rel_path, Some(&physical_path), report) {
-                    insert_layered_military_def(&mut forts_map, def.id.clone(), def, layer_rank, &layer, &rel_path, &physical_path, decl.span, "fort", report);
+                if let Some(def) =
+                    parse_fort_decl(&decl, &layer, &rel_path, Some(&physical_path), report)
+                {
+                    insert_layered_military_def(
+                        &mut forts_map,
+                        def.id.clone(),
+                        def,
+                        layer_rank,
+                        &layer,
+                        &rel_path,
+                        &physical_path,
+                        decl.span,
+                        "fort",
+                        report,
+                    );
                 }
                 continue;
             }
@@ -334,10 +368,7 @@ pub fn compile_catalog_from_vfs_with_overlay(
     }
 
     let mut catalog = CompiledCatalog {
-        dynamic_vars: dynamic_vars_map
-            .into_values()
-            .map(|(def, _)| def)
-            .collect(),
+        dynamic_vars: dynamic_vars_map.into_values().map(|(def, _)| def).collect(),
         events: events_map.into_values().map(|(def, _)| def).collect(),
         module_configs: super::modules::compile_module_configs(vfs, overlay, report),
         ..CompiledCatalog::default()

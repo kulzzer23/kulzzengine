@@ -61,12 +61,8 @@ impl BuildingStore {
 
     /// Возвращает срез всех зданий, принадлежащих одной провинции.
     pub fn province_buildings(&self, province_id: u32) -> &[ProvinceBuilding] {
-        let start = self
-            .items
-            .partition_point(|b| b.province_id < province_id);
-        let end = self
-            .items
-            .partition_point(|b| b.province_id <= province_id);
+        let start = self.items.partition_point(|b| b.province_id < province_id);
+        let end = self.items.partition_point(|b| b.province_id <= province_id);
         &self.items[start..end]
     }
 

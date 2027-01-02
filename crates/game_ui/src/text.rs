@@ -163,7 +163,13 @@ impl UiTextEngine {
         shaped
     }
 
-    pub fn measure(&mut self, text: &str, role: FontRole, font_size: f32, max_width: f32) -> (f32, f32) {
+    pub fn measure(
+        &mut self,
+        text: &str,
+        role: FontRole,
+        font_size: f32,
+        max_width: f32,
+    ) -> (f32, f32) {
         let s = self.ensure_shaped(text, role, font_size, max_width);
         (s.width, s.height)
     }

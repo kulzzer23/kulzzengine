@@ -49,12 +49,32 @@ impl GameUiEngine {
                 UiRect::new(
                     hdr.x + s.px(44.0),
                     hdr.y + s.px(13.0),
-                    hdr.w - s.px(76.0),
+                    hdr.w - s.px(138.0),
                     0.0,
                 ),
                 (FontRole::Display, s.text_px(15.0)),
                 ivory,
                 true,
+            );
+            let army_menu_r = UiRect::new(
+                hdr.x + hdr.w - s.px(94.0),
+                hdr.y + s.px(10.0),
+                s.px(62.0),
+                s.px(20.0),
+            );
+            self.emit_button(
+                out,
+                "cmd:open_army_menu",
+                army_menu_r,
+                ("Армия", 9.0),
+                (true, false),
+                (
+                    None,
+                    Some(TooltipTarget::Simple(
+                        "Меню армии".to_string(),
+                        "Открыть управление армиями (G)".to_string(),
+                    )),
+                ),
             );
         }
         let close_r = UiRect::new(
@@ -177,6 +197,15 @@ impl GameUiEngine {
                 false,
             );
             y += s.px(17.0);
+            self.text.emit_text(
+                out,
+                &format!("Гарнизон: {}", format_clean(fort.garrison_raw)),
+                UiRect::new(body.x, y, body.w, 0.0),
+                (FontRole::Ui, s.text_px(10.5)),
+                bronze,
+                false,
+            );
+            y += s.px(16.0);
         }
 
         // Активный бой в провинции.
@@ -226,15 +255,20 @@ impl GameUiEngine {
             .iter()
             .filter(|a| a.province_id == sel.id as u32)
             .collect();
-        for a in prov_armies.iter().take(2) {
+        for a in prov_armies.iter().take(3) {
             let is_sel = snap.selected_army_id == Some(a.id);
             let txt = format!(
-                "Армия #{} ({}): {} • Мор. {}% • Прип. {}д",
+                "Армия #{} ({}): {} • Мор. {}% • Прип. {}д{}",
                 a.id,
                 a.owner_name,
                 format_clean(a.total_manpower_raw),
                 a.avg_morale_pct,
                 format_clean(a.supply_days_raw),
+                if a.stack_count > 1 {
+                    format!(" • ×{}", a.stack_count)
+                } else {
+                    String::new()
+                },
             );
             self.text.emit_text(
                 out,
@@ -263,55 +297,8 @@ impl GameUiEngine {
                     (true, is_sel),
                     (Some(sel_act), None),
                 );
-                self.emit_button(
-                    out,
-                    &format!("prov_army_stop_{}", a.id),
-                    UiRect::new(body.x + body.w - s.px(42.0), y, s.px(42.0), s.px(19.0)),
-                    ("Стоп", 9.5),
-                    (a.is_moving && !a.in_combat, false),
-                    (Some(UiAction::StopArmy(a.id)), None),
-                );
             }
             y += s.px(22.0);
-        }
-
-        // Найм полков в своей неоккупированной провинции.
-        let occupied = sel.fort.as_ref().is_some_and(|f| f.occupier_id.is_some());
-        if sel.owner == player_country_id && !occupied && !snap.unit_types.is_empty() {
-            let count = snap.unit_types.len().min(3);
-            let btn_w = ((body.w - s.px(8.0)) / count as f32).max(s.px(60.0));
-            for (idx, ut) in snap.unit_types.iter().take(3).enumerate() {
-                let bx = body.x + idx as f32 * (btn_w + s.px(4.0));
-                let can_afford = snap.treasury_raw >= ut.cost_raw;
-                let lbl = format!(
-                    "+{} ({})",
-                    ut.name_ru.chars().take(7).collect::<String>(),
-                    format_clean(ut.cost_raw)
-                );
-                self.emit_button(
-                    out,
-                    &format!("prov_recruit_{}", ut.id),
-                    UiRect::new(bx, y, btn_w, s.px(20.0)),
-                    (&lbl, 9.5),
-                    (can_afford, false),
-                    (
-                        Some(UiAction::RecruitArmy {
-                            province_id: sel.id as u32,
-                            unit_type_id: ut.id,
-                            count: 1,
-                        }),
-                        Some(TooltipTarget::Simple(
-                            ut.name_ru.clone(),
-                            format!(
-                                "Нанять 1 полк ({}) за {} казны",
-                                ut.category,
-                                format_clean(ut.cost_raw)
-                            ),
-                        )),
-                    ),
-                );
-            }
-            y += s.px(24.0);
         }
 
         if let (Some(rgo), Some(rgo_icon)) = (&sel.rgo_label, &sel.rgo_icon) {

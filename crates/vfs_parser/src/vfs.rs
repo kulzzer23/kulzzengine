@@ -56,7 +56,10 @@ impl VfsRoot {
         } else {
             report.push_warning(
                 "VFS_BASE_DIR_MISSING",
-                format!("Base game directory '{}' does not exist", base_dir.display()),
+                format!(
+                    "Base game directory '{}' does not exist",
+                    base_dir.display()
+                ),
                 Some(base_dir),
             );
         }
