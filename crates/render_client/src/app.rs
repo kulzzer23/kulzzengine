@@ -277,6 +277,7 @@ impl App {
         self.last_frame_instant = now;
 
         self.session.update_simulation();
+        self.session.update_army_render_progress(std::time::Duration::from_secs_f32(dt));
         #[cfg(feature = "editor")]
         self.session.poll_editor_background();
 
@@ -530,13 +531,18 @@ impl App {
             self.session.province_centers_read(),
             &self.session.world,
             self.session.selected_army.map(core_sim::ArmyId),
+            self.session.army_render_progress_read(),
         );
         gpu.map_gpu.update_camera(
             &gpu.queue,
             self.camera.view_proj(),
             self.camera.eye(),
             self.camera.distance,
-            self.start_instant.elapsed().as_secs_f32(),
+            if self.session.paused {
+                0.0
+            } else {
+                self.start_instant.elapsed().as_secs_f32()
+            },
             self.session.hovered_province,
             self.session.selected_province,
         );

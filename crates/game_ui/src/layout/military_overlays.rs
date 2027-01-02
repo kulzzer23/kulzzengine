@@ -1,18 +1,8 @@
 use super::GameUiEngine;
 use crate::draw_list::{UiPrimitive, UiRect};
 use crate::input::{HitRegion, TooltipTarget};
-use crate::snapshot::{UiAction, UiSnapshot};
+use crate::snapshot::{UiAction, UiSnapshot, format_army_manpower};
 use crate::style::{ColorRgba, FontRole};
-
-fn format_manpower(raw: i64) -> String {
-    if raw >= 1_000_000 {
-        format!("{:.1}м", raw as f64 / 1_000_000.0)
-    } else if raw >= 1_000 {
-        format!("{:.1}к", raw as f64 / 1_000.0)
-    } else {
-        raw.to_string()
-    }
-}
 
 fn draw_micro_bar(
     out: &mut Vec<UiPrimitive>,
@@ -30,6 +20,27 @@ fn draw_micro_bar(
     }
 }
 
+pub fn avoid_army_card_overlaps(rects: &mut [UiRect], viewport_h: f32) {
+    for _ in 0..3 {
+        for i in 0..rects.len() {
+            for j in 0..i {
+                let (before, after) = rects.split_at_mut(i);
+                let current = &mut after[0];
+                let other = &before[j];
+                let overlap = current.x < other.x + other.w
+                    && current.x + current.w > other.x
+                    && current.y < other.y + other.h
+                    && current.y + current.h > other.y;
+                if overlap {
+                    current.y = (current.y + current.h + 6.0).min(
+                        (viewport_h - current.h - 8.0).max(8.0),
+                    );
+                }
+            }
+        }
+    }
+}
+
 impl GameUiEngine {
     pub(super) fn draw_map_military_overlays(
         &mut self,
@@ -41,7 +52,8 @@ impl GameUiEngine {
         let ivory = self.style_color("ivory", ColorRgba::IVORY);
         let crimson = ColorRgba::from_rgba8(214, 72, 72, 255);
 
-        // Маркеры армий на карте.
+        // Маркеры армий на карте: детерминированно развести прямоугольники в screen-space.
+        let mut placed: Vec<UiRect> = Vec::new();
         for army in &snap.armies {
             let Some([sx, sy]) = army.screen_pos else {
                 continue;
@@ -49,7 +61,12 @@ impl GameUiEngine {
             let is_selected = snap.selected_army_id == Some(army.id);
             let w = s.px(84.0);
             let h = s.px(44.0);
-            let r = UiRect::new(sx - w * 0.5, sy - h - s.px(10.0), w, h);
+            let mut r = UiRect::new(sx - w * 0.5, sy - h - s.px(10.0), w, h);
+            placed.push(r);
+            avoid_army_card_overlaps(&mut placed, self.scale.viewport_h);
+            if let Some(last) = placed.last() {
+                r = *last;
+            }
             let slate = ColorRgba::from_rgba8(18, 24, 29, 238);
             let border = if is_selected { gold } else { ColorRgba::from_rgba8(151, 118, 67, 255) };
             out.push(
@@ -72,7 +89,7 @@ impl GameUiEngine {
                 0.0,
             ).with_style(s.px(2.0), false, 0.0));
 
-            let label = format_manpower(army.total_manpower_raw);
+            let label = format_army_manpower(army.total_manpower_raw);
             self.text.emit_text(
                 out,
                 &label,
@@ -81,6 +98,12 @@ impl GameUiEngine {
                 ivory,
                 false,
             );
+            if army.stack_count > 1 {
+                let badge_w = s.px(34.0);
+                let badge = UiRect::new(r.x + r.w - badge_w - s.px(4.0), r.y + s.px(3.0), badge_w, s.px(14.0));
+                out.push(UiPrimitive::sdf_panel(badge, ColorRgba::from_rgba8(70, 62, 46, 255), ColorRgba::from_rgba8(70, 62, 46, 255), gold, s.stroke_px(1.0)).with_style(s.px(3.0), false, 0.0));
+                self.text.emit_text(out, &format!("×{}", army.stack_count), UiRect::new(badge.x + s.px(3.0), badge.y + s.px(1.0), badge.w - s.px(6.0), 0.0), (FontRole::Ui, s.text_px(9.5)), ivory, false);
+            }
 
             let morale = army.avg_morale_pct as f32 / 100.0;
             let morale_color = if army.avg_morale_pct >= 70 {
@@ -113,7 +136,7 @@ impl GameUiEngine {
                 self.input.hit_regions.push(HitRegion {
                     id: format!("map_army_{}", army.id),
                     rect: r,
-                    action: Some(UiAction::SelectArmy(Some(army.id))),
+                    action: Some(UiAction::CycleArmy(army.member_ids.clone())),
                     tooltip: Some(TooltipTarget::Simple(
                         format!("Армия #{}", army.id),
                         "ЛКМ — выбрать, ПКМ по провинции — марш".to_string(),

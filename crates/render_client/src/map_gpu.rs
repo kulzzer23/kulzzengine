@@ -160,6 +160,7 @@ pub struct MapGpu {
 }
 
 impl MapGpu {
+    #[allow(clippy::too_many_arguments)]
     pub fn update_army_arrows(
         &mut self,
         device: &wgpu::Device,
@@ -168,6 +169,7 @@ impl MapGpu {
         centers: &[(f32, f32)],
         world: &WorldState,
         selected: Option<core_sim::ArmyId>,
+        render_progress: &std::collections::BTreeMap<core_sim::ArmyId, f32>,
     ) {
         let vertices = crate::army_arrows::build_army_arrow_mesh(
             map,
@@ -175,6 +177,7 @@ impl MapGpu {
             centers,
             &world.military.armies,
             selected,
+            render_progress,
         );
         self.army_arrow_vertex_count = vertices.len().min(u32::MAX as usize) as u32;
         if vertices.is_empty() {
@@ -846,7 +849,7 @@ impl MapGpu {
         let army_arrow_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<crate::army_arrows::ArmyArrowVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32],
         };
         let army_arrow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("army_arrow_pipeline"),

@@ -297,6 +297,7 @@ impl super::EngineSession {
             .collect();
 
         let (active_wars, armies, combats) = self.snapshot_military(cid_u16);
+        let armies = game_ui::group_armies_for_overlay(armies);
         let module_read = core_sim::sdk::WorldRead::from_core(&self.world.core);
         let module_panels =
             self.world.modules.export_all_panels(core_sim::CountryId(cid_u16), &module_read);

@@ -229,6 +229,71 @@ pub struct UiArmy {
     pub move_progress_raw: i64,
     pub path_provinces: Vec<u32>,
     pub screen_pos: Option<[f32; 2]>,
+    pub member_ids: Vec<u32>,
+    pub stack_count: usize,
+}
+
+pub fn format_army_manpower(raw: i64) -> String {
+    if raw >= 1_000_000 {
+        format!("{:.1}М", raw as f64 / 1_000_000.0)
+    } else if raw >= 1_000 {
+        format!("{:.1}к", raw as f64 / 1_000.0)
+    } else {
+        raw.to_string()
+    }
+}
+
+pub fn group_armies_for_overlay(mut armies: Vec<UiArmy>) -> Vec<UiArmy> {
+    armies.sort_by_key(|army| (army.province_id, army.owner, army.id));
+    let mut groups: std::collections::BTreeMap<(u32, u16, u32, bool), Vec<UiArmy>> =
+        std::collections::BTreeMap::new();
+    for army in armies {
+        let edge = if army.is_moving {
+            army.path_provinces.first().copied().unwrap_or(u32::MAX)
+        } else {
+            0
+        };
+        groups.entry((army.province_id, army.owner, edge, army.is_moving)).or_default().push(army);
+    }
+
+    let mut out = Vec::new();
+    for (_, members) in groups {
+        let mut first = members[0].clone();
+        let mut total: i128 = 0;
+        let mut morale_weight: i128 = 0;
+        let mut supply_weight: i128 = 0;
+        let mut member_ids = Vec::new();
+        for member in &members {
+            let men = i128::from(member.total_manpower_raw.max(0));
+            total += men;
+            morale_weight += men * i128::from(member.avg_morale_pct);
+            supply_weight += men * i128::from(member.supply_days_raw.max(0));
+            for &id in &member.member_ids {
+                if !member_ids.contains(&id) {
+                    member_ids.push(id);
+                }
+            }
+        }
+        member_ids.sort();
+        first.member_ids = member_ids.clone();
+        first.stack_count = member_ids.len();
+        first.total_manpower_raw = total.clamp(0, i64::MAX as i128) as i64;
+        first.avg_morale_pct = if total > 0 {
+            (morale_weight / total).clamp(0, 100) as u8
+        } else {
+            0
+        };
+        first.supply_days_raw = if total > 0 {
+            (supply_weight / total).clamp(0, i64::MAX as i128) as i64
+        } else {
+            0
+        };
+        first.regiment_count = members.iter().map(|army| army.regiment_count).sum();
+        first.in_combat = members.iter().any(|army| army.in_combat);
+        first.retreating = members.iter().any(|army| army.retreating);
+        out.push(first);
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -381,6 +446,7 @@ pub enum UiAction {
     RecruitArmy { province_id: u32, unit_type_id: u16, count: u16 },
     SelectArmy(Option<u32>),
     StopArmy(u32),
+    CycleArmy(Vec<u32>),
     ModuleCmd(core_sim::sdk::ModuleCmd),
 }
 

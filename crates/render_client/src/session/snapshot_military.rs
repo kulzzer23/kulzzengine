@@ -31,11 +31,11 @@ impl super::EngineSession {
                     .country_by_owner_id(army.owner.0)
                     .map(|c| (c.name_ru.clone(), c.color))
                     .unwrap_or_else(|| (format!("Держава #{}", army.owner.0), [140, 140, 140]));
-                let mut total_men: i128 = 0;
+                let mut total_men_fixed: i128 = 0;
                 let mut morale_pct_sum: i128 = 0;
                 let mut reg_cnt: i128 = 0;
                 for r in &army.regiments {
-                    total_men += i128::from(r.manpower.raw().max(0));
+                    total_men_fixed += i128::from(r.manpower.raw().max(0));
                     if let Some(rule) = self.world.rules.unit_type_rule(r.unit_type)
                         && rule.max_morale.raw() > 0
                     {
@@ -59,13 +59,15 @@ impl super::EngineSession {
                             .map(|d| u32::from(d.id))
                     })
                     .collect();
+                let total_men = (total_men_fixed / i128::from(core_sim::Fixed64::SCALE))
+                    .clamp(0, i64::MAX as i128) as i64;
                 Some(game_ui::UiArmy {
                     id: aid.0,
                     owner: army.owner.0,
                     owner_name: o_name,
                     owner_color: o_col,
                     province_id: u32::from(def.id),
-                    total_manpower_raw: total_men.clamp(0, i64::MAX as i128) as i64,
+                    total_manpower_raw: total_men,
                     avg_morale_pct,
                     supply_days_raw: army.supply_days.raw(),
                     regiment_count: army.regiments.len(),
@@ -75,6 +77,8 @@ impl super::EngineSession {
                     move_progress_raw: army.move_progress.raw().clamp(0, core_sim::Fixed64::SCALE),
                     path_provinces,
                     screen_pos: None,
+                    member_ids: vec![aid.0],
+                    stack_count: 1,
                 })
             })
             .collect();

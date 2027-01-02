@@ -119,6 +119,57 @@ fn engine_session_controls_and_land_owner_cycle() {
 }
 
 #[test]
+fn army_spline_animation_samples_at_visual_progress() {
+    use core_sim::{Army, CountryId, Fixed64, Regiment};
+    use vfs_parser::LoadedMap;
+    let map = LoadedMap {
+        width: 8,
+        height: 8,
+        sea_level: 16_000,
+        province_ids: vec![1; 64],
+        heights: vec![20_000; 64],
+        biomes: vec![1; 64],
+        definitions: Vec::new(),
+        adjacency_edges: Vec::new(),
+    };
+    let army = Army {
+        owner: CountryId(1),
+        location: 0,
+        regiments: vec![Regiment {
+            unit_type: core_sim::UnitTypeId(0),
+            manpower: Fixed64::from_int(1),
+            morale: Fixed64::ONE,
+        }],
+        path: vec![1, 2],
+        move_progress: Fixed64::from_raw(5_000),
+        supply_days: Fixed64::from_int(5),
+        in_combat: None,
+        retreating_to: None,
+        entered_from: None,
+    };
+    let centers = [(1.0, 1.0), (4.0, 4.0), (7.0, 7.0)];
+    for curve_t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let point = crate::army_arrows::sample_army_path_pos(
+            &map,
+            &map.heights,
+            &centers,
+            &army,
+            0.5,
+            curve_t,
+        ).expect("sample");
+        let expected_y = crate::height::sample_visual_height_y(
+            &map.heights,
+            map.width,
+            map.height,
+            map.sea_level,
+            point.x,
+            point.z,
+        ) + 0.85;
+        assert!((point.y - expected_y).abs() < 1e-3);
+    }
+}
+
+#[test]
 fn army_arrow_mesh_is_finite_and_nonempty() {
     use core_sim::{Army, ArmyId, CountryId, Fixed64, Regiment};
     use vfs_parser::LoadedMap;
@@ -154,6 +205,7 @@ fn army_arrow_mesh_is_finite_and_nonempty() {
         &[(1.0, 1.0), (4.0, 4.0), (7.0, 7.0)],
         &armies,
         Some(ArmyId(1)),
+        &std::collections::BTreeMap::from([(ArmyId(1), 0.5)]),
     );
     assert!(!mesh.is_empty());
     assert!(mesh.iter().all(|v| v.pos.iter().all(|n| n.is_finite()) && v.color.iter().all(|n| n.is_finite())));

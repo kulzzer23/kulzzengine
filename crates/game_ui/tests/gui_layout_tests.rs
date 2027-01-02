@@ -561,6 +561,71 @@ fn stylebox_and_attach_syntax_errors_return_err_without_panic() {
 }
 
 #[test]
+fn eu5_army_grouping_and_screen_collision() {
+    use game_ui::{UiArmy, avoid_army_card_overlaps, format_army_manpower, group_armies_for_overlay};
+    let mut armies = Vec::new();
+    for id in 1..=7 {
+        armies.push(UiArmy {
+            id,
+            owner: 1,
+            owner_name: "Держава".to_string(),
+            owner_color: [239, 97, 219],
+            province_id: 10,
+            total_manpower_raw: 800,
+            avg_morale_pct: 70,
+            supply_days_raw: 20,
+            regiment_count: 1,
+            is_moving: false,
+            in_combat: false,
+            retreating: false,
+            move_progress_raw: 0,
+            path_provinces: Vec::new(),
+            screen_pos: Some([640.0, 360.0]),
+            member_ids: vec![id],
+            stack_count: 1,
+        });
+    }
+    armies.push(UiArmy {
+        id: 8,
+        owner: 2,
+        owner_name: "Враг".to_string(),
+        owner_color: [208, 30, 14],
+        province_id: 10,
+        total_manpower_raw: 1000,
+        avg_morale_pct: 60,
+        supply_days_raw: 15,
+        regiment_count: 1,
+        is_moving: false,
+        in_combat: true,
+        retreating: false,
+        move_progress_raw: 0,
+        path_provinces: Vec::new(),
+        screen_pos: Some([640.0, 360.0]),
+        member_ids: vec![8],
+        stack_count: 1,
+    });
+    let grouped = group_armies_for_overlay(armies);
+    assert_eq!(grouped.len(), 2);
+    let friendly = grouped.iter().find(|army| army.owner == 1).expect("friendly stack");
+    assert_eq!(friendly.stack_count, 7);
+    assert_eq!(friendly.total_manpower_raw, 5600);
+
+    let mut rects = vec![
+        UiRect::new(600.0, 300.0, 84.0, 44.0),
+        UiRect::new(620.0, 300.0, 84.0, 44.0),
+    ];
+    avoid_army_card_overlaps(&mut rects, 720.0);
+    assert!(rects[0].x + rects[0].w <= rects[1].x
+        || rects[0].y + rects[0].h <= rects[1].y
+        || rects[1].y + rects[1].h <= rects[0].y
+        || rects[0].x >= rects[1].x + rects[1].w);
+
+    assert_eq!(format_army_manpower(800), "800");
+    assert_eq!(format_army_manpower(8_000), "8.0к");
+    assert_eq!(format_army_manpower(8_000_000), "8.0М");
+}
+
+#[test]
 fn army_overlay_card_has_no_ascii_move_marker_and_is_in_bounds() {
     use game_ui::UiArmy;
     let docs = load_real_gui_docs();
@@ -581,6 +646,8 @@ fn army_overlay_card_has_no_ascii_move_marker_and_is_in_bounds() {
         move_progress_raw: 5_000,
         path_provinces: vec![2],
         screen_pos: Some([640.0, 360.0]),
+        member_ids: vec![7],
+        stack_count: 1,
     }];
     for text_scale in [1.15f32, 1.25f32] {
         let mut engine = GameUiEngine::new(docs.clone(), &[]);

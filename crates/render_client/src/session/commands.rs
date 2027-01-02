@@ -266,6 +266,19 @@ impl super::EngineSession {
                 game_ui::UiAction::SelectArmy(aid) => {
                     self.selected_army = aid;
                 }
+                game_ui::UiAction::CycleArmy(member_ids) => {
+                    if member_ids.is_empty() {
+                        continue;
+                    }
+                    let next = if let Some(current) = self.selected_army
+                        && let Some(index) = member_ids.iter().position(|&id| id == current)
+                    {
+                        member_ids[(index + 1) % member_ids.len()]
+                    } else {
+                        member_ids[0]
+                    };
+                    self.selected_army = Some(next);
+                }
                 game_ui::UiAction::StopArmy(aid) => {
                     let cmd = Command::StopArmy {
                         army_id: core_sim::ArmyId(aid),
